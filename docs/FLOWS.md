@@ -1,13 +1,12 @@
 # How HubDeck is used: tasks, ideal paths, the window's map
 
-Written 2026-10-15 (session 13) after the owner's question: "Trzeba ogólnie przemyśleć flow
-działania w tej apce … zapisać jak chcemy żeby te przypadki się odbywały i pod to robić UI i UX …
-ten UI się pomieszał". The window grew one feature at a time; this file says first what people do
+Written 2026-10-15 (session 13) after the owner's question: how should
+the whole app flow, written down first so the UI and UX follow it, as the UI had become mixed up. The window grew one feature at a time; this file says first what people do
 with HubDeck and how each task should go, then where everything lives, then what today's window
 does differently. Screens change only after the owner has judged this map (his pick 2a/3a: the
 action-choice variants A/B/C come after it).
 
-Status: **picked by the owner** (2026-10-16: "Zrób tak jak zalecasz" on the mockup https://claude.ai/artifact/4B9EECEUV6iFjxRyFV1PWb): variant A for the action choice, then differences 4, 2, 3, 6, 5. First draft: https://claude.ai/artifact/WJ6ZSCJKefaSJmgk2x7rqc. Each difference below says "done" once built.
+Status: **picked by the owner** (2026-10-16, as recommended, on the mockup): variant A for the action choice, then differences 4, 2, 3, 6, 5. Each difference below says "done" once built.
 
 ## Who uses it
 
@@ -43,9 +42,7 @@ Status: **picked by the owner** (2026-10-16: "Zrób tak jak zalecasz" on the moc
    volume, an app's volume, brightness, scroll), then the recently used actions, then every group
    with icons and one line each. Only actions that fit the control are offered.
 3. Picking one shows its few settings right there, each a **choice from a list** wherever a list
-   exists (apps, OBS scenes and sources, audio devices, profiles, pages; owner's rule, 2026-10-15:
-   "Tam gdzie mamy mieć coś z apek to powinna być jakaś lista albo jakiś wybór apek a nie miejsce
-   na nazwę"). The label and icon follow what was picked (now for apps).
+   exists (apps, OBS scenes and sources, audio devices, profiles, pages; owner's rule, 2026-10-15). The label and icon follow what was picked (now for apps).
 4. It works at once on the deck; nothing to save.
 5. Hold and double press are tabs above "What should it do?" (secondary, never in the way).
 

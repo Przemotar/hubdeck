@@ -375,7 +375,7 @@ export function Tour({
             {stop.looks > 1 && stop.id !== "dial" && (
               <div className="tour-looks">
                 <span className="tour-label">{t("tour.look")}</span>
-                {/* what the picked look changes, and where to see it (owner, 2026-10-13: "nie do końca rozumiem") */}
+                {/* what the picked look changes, and where to see it (owner, 2026-10-13) */}
                 <span className="help">{t(`tour.lookHelp.${stop.id}.${stop.look}` as Key)}</span>
                 <div className="row wrap">
                   {Array.from({ length: stop.looks }, (_, i) => (
@@ -406,7 +406,7 @@ export function Tour({
                     {cheer.text}
                   </span>
                   <span className="tour-confetti" aria-hidden="true">
-                    {/* a burst, not a row (owner, 2026-10-14: "lecą w jednej linii"): each piece its own
+                    {/* a burst, not a row (owner, 2026-10-14): each piece its own
                         angle, height, spin and delay, then it falls */}
                     {CONFETTI.map((c, i) => (
                       <i key={i} style={{ ["--dx" as string]: `${c.dx}px`, ["--dy" as string]: `${c.dy}px`, ["--r" as string]: `${c.r}deg`, ["--d" as string]: `${c.d}s`, ["--c" as string]: c.color }} />

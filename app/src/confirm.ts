@@ -4,7 +4,7 @@ import { t } from "./i18n";
 
 /**
  * Questions before something that cannot be undone, asked in HubDeck's own window (owner's pick
- * 1b, 2026-10-23, https://claude.ai/artifact/GCr9VTUJX1bD4CseYo9h1d: like Discord, Spotify and VS
+ * 1b, 2026-10-23: like Discord, Spotify and VS
  * Code's custom dialogs, in the window's look, the button named for what it does). Not
  * `window.confirm`: in HubDeck's window it goes to a dialog command the plugin no longer has and
  * returns a promise, which an `if` takes as yes; the profile was deleted without a question

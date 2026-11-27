@@ -6,8 +6,7 @@ import { Icon, type IconName } from "./Icon";
 import { Thumb } from "./Thumb";
 
 /**
- * "What's new" once after an update (owner, 2026-10-30: "okno What's new, który po … aktualizacji … ma
- * rozpisane co jest nowego … pokazać np. Jakiś Halloweenowy preset", his "2 a"): the release's one big
+ * "What's new" once after an update (owner, 2026-10-30, his "2 a"): the release's one big
  * thing with its moving picture and a way to try it on the deck, a few smaller ones that each open their
  * place, the full notes. Not after a first install (the tour shows the deck), once per release line
  * ("0.2"), again from Help and feedback. Its words come from the same points as the release notes, the

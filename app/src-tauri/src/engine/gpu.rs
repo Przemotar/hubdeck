@@ -1,5 +1,4 @@
-//! The living deck on the graphics card (owner, 2026-10-26: "test tych shaderów na gpu żeby
-//! tworzyć super efekty"; "1 a": the GPU in the engine first). A shader layer is a small WGSL
+//! The living deck on the graphics card (owner, 2026-10-26; "1 a": the GPU in the engine first). A shader layer is a small WGSL
 //! program with fixed inputs, the same for every layer (Shadertoy's and ISF's idea), so new layers
 //! are written as data and checked the same way:
 //!
@@ -215,7 +214,7 @@ fn world(p: vec2<f32>) -> vec2<f32> {
     return v + (vec2<f32>(480.0) - seen) * 0.5;
 }
 // The part of the world square the panel shows, in its own upright coordinates (the upright copies
-// of the scenes, owner 2026-10-29: "przerobić tak żeby też dobrze wyglądały w układzie pionowym"):
+// of the scenes, owner 2026-10-29):
 // its size, 480x272 landscape and 272x480 upright; a panel pixel in it (landscape: the pixel
 // itself); back to the panel; a key window (panel x, y, w, h) in it.
 fn view_size() -> vec2<f32> {
@@ -279,8 +278,8 @@ fn px_smooth(p: vec2<f32>) -> vec3<f32> {
     return mix(mix(px(x, y).rgb, px(x + 1, y).rgb, t.x), mix(px(x, y + 1).rgb, px(x + 1, y + 1).rgb, t.x), t.y);
 }
 // how much of a key's own background a scene behind the icons keeps: a key with its own lighter
-// colour stays a key (owner, 2026-10-26: under the aurora "szare przyciski … robią się
-// niewidoczne"); the default dark keys give way to the scene
+// colour stays a key (owner, 2026-10-26: under the aurora the grey keys
+// disappeared); the default dark keys give way to the scene
 fn keep_bg(base: vec3<f32>) -> f32 {
     return smoothstep(0.13, 0.26, dot(base, vec3<f32>(0.299, 0.587, 0.114))) * 0.8;
 }
@@ -359,7 +358,7 @@ impl ShaderLayer {
     }
 
     /// The layer's program compiled: its bind group layout and its `step`, `under` and `over`
-    /// pipelines (a big scene took 1-2 s the first time; owner, 2026-10-30, "5. tak jak piszesz":
+    /// pipelines (a big scene took 1-2 s the first time; owner, 2026-10-30:
     /// compiled once, kept, and ahead of time by [`super::canvas::warm_up`]).
     fn compile(device: &wgpu::Device, name: &str, code: &str, body: &str) -> Option<Compiled> {
         device.push_error_scope(wgpu::ErrorFilter::Validation);

@@ -1,6 +1,6 @@
 // A draft on the deck for a try when HubDeck restarts is offered back (owner, 2026-10-22: the
-// assistant's changes were on his deck as a try, an install restarted HubDeck and "wróciło mi do
-// poprzedniej wersji"). A test copy tries a draft, is stopped and started again: the window shows
+// assistant's changes were on his deck as a try, an install restarted HubDeck and it went back to
+// the version before). A test copy tries a draft, is stopped and started again: the window shows
 // the banner, "Put it back on the deck" shows the draft again, "Not now" drops the banner, "Use
 // this" keeps the draft as a profile. Screenshot in logs/try-restart.png.
 //   node scripts/ui/try-restart.mjs [path to hubdeck.exe]    # default: the test build

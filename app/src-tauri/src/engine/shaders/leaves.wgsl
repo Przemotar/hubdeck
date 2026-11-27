@@ -101,8 +101,8 @@ fn step(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     // the air: a leaf is light, so a fast one slows hard and soon flutters again, staying on the deck
-    // (owner, 2026-10-30: the press's leaves "mega szybko rozpraszają się i wystrzeliwują na boki tak
-    // że ledwo je widać"); the slow fall is not touched
+    // (owner, 2026-10-30: the press's leaves scattered and shot
+    // sideways so fast they could hardly be seen); the slow fall is not touched
     let speed = length(vec2<f32>(vx, vy));
     if (speed > 40.0) {
         let slow = exp(-dt * speed / 90.0);

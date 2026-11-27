@@ -1,7 +1,6 @@
 // The settings pages of Stream Deck plugins (their property inspectors) in HubDeck's inspector, as
 // a user sees them after putting an action on a key (owner, 2026-10-18: Toggle Audio Device's page
-// ran off the panel and left empty space under it; "Powinieneś być w stanie z kodu przypisać
-// element pluginu do przycisku i sprawdzić jak wygląda"). On a test copy of its own (no deck, never
+// ran off the panel and left empty space under it). On a test copy of its own (no deck, never
 // the focus): installs each plugin from the catalog, puts each of its actions with a settings page
 // on a key, opens it in the window and measures the page: anything past its right edge, empty space
 // under it, a cut-off box. A screenshot of each in logs/plugin-inspectors/.

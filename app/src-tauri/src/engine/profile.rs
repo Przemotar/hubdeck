@@ -93,7 +93,7 @@ pub struct Look {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern_opacity: Option<u8>,
     /// A whole style for the key, its background, texture, light, icon and label made together, as
-    /// a premium icon pack is (owner, 2026-10-25: "te przyciski muszą być topowej jakości"):
+    /// a premium icon pack is (owner, 2026-10-25):
     /// `film`, `glitch`, `neon`, `glass`. Keys only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skin: Option<String>,
@@ -320,8 +320,7 @@ pub struct Effects {
     /// How strong, 0..=100; None = 60.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strength: Option<u8>,
-    /// The layers in drawing order, each with its own options (owner, 2026-10-26: "warstwy i opcje
-    /// na warstwach, bo to buduje nam silnik"); when there are any, the fields above are not used.
+    /// The layers in drawing order, each with its own options (owner, 2026-10-26); when there are any, the fields above are not used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<Layer>,
     /// The preset's colours for the lights (`#rrggbb`: the edge, then the knobs and faders) while
@@ -366,8 +365,7 @@ pub struct Layer {
     /// 2026-10-26: a layer's own answer to a press is a switch of that layer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub react: Option<bool>,
-    /// It wanders (the lamp); None = it stays where its angle puts it (owner, 2026-10-26: "Czy ta
-    /// lampa nie powinna być statyczna tak jak się kąt ustawi a nie że lata?").
+    /// It wanders (the lamp); None = it stays where its angle puts it (owner, 2026-10-26).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moving: Option<bool>,
     /// Which side of the keys it keeps to (`left`, `right`; jack-o'-lanterns, cobwebs); None =
@@ -617,8 +615,7 @@ pub struct LightSettings {
     /// The dial shows a ring that flashes with the edge (off unless asked for).
     pub music_dial: bool,
     /// The knobs' and the faders' LEDs flash too, in their own colors, whenever the edge follows
-    /// the music (owner, 2026-10-19: "z defaultu niech bedzie tylko swiecenie podstawy ale zeby
-    /// mozna bylo dolaczyc jeszcze suwaki i knoby").
+    /// the music (owner, 2026-10-19).
     pub music_knobs: bool,
     pub music_faders: bool,
 }
@@ -746,8 +743,8 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drafts: Vec<String>,
     /// The draft on the deck for a try, kept so a restart in the middle of a try can offer it back
-    /// (owner, 2026-10-22: a restart took the assistant's tried changes off his deck, "wróciło mi
-    /// do poprzedniej wersji").
+    /// (owner, 2026-10-22: a restart took the assistant's tried changes off his deck, back to
+    /// the version before).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trying: Option<String>,
     /// Profiles HubDeck made at once for the installed apps it knows ("Ready for your apps",
@@ -762,7 +759,7 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistant_effort: Option<String>,
     /// The deck assistant may read files, search, use the web and run commands, each command and
-    /// web fetch asked in the window first (owner, 2026-10-12: "dajmy mu więcej mocy"); off by default.
+    /// web fetch asked in the window first (owner, 2026-10-12); off by default.
     #[serde(default, skip_serializing_if = "is_false")]
     pub assistant_power: bool,
     /// The user's own apps HubDeck listens to (Settings > Connections > Your apps).

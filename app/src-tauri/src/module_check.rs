@@ -1,6 +1,5 @@
 //! Settings > Diagnostics: check one module (owner, 2026-11-02, after a faders user's "is it
-//! HubDeck or the module?": "panel do debugowania, w którym można zaznaczyć wybrany moduł i
-//! zdebugować czy działa").
+//! HubDeck or the module?": a panel to pick one module and check that it works).
 //!
 //! - Reads every known feature report of the module (`mh_protocol::report::diagnostic_reads`), with
 //!   how long each took. Reads only: nothing is written to the module's memory.

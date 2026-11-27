@@ -1,20 +1,17 @@
 // Fuji as one picture in the 480x480 world square (`world()`, as the Halloween scenes): lying the
-// deck shows its band y 104..376, upright its column x 104..376. Three zones (owner, 2026-10-29: "te
-// główne rzeczy są w tym 3x3 środkowym, ale po bokach i na górze też są istotne rzeczy, które
-// dopełniają kadr i po prostu są przycinane"): the centre 3x3, seen both ways, holds what makes the
+// deck shows its band y 104..376, upright its column x 104..376. Three zones (owner, 2026-10-29): the centre 3x3, seen both ways, holds what makes the
 // scene (the mountain, the sun, the torii, the banner); the sides, seen lying only, a black pine on
 // the left shore and a pagoda on a hill on the right, reeds in the water; the top and the bottom,
 // seen upright only, cranes in the sky and the branches coming down, a boatman on the lake and
 // reeds in front; the corners are never seen.
-// Japan A, after the owner's reference picture (2026-10-26, "to jest japoński klimat"): a bright,
+// Japan A, after the owner's reference picture (2026-10-26, the Japanese mood): a bright,
 // flat, saturated day held dark by design. The top row: a blue sky with soft clouds, a big
 // red-orange sun low in the middle behind the mountain, cherry branches with dense pink blossom
 // and dark red buds coming in from both top corners; the middle row: Mount Fuji, deep blue with a
 // wide snow cap and shaded ridges, a vermilion torii standing in the water on the right; the bottom
 // row: the calm lake mirroring the mountain, the sun and the torii, a thin line of trees on the
 // shore. On the left a red banner hangs from a string with 日本 in black.
-// Laid out on the key windows (owner, 2026-10-29: "ten łuk ma podporę na łączeniu - jak to ładnie
-// skomponować?"): the centre 3x3 windows stand at x and y 100..180, 200..280, 300..380 of the square
+// Laid out on the key windows (owner, 2026-10-29): the centre 3x3 windows stand at x and y 100..180, 200..280, 300..380 of the square
 // in both turns (within 4 px), the gaps between them at 180..200 and 280..300. The horizon runs
 // through the middle of the middle row, the sun and the peak sit in the row above, their mirror in
 // the row below; every line that matters (the shore, the torii's beams and feet, the waterline under
@@ -651,9 +648,8 @@ fn petal_reaches(a: vec4<f32>, bb: vec4<f32>, lo: vec2<f32>, hi: vec2<f32>) -> b
     let m = select(vec2<f32>(bb.x + 3.0), vec2<f32>(bb.x * 2.6 + 12.0, 8.0), bb.w > 1.5);
     return a.x + m.x >= lo.x && a.x - m.x <= hi.x && a.y + m.y >= lo.y && a.y - m.y <= hi.y;
 }
-// Petals coming off the blossoms on both trees (owner, 2026-10-29: "płatki odrywają się od kwiatów",
-// "spadają jak prawdziwy płatek", "podmuch wiatru", "pływają po jeziorze", "wciśnięcie strząsa
-// garść płatków"): each falls swinging and turning over, the nearer ones bigger and softer, leans with
+// Petals coming off the blossoms on both trees (owner, 2026-10-29: falling as a
+// real petal, gusts of wind, floating on the lake, a press shaking off a handful): each falls swinging and turning over, the nearer ones bigger and softer, leans with
 // the gusts, lands on the lake at its own depth with a small ring and floats there a while, then
 // sinks; a press shakes a handful off the branch above the key. Drawn last, the floating ones too
 // (one pass over the petals).
@@ -752,7 +748,7 @@ fn under(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation
         }
     }
     // the top, seen upright only: a far skein of birds crossing the sky slowly, small dark silhouettes
-    // in a V as in a woodblock print (owner, 2026-10-29: the cranes "wyglądają strasznie słabo", "1 a")
+    // in a V as in a woodblock print (owner, 2026-10-29: the cranes looked very weak, "1 a")
     if (p.y < 100.0) {
         let lead = vec2<f32>(400.0 - fract(tm * 0.011 + 0.35) * 380.0, 46.0 + 5.0 * sin(tm * 0.21));
         if (abs(p.x - lead.x) < 80.0) {

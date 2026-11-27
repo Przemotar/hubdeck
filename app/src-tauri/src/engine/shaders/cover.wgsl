@@ -1,4 +1,4 @@
-// The cover as an aquarium of light (owner, 2026-10-26: "zrób też tę okładkę jako akwarium"): the
+// The cover as an aquarium of light (owner, 2026-10-26): the
 // now-playing cover (64x64, packed RGBA in the state; `aux[0].x` 1 when there is one) laid across
 // the deck behind the icons, softened and flowing like light under water, its colours gathered
 // into caustics, and bright fish of its own colours drifting through. Without a cover, the tint.

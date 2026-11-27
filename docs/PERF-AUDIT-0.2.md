@@ -1,7 +1,7 @@
 # Performance of the deck and the app: audit before 0.2.0
 
-Asked by the owner on 2026-10-27 (session 34): "dokładniejszy audyt wydajności i optymalizacji
-zarówno samego decku jak i apki". Done in the night session 35, built on the frame cost debugger
+Asked by the owner on 2026-10-27 (session 34): a closer audit of performance and optimisation,
+of the deck and of the app alike. Done in the night session 35, built on the frame cost debugger
 (his "ok" to its sketch). Picture quality was never traded (the JPEG settings stay fixed,
 `PROTOCOL.md`); every change was measured before and after.
 

@@ -6,13 +6,9 @@ seasons and places, and themes made from a description. A record and an idea ban
 kept across sessions. It does not steer how a preset is made: that is only the skill
 `.claude/skills/living-deck-preset/` (owner, 2026-10-29, the clean sheet).
 
-Started 2026-10-25/26 (session 31) on the owner's words: the patterns looked "średnio, jakby
-niedopracowane"; "te przyciski muszą być topowej jakości"; then "rozkminiłbym jeszcze inne style -
-ale takie top quality … wykorzystać potęgę opusa 5.5 … rzeczy, które do zrobienia ręcznie …
-byłyby bardzo ciężkie albo nieopłacalne … Chcę mieć w hubdecku topowe rozwiązania, wyprzedające
-znacznie konkurencję", and "Nie musimy tego robić szybko - chcę żebyś to ogarnął na spokojnie,
-dokładnie i porządnie". Also: "może nawet będzie można napisać do cooler mastera i pokazać im co
-zrobiłem".
+Started 2026-10-25/26 (session 31) on the owner's words: the patterns looked middling, unfinished;
+then other styles, top quality, things that would be too hard or too costly to make by hand, so
+that HubDeck is clearly ahead of the competition; and no hurry: calmly, carefully and properly.
 
 ## The aim
 
@@ -20,13 +16,13 @@ Top quality in every part, measured on the real deck, clearly ahead of Stream De
 premium packs (`ARCHITECTURE.md` > The quality aim). A look is ready only after the camera, pixel
 tests, CPU and window numbers, and the owner's pick; the morning after each stage the owner gets
 a **blind test**: films of our effects mixed with premium pack previews, unlabelled, and he picks
-which look better (his "to też", 2026-10-26).
+which look better (his word, 2026-10-26).
 
 ## Status (keep current)
 
 | Part | State | Where |
 |---|---|---|
-| Skins: film, glitch, neon, glass (`look.skin`) | engine, pixel test, API, window (Edit look > Templates > Styles; a page at once in the Living deck panel, with Undo); owner: "Style przycisków - super!" | `render.rs` `skinned`, `skin_layers`; test `skins_keep_the_content_on_the_key` |
+| Skins: film, glitch, neon, glass (`look.skin`) | engine, pixel test, API, window (Edit look > Templates > Styles; a page at once in the Living deck panel, with Undo); the owner liked the key styles | `render.rs` `skinned`, `skin_layers`; test `skins_keep_the_content_on_the_key` |
 | Skin motions: film, glitch, flicker, sparks | engine | `render.rs` `key_motion` |
 | Deck-wide canvas (fog, rain, snow, fireflies, embers) and bats | engine, tests, window (the Living deck chip under the deck, its panel in the inspector's place); owner's test 2026-10-26: rain, snow, ripple kept; fog, fireflies, embers under pictures, bats redone the same day (session 32) | `canvas.rs`, `Profile::effects`, drawn between the keys' backgrounds and content (`Renderer::panel_pixmap_with`) |
 | Reactions (ripple, embers from a press) | engine; `POST /api/effects/press` for apps and films | `canvas.rs` `Ripple` |
@@ -38,11 +34,6 @@ which look better (his "to też", 2026-10-26).
 | Whole device (LEDs, dial) in one effect | idea | |
 | Camera check of the real deck | working (`docs/KNOWLEDGE.md`, USB camera); only when a task needs it and the owner set it up (his word, 2026-10-26) | |
 | The content mask (what of each pixel is icon, label, picture) | engine: the content layer drawn on its own, its alpha given to every effect (`Inputs::mask`) | `render.rs` `panel_pixmap_with`, `canvas.rs` `light_content` |
-
-Pages shown to the owner: the four skins beside premium packs
-https://claude.ai/artifact/Th53JXqZtF8NbWuTcgetb2 ; step 0 research and measurements
-https://claude.ai/artifact/7XT9YxfgcNnkM8r1otc5PP ; the first sketches he rejected (patterns A/B/C)
-https://claude.ai/artifact/2jdYPpZGX4cZ48EfXfhdtG .
 
 ## What others do (checked 2026-10-25)
 
@@ -66,8 +57,7 @@ https://claude.ai/artifact/2jdYPpZGX4cZ48EfXfhdtG .
 
 ## Facts that shape the design (measured)
 
-- **The deck can stand upright** (owner, 2026-10-29: "niektórzy mogą mieć ustawione te 15 klawiszy
-  w pionie"): the drawing turn is 0/90/180/270 (base sensor plus a manual turn, `PROTOCOL.md` >
+- **The deck can stand upright** (owner, 2026-10-29): the drawing turn is 0/90/180/270 (base sensor plus a manual turn, `PROTOCOL.md` >
   Orientation), and at 90/270 the user sees 3 columns x 5 rows. From the code (2026-10-29, not yet
   seen on the deck): particles follow it (`canvas.rs` `down_for`, tests at all four turns), but no
   scene shader reads `f.down`; every scene is composed for the landscape 480x272 only, so upright it
@@ -141,8 +131,8 @@ the cover's colours in Spotify; by date (the Halloween week), by time of day.
 
 ### I. Surprises from ordinary use (owner, 2026-10-26) — decided: not doing ("1 c")
 The owner: a bat (or other visitor) reacts to a press; after ten such meetings, or now and then, a
-bonus effect across the whole screen; "to by było śmieszne", but maybe annoying, maybe a switch, and
-"ludzie będą klikać w rzeczy sobie na deku i to może trochę być słabe". The catch: every press on a
+bonus effect across the whole screen; funny, but maybe annoying, maybe a switch, and people
+would press things on their deck just for it. The catch: every press on a
 deck does something real, so a reward must never invite pressing keys for fun. Proposal (session
 32): surprises only as a side effect of ordinary use (a bat hangs on a key the user presses anyway
 and flies off; a day's count of such meetings now and then sets off a short bonus, e.g. a colony
@@ -166,26 +156,23 @@ into objects of the scene (B); film quality from code (light baked locally at in
 display profile) (C); an AI art director running the method above as a machine, scoring its own
 1:1 frames and learning his taste from his picks (D); the whole device and the room's lights
 through official APIs (E); a world that grows, his Claude Code sessions as lit windows (F: against
-his "»żywe z danych« bym nie robił", said so); an SDK and a workshop (G). Page:
-https://claude.ai/artifact/VjiCgprN2ALU1Y5uG1hErH .
+his no to looks live from data, said so); an SDK and a workshop (G).
 
 ### More ideas (from the talks of session 31, not yet sorted into a stage's work)
 - Screensavers like Elgato's, but live: any canvas effect as the screensaver, the dial included.
 - A camera-measured display profile: the panel's real tone curve corrects every picture before
   it is sent, so dark gradients and textures survive (game changer 2; the owner has not picked it).
-- The deck as a film for the owner's letter to Cooler Master and for the README.
+- The deck as a film for the README.
 - A creature or inhabitants per theme (bats, petals, fireflies); the pet stays on the dial.
 - Sounds per theme: not proposed (the deck has no speaker; PC sound is the user's).
 
-## The plan after session 33 (owner, 2026-10-26: "WOW, SUPER POMYSŁY! CHCĘ ZOBACZYĆ JE WSZYSTKIE!")
+## The plan after session 33 (owner, 2026-10-26)
 
-His words that set it: "Zostawiam Cię samego! Spisz to wszystko dokładnie a potem działaj
-autonomicznie non stop … Wszystko dodawaj w tych opcjach living deck (chyba że coś nie będzie
-pasowało i będzie wymagało innego miejsca). Nie spiesz się. Rób wszystko dokładnie i najwyższej
-jakości i wydajności." Earlier the same day: A1 (sending only the keys' squares, the strip at a
-key's edge standing still) is **not done** ("nie możemy robić tak że widać jakieś ucięcia … Chcę
-maksymalną optymalizację przy maksymalnej jakości"); Claude agents on the deck: no ("nie chcę mieć
-agentów claude na decku"); the Mac: later.
+His words that set it: write it all down carefully, then work on alone without a stop; add
+everything to the Living deck options unless something needs another place; no hurry; everything
+careful, of the highest quality and performance. Earlier the same day: A1 (sending only the keys'
+squares, the strip at a key's edge standing still) is **not done** (no visible cuts: the most
+optimisation at the highest quality); Claude agents on the deck: no; the Mac: later.
 
 **What makes this deck different, and what the block effects build on**: the 15 keys are windows
 onto **one** screen (480x272), with hidden strips (21-24 px) under the plastic frames between
@@ -207,7 +194,7 @@ where a look is chosen; nothing goes in the panel that is not top quality):
 3. **A3** flashes by the backlight (no picture), **A4** the key colour command as an instant
    answer to a press.
 4. **B5** icons as objects (gold, chrome, glass, relief under the lamp): Firefox first, filmed.
-5. **K. Effects built on the blocks** (all six, his "chcę zobaczyć je wszystkie"):
+5. **K. Effects built on the blocks** (all six, he wanted to see them all):
    - **K1 Glass blocks**: each key a thick glass brick: whatever lies behind (sky, water, aurora)
      refracts in each brick on its own, with a lit bevelled edge and a reflection; the lamp's
      light goes through the glass.
@@ -230,16 +217,15 @@ where a look is chosen; nothing goes in the panel that is not top quality):
 7. **More layers** (each must be top quality and "wow", or it is dropped by me before he sees
    it): frost growing in crystals that melts under a finger; a holographic foil shifting with the
    dial's turn; a lava lamp whose blobs cross the blocks; ink spreading in water.
-8. **The cover's colours** (his "ok dodajmy taką opcję w live decku"): the now-playing cover's
-   colours become the living deck's tint (an option in the panel), and "Lubię to" gets its own
+8. **The cover's colours** (his ok, as an option in the living deck): the now-playing cover's
+   colours become the living deck's tint (an option in the panel), and a Like key gets its own
    reaction (a heart spreading over the keys).
-9. **The pixel tests** (his "ale jak?", answered 2026-10-26): (a) the camera measurement as one
+9. **The pixel tests** (his "how?", answered 2026-10-26): (a) the camera measurement as one
    command (`examples/align.rs` plus its analysis: per key "on" or "a pixel to the right"), run
    after a hardware or camera change; (b) automatic, without a camera, in every build: the
    measured key table kept, and on every effect the icons' edges must not move between frames
    (the jitter test that would have caught the lamp's stepping shadow).
-10. Then (owner, 2026-10-26 19:35: "C10 … tego nie róbmy. Możemy motywy wrzucić wcześniej? Przed
-    C9?"): **themes** (Halloween with pumpkins and real spookiness, Christmas, Japan, Poland; a
+10. Then (owner, 2026-10-26 19:35: not C10; the themes earlier, before C9): **themes** (Halloween with pumpkins and real spookiness, Christmas, Japan, Poland; a
     restatement and a sketch first, built on his ok), then C9 (the LEDs in the same effect), D11
     (effects from data), E12-E14 (moving previews, saved sets, a live load bar), the community
     gallery (stage 5), the release with Discord. **C10 (the dial's screen) not done.** The Mac later.
@@ -249,7 +235,10 @@ Behind the icons, Light on the icons, Finish); a new category only where none fi
 change). Each new effect gets its tile, its settings, its cost on the load bar, a walk on the
 test copy with his profiles, a pixel test and a camera film.
 
-## Themes and spreading presses (owner, 2026-10-26 19:40: "1 a, tak super pomysł … po jednej rundzie ideacji na każdy z tych motywów … każdy z tych efektów musi być na maksa dopieszczony … wow efekt (ale nie kosztem wydajności)"; "efekty naciśnięcia … które rozchodzą się na pozostałe przyciski … zaskocz mnie")
+## Themes and spreading presses (owner, 2026-10-26 19:40: "1 a")
+
+One round of ideas for each theme; every effect polished to the end, a wow effect, but not at the
+cost of performance.
 
 A theme is one click in the Living deck panel: it switches on its layers with its palette (they
 show as switched-on tiles below and stay adjustable); the owner's key styles stay. Each theme's
@@ -257,7 +246,7 @@ round of ideas, the picks marked ✓ (built in this order: Halloween before 31.1
 Christmas, Japan, Poland):
 
 - **Halloween**: ✓ jack-o'-lanterns on the keys' floors, flickering like candles, the pressed key's
-  flaring (his "tak super pomysł"); ✓ eyes in the dark that open in empty corners, blink, and look
+  flaring (he liked the idea); ✓ eyes in the dark that open in empty corners, blink, and look
   at the key just pressed; ✓ a ghost drifting behind the windows, gone behind each frame, its glow
   on the icons' edges; ✓ a spider letting itself down on a thread into a key, climbing back when
   that key is pressed; ✓ cobwebs in the windows' corners with a drop of dew catching the light;
@@ -288,7 +277,7 @@ travel), all in "On a press":
 - **Colour bloom**: the pressed key's colour floods outward key by key (thought of; built if the
   five above leave room).
 
-## The plan after session 32 (owner's "1 a", 2026-10-26: "Super pomysły")
+## The plan after session 32 (owner's "1 a", 2026-10-26)
 
 Built so far: the effects in six categories switched on and off (owner: categories, not a stack of
 layers), the engine draws them in a fixed order; GPU layers (water, lamp, night sky, tiles); 22 a
@@ -298,7 +287,7 @@ needed) before the owner looks:
 
 **A. The engine: smoothness and cost** (every later effect needs the headroom)
 1. ~~The last 5 % to 24 a second: with effects on, send only the keys' squares, not the strips
-   round them (16 % fewer bytes on snow, measured).~~ Not done (owner, 2026-10-30: "Nie robimy tego wysylania samych kwadratow").
+   round them (16 % fewer bytes on snow, measured).~~ Not done (owner, 2026-10-30).
 2. CPU back under 15 %: fog and embers on the GPU (2.2 and 2.4 ms a frame on the CPU now), and all
    GPU layers in one round trip to the card instead of one each.
 3. Flashes by the screen's backlight (lightning, pulses): no picture sent; 4-24 ms a change
@@ -328,13 +317,13 @@ needed) before the owner looks:
 14. The load bar from a live measurement instead of a table.
 
 Then themes (Halloween with pumpkins and real spookiness, Christmas, Japan, Poland) built from
-these blocks; the first Halloween attempt (fog, fire, wisps over plain keys) was rejected: "nie
-czuć tutaj klimatu halloween. Spodziewałem się jakiś dyń, spooky".
+these blocks; the first Halloween attempt (fog, fire, wisps over plain keys) was rejected: no
+Halloween mood, he expected pumpkins, something spooky.
 
 ## Architecture: built so no later stage is blocked
 
-The owner, 2026-10-26: "musisz to mądrze zaplanować, żeby przygotować architekturę i systemy tak,
-żeby te kolejne rzeczy dało się robić, a nie żeby jakimś ruchem zablokować resztę możliwości".
+The owner, 2026-10-26: plan it wisely, so the architecture and systems let the next things be
+built, and no move blocks the other possibilities.
 Every stage builds on these seven parts; none of them may be cut short by a later shortcut.
 
 1. **One effect interface for every kind of maker.** An effect gets the same inputs and draws into
@@ -358,18 +347,15 @@ Every stage builds on these seven parts; none of them may be cut short by a late
    finishes per control, with each parameter's type, range and default declared so the window
    builds its sliders by itself (like ISF's JSON header). A built-in effect and a shader file are
    referenced the same way; themes become files that can be shared.
-6. **Quality and cost.** **Full picture quality always** (owner, 2026-10-26: "nie możemy pogarszać
-   jakości … musimy optymalizować tak, żeby nie tracić jakości"): no lower JPEG while effects run;
+6. **Quality and cost.** **Full picture quality always** (owner, 2026-10-26): no lower JPEG while effects run;
    the speed comes from drawing less (tiles kept, effects at their own resolution, the content
    layer cached), never from a worse picture of the content. Each effect has a measured cost; the
-   engine keeps a CPU budget per machine (the Mac too, owner: "przetestujemy to też na Macu") by
+   engine keeps a CPU budget per machine (the Mac too, owner) by
    lowering the effect's own resolution or rate, never the content's.
-7. **Safety and checks.** Effects that flash carry a warning in the window (owner: "dodamy
-   ostrzeżenia przy tych trybach") and a flash limiter (WCAG's three flashes a second).
+7. **Safety and checks.** Effects that flash carry a warning in the window (owner) and a flash limiter (WCAG's three flashes a second).
    Reduce motion was taken out on 2026-11-01 (owner: an accidental switch makes the deck look broken). Every look and effect, built-in or AI-made, goes through the same
    checks: pixel tests (content readable, the brightness rule: background >= ~#24 to read as
-   colour, content >= ~#70), the CPU and the window's memory measured (owner: "trzeba będzie
-   zrobić pomiar"), the camera on the real deck.
+   colour, content >= ~#70), the CPU and the window's memory measured (owner), the camera on the real deck.
 
 ## Stages
 
@@ -394,16 +380,13 @@ this document.
 4. **Effects written by AI**: the shader runtime behind the same interface (wgpu: size and
    stability measured), the theme from a description (blocks or a program), validated by the same
    checks; compared with stage 1's effects on possibilities, customisation, wow and quality.
-5. **Sharing and reach** (owner, 2026-10-26: "super pomysł! … zachęcać community do działania i
-   dzielenia się … miejsce gdzie zbieramy te motywy zrobione przez ludzi, inni mogą oceniać,
-   pobierać"): a community theme gallery: people publish their themes (made by hand or from a
+5. **Sharing and reach** (owner, 2026-10-26): a community theme gallery: people publish their themes (made by hand or from a
    description), others browse with live previews, rate and install in one click; themes are
    data (and checked shader files), so installing one runs no outside code; the same checks as
    built-in looks (readability, CPU, flashes) before a theme is listed; where it lives (a GitHub
    repository with submissions as pull requests and a gallery page, or a small service) and
    moderation are open questions. Then theme files and a gallery, an editor (gallery first, sliders, then
-   layers), the Mac's gate and quality levels, blind tests, the film and the letter to Cooler
-   Master.
+   layers), the Mac's gate and quality levels, blind tests, the film.
 
 ## The hostile critique (2026-10-26) and the answers
 
@@ -422,29 +405,28 @@ this document.
 | "Wow" judged by me after I got the patterns wrong | the camera, and a blind test with the owner |
 
 ## Decisions (owner's words, dates)
-- 2026-10-26 (session 32, after testing the 09:28 build): "deszcz jest bardzo fajny, śnieg super
-  i fajnie się osadza na przyciskach (… czy nie da się tak zrobić żeby faktycznie osiadał na ikonach
-  od góry?)", "Ripple super efekt - to jest wow!", "Style przycisków - super!"; to redo: fog "dosyć
-  słaby bo nie widać go i z nim przyciski jakoś tak drżą", fireflies "chaotyczne trochę i średnio
-  wygląda", embers under keys with their own black pictures did not show, bats "tanio" without real
-  behaviour or variety; then "Może się nawarstwiać bardziej" (snow).
+- 2026-10-26 (session 32, after testing the 09:28 build): the rain very good, the snow great and
+  settling nicely on the keys (could it settle on top of the icons?), the ripple a wow, the key
+  styles great; to redo: the fog weak, hard to see and the keys trembled with it, the fireflies a
+  bit chaotic, embers under keys with their own black pictures did not show, the bats cheap
+  without real behaviour or variety; then the snow could build up more.
 
 - 2026-10-26: a theme is kept in the profile (each profile may have its own); the user's own key
   styles stay and the theme adds the background, effects and lights ("1a").
-- 2026-10-26: a blind test after each stage ("to też"); with context left, go on with the other
+- 2026-10-26: a blind test after each stage; with context left, go on with the other
   ideas to explore.
 
-- 2026-10-26: no lower picture quality, ever: optimise instead ("nie możemy pogarszać jakości");
+- 2026-10-26: no lower picture quality, ever: optimise instead;
   test on the Mac too; warnings on flashing modes; measure the window; write down and group all
   ideas into stages, and plan the architecture so later stages are never blocked.
 
-- 2026-10-25: four skins to build into the app ("1 a"); "fajne, szczególnie ten film i glitch".
+- 2026-10-25: four skins to build into the app ("1 a"); film and glitch liked most.
 - 2026-10-25: all three samples A, B and C ("1 c"); step 0 and 1 first ("1 a").
-- 2026-10-25: 105 ms for drawing a page of neon keys is acceptable ("i tak nie przełącza się jak
-  się już ustawi"), unless switching redraws effects.
+- 2026-10-25: 105 ms for drawing a page of neon keys is acceptable (a page is not switched
+  once it is set), unless switching redraws effects.
 - 2026-10-25: a USB camera looks at the deck so looks are checked on the real screen ("1 a").
 - 2026-10-26: the night's order: the ripple from a press and Halloween on the real deck first, then
-  many effects, each polished ("1 a i c - ale opcja C też musi być dopracowana mega dobrze"); the
+  many effects, each polished ("1 a" and "c", option C polished very well too); the
   original plan (effects computed in the engine on the CPU), and at the end a test of game changer 1
   (the look as a shader program written by AI, one field over the whole device incl. LEDs, files
   like ISF) to compare which gives more: possibilities, customisation, wow, quality.

@@ -264,7 +264,7 @@ pub enum Command {
 
 /// Send `command` to the player whose song the dial shows. macOS: the system's media keys go to
 /// the app that played last (a YouTube tab) while the dial shows Spotify or Music (owner,
-/// 2026-10-14: "klikam żeby ją wznowić, a wznawia się to co na youtube"), so the player is told
+/// 2026-10-14), so the player is told
 /// directly. None: no such player here (the caller presses the media key).
 pub fn command(command: Command) -> Option<Result<(), String>> {
     platform::command(command)

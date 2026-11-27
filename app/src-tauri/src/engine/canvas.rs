@@ -492,7 +492,7 @@ impl Effect for Rain {
 // snow settles on the top edge of every key window and on the top of what is drawn on the key
 // (icons, labels, pictures: the content's mask), thick where it is flat, thin or none where it is
 // steep, with a glint now and then; a press knocks a key's snow off in a puff (owner, 2026-10-26:
-// "Zastanawiam się czy nie da się tak zrobić żeby faktycznie osiadał na ikonach od góry?").
+// could it really settle on top of the icons?).
 
 struct Flake {
     x: f32,
@@ -637,8 +637,7 @@ impl Effect for Snow {
                     let r = drift.surface[(i + 1).min(len - 1)];
                     let slope = if l < 0.0 || r < 0.0 { 3.0 } else { (r - l).abs() / 2.0 };
                     let stick = (1.0 - (slope - 0.6) / 1.8).clamp(0.0, 1.0);
-                    // it keeps building for half a minute (owner, 2026-10-26: "Może się nawarstwiać
-                    // bardziej"), never into the key's own cap above it
+                    // it keeps building for half a minute (owner, 2026-10-26), never into the key's own cap above it
                     let room = drift.surface[i] - cap.and_then(|c| c.get(i)).copied().unwrap_or(0.0) - 2.0;
                     let want = (stick * (5.0 + 2.6 * noise(i as f32 / 5.0, k as f32 * 7.0, 64, 41))).min(room.max(0.0));
                     let grow = input.dt * 0.32 * (0.6 + noise(i as f32 / 4.0, input.t * 0.25 + k as f32, 64, 43));
@@ -725,7 +724,7 @@ impl Effect for Snow {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Fireflies, as on a summer evening (owner, 2026-10-26: the first ones were "chaotyczne"): few
+// Fireflies, as on a summer evening (owner, 2026-10-26: the first ones were chaotic): few
 // lights drifting slowly on smooth curving paths, low over the deck and rising a little; each is
 // dark most of the time and flashes now and then (a quick rise, a slow fade), some twice; now and
 // then a wave of flashes runs across the deck as real fireflies sync; near ones big and soft, far
@@ -1164,7 +1163,7 @@ impl Effect for Fog {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Bats (owner, 2026-10-26: the first one looked "tanio", without real behaviour or variety): a
+// Bats (owner, 2026-10-26: the first one looked cheap, without real behaviour or variety): a
 // bat drawn as one: membrane wings between finger bones with a scalloped trailing edge, a furry
 // body, ears and two glints of eyes, a rim of the tint so it reads on black; its wings beat down
 // fully spread and come up half folded, and now and then it glides. They come as one bat on an
@@ -1778,12 +1777,12 @@ pub const GPU_KINDS: &[&str] = &[
 ];
 /// The scenes with an upright copy, `<kind>-up`: the same layer (its state, its answer to a press,
 /// its place in the stack) drawn from `shaders/upright/<kind>.wgsl`, composed for the deck standing
-/// upright as well as lying (owner, 2026-10-29: "zrób ich kopie a nie przerabiaj na oryginałach").
+/// upright as well as lying (owner, 2026-10-29).
 /// Landscape they draw what the original draws, but for those in [`REDRAWN`].
 pub const UPRIGHT: &[&str] = &["goldlight", "mist", "mushrooms", "leaves", "woodland", "fuji", "sakura", "koi", "matrix", "synthwave", "circuit", "nebula", "spectrum"];
 
 /// The upright copies drawn anew as one picture in the world square, lying as well as upright (owner,
-/// 2026-10-29: Fuji laid out on the key windows; "nie będziemy przerabiać pozostałych"; the koi pond
+/// 2026-10-29: Fuji laid out on the key windows; the koi pond
 /// redone "bez kamieni"): lying
 /// they no longer draw their original.
 #[cfg(test)]
@@ -1982,12 +1981,11 @@ struct OnGpu {
 
 /// The folder a GPU layer's WGSL is read from instead of the built-in one, when one is set: the
 /// `HUBDECK_SHADER_DIR` variable, or a test build's `shader-dir.txt` in the app's data folder
-/// (owner, 2026-10-26: "rustc znowu masakrycznie zwiększa usage … nie możemy bez tego testować i
-/// iterować?"). Release builds ignore the file (built without `HUBDECK_TEST_BUILD`).
+/// (owner, 2026-10-26). Release builds ignore the file (built without `HUBDECK_TEST_BUILD`).
 /// Whether looks being tried (`x-<name>.wgsl`) can run here: a test build or `HUBDECK_SHADER_DIR`.
 /// The layers of the built-in presets and the screensavers, compiled on the card in the background
 /// a while after start, so the first switch to a big scene does not hold the deck for 1-2 s while
-/// its program compiles (owner, 2026-10-30, "5. tak jak piszesz"; the compiled programs are kept in
+/// its program compiles (owner, 2026-10-30; the compiled programs are kept in
 /// `gpu.rs`). Kinds without a program of their own are skipped.
 const WARM: &[&str] = &[
     "hollowhill",
@@ -2091,7 +2089,7 @@ const MOON_R: f32 = 15.5;
 
 /// Where the night sky's moon leaves the content most room: the place in a key's window, top row
 /// first, whose disc and a little round it the content covers least (owner, 2026-10-26: the moon
-/// was "i tak za ikonkami"). x, y and the radius, panel pixels.
+/// was behind the icons anyway). x, y and the radius, panel pixels.
 fn moon_place(keys: &[KeyPlace], mask: &[u8]) -> [f32; 4] {
     let r = MOON_R;
     let mut best = (f32::MAX, [0.0; 4]);
@@ -2183,8 +2181,7 @@ impl OnGpu {
             "stone" => ("stone", include_str!("shaders/stone.wgsl"), (1, 1)),
             "slime" => ("slime", include_str!("shaders/slime.wgsl"), (1, 1)),
             "spectral" => ("spectral", include_str!("shaders/spectral.wgsl"), (1, 1)),
-            // Poland's golden autumn and Japan (owner, 2026-10-26: "Zacznik polskiej złotej jesieni
-            // i japonii"); leaves and petals are particles kept on the card, 64 of 8 cells each
+            // Poland's golden autumn and Japan (owner, 2026-10-26); leaves and petals are particles kept on the card, 64 of 8 cells each
             "leaves" => ("leaves", include_str!("shaders/leaves.wgsl"), (PARTICLE_CELLS, 1)),
             "sakura" => ("sakura", include_str!("shaders/sakura.wgsl"), (PARTICLE_CELLS, 1)),
             "storks" => ("storks", include_str!("shaders/storks.wgsl"), (1, 1)),
@@ -2211,7 +2208,7 @@ impl OnGpu {
             // R2 X2a i R4 C+"): Hollow Hill and Lantern Hollow, kept as he judged them in trial slots
             "hollowhill" => ("hollowhill", include_str!("shaders/hollowhill.wgsl"), (1, 1)),
             "lanternhollow" => ("lanternhollow", include_str!("shaders/lanternhollow.wgsl"), (1, 1)),
-            // Tokyo Rain, made by the skill's agent and kept from its trial slot (owner, 2026-10-30: "bo jest spoko")
+            // Tokyo Rain, made by the skill's agent and kept from its trial slot (owner, 2026-10-30)
             "tokyorain" => ("tokyorain", include_str!("shaders/tokyorain.wgsl"), (1, 1)),
             // a look being tried: `x-<name>.wgsl` from the shader folder, so only where one is read
             // (`HUBDECK_SHADER_DIR`, or a test build's `shader-dir.txt`; a release never)
@@ -2876,8 +2873,7 @@ impl OnGpu {
                         }
                 });
                 // the newest press first: scenes that show one press read `aux[0]`, and the oldest there
-                // kept a second press on the same key from playing again (owner, 2026-10-30: "przycisk
-                // nacisnąć i sekundę później nacisnąć i powinien być ten sam efekt powtórzony")
+                // kept a second press on the same key from playing again (owner, 2026-10-30)
                 #[allow(clippy::needless_range_loop)] // the index reads several arrays at once
                 for i in 0..3 {
                     aux[i] = list.iter().rev().nth(i).map_or([0.0; 4], |b| [b.0, b.1, b.2, 1.0]);
@@ -2967,9 +2963,8 @@ pub struct Canvas {
 }
 
 /// The kinds that paint the keys' backgrounds as a scene: the icons and labels on them get a soft
-/// shadow of their own shape, so they stand out from the scene (owner's "1 a", 2026-10-27: "spada
-/// wtedy czytelnosc przyciskó (np. tych szarych)"; the shape, not a box: his "1 a", 2026-10-30, to
-/// "TE cienie pod ikonami strasznie slabo wygladaja", https://claude.ai/artifact/49hkreHQu3U55R4iKmEtHG).
+/// shadow of their own shape, so they stand out from the scene (owner's "1 a", 2026-10-27; the shape, not a box: his "1 a", 2026-10-30, as the
+/// first shadows under the icons looked very weak).
 /// How dark the shadow is at its densest (0..255): about three fifths.
 const SHADOW_DARKEN: u32 = 158;
 /// How far the shadow is spread: three box blurs of this radius (a gaussian of ~2.2 px).
@@ -3275,8 +3270,7 @@ impl Canvas {
 
     /// Each layer's time (its step and drawing, the GPU's upload and read-back included) since the
     /// last call, by kind in the engine's order, then the halo behind the icons ("halo"); the
-    /// frame cost debugger (owner, 2026-10-27: "debugger który pokaże mi ile każdy z
-    /// efektów/laerów dodane ms na obliczenia").
+    /// frame cost debugger (owner, 2026-10-27).
     pub fn costs(&mut self) -> Vec<(String, std::time::Duration)> {
         let mut out: Vec<(String, std::time::Duration)> = self.layers.iter_mut().map(|l| (l.kind.clone(), std::mem::take(&mut l.spent))).collect();
         if !self.halo_spent.is_zero() {
@@ -3868,8 +3862,7 @@ mod tests {
                 })
                 .collect();
         }
-        // the bare scene: keys with no icon, label or picture (owner, 2026-10-29: "Pokażesz mi gołe tła?
-        // Bez ikon i ramek?")
+        // the bare scene: keys with no icon, label or picture (owner, 2026-10-29)
         if std::env::var("HUBDECK_BARE").is_ok() {
             looks = (0..15).map(|_| Look { bg: s("#1b1a20"), t: 0.0001, ..Look::default() }).collect();
         }

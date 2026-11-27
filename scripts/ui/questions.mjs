@@ -1,5 +1,5 @@
 // Every question HubDeck asks before something that cannot be undone, as a user meets it (owner,
-// 2026-10-23: "dodaj ten test siedmiu pytań do bramki"; the questions are HubDeck's own since his
+// 2026-10-23; the questions are HubDeck's own since his
 // pick 1b that day). Each must come up in the window, name what it is about, and Cancel (or
 // Escape) must change nothing: no delete, uninstall, restore or rollback reaches the engine.
 // On 2026-10-18 a question stopped asking and a profile went without one; this catches that.

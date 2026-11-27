@@ -244,8 +244,7 @@ pub const BODY_PARAM: &str = "body";
 /// The param of how the body picture sits: `{size, x, y}`, size in percent, x and y in dial pixels.
 pub const FIT_PARAM: &str = "bodyFit";
 
-/// A body picture of the user's own and how it sits (owner's 2a, 2026-10-18: "położenie i
-/// rozmiar ... żeby sobie sam mógł dopasować ten obrazek").
+/// A body picture of the user's own and how it sits (owner's 2a, 2026-10-18).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
     pub name: String,
@@ -376,7 +375,7 @@ pub fn dial_svg_with(pet: &Pet, mood: Mood, t: f32, now: Instant, rotation: i32,
     match body.and_then(|fit| body_picture(&fit.name).map(|p| (p, fit))) {
         // the picture stands where Mochi stands, a little bigger than it, in its own shape: what
         // is see-through in it stays so, a picture without see-through parts is its rectangle
-        // (owner, 2026-10-18: "alfa jest brana z obrazka - a nie że zawsze jest kształt mochi");
+        // (owner, 2026-10-18);
         // its size grows from the ground up
         Some(((uri, _), fit)) => {
             let (w, h) = (152.0 * fit.size, 140.0 * fit.size);
@@ -384,7 +383,7 @@ pub fn dial_svg_with(pet: &Pet, mood: Mood, t: f32, now: Instant, rotation: i32,
         }
         None => {
             b += &format!(r#"<path d="{SHAPE}" fill="url(#pbd)"/><path d="{SHAPE}" fill="url(#psh)"/>"#);
-            // the soft shine on the left (the lit edge on the right went: owner, "wygląda słabo")
+            // the soft shine on the left (the lit edge on the right went: owner, it looked weak)
             b += r##"<ellipse cx="94" cy="100" rx="22" ry="14" fill="url(#pglo)" opacity=".6" transform="rotate(-28 94 100)"/><circle cx="86" cy="95" r="3.2" fill="#fff" opacity=".9"/>"##;
         }
     }
@@ -477,8 +476,7 @@ pub fn dial_svg_with(pet: &Pet, mood: Mood, t: f32, now: Instant, rotation: i32,
             }
         }
     }
-    // what it wants, in a thought bubble with a picture and no words (owner, 2026-10-16: "nie
-    // wiedziałem czemu był smutny i nie ma napisane co trzeba zrobić"; no text over it, his pick
+    // what it wants, in a thought bubble with a picture and no words (owner, 2026-10-16; no text over it, his pick
     // of 2026-10-14): a cookie when hungry (double press), a heart when sad (press), a moon late
     // at night (hold); gone while a touch plays and once it has what it wanted
     if moment.is_none() {
@@ -494,8 +492,7 @@ pub fn dial_svg_with(pet: &Pet, mood: Mood, t: f32, now: Instant, rotation: i32,
                 r##"<g transform="translate(0 {bob:.1})"><circle cx="160" cy="96" r="4.5" fill="#f4f1ff" opacity=".9"/><circle cx="170" cy="84" r="7" fill="#f4f1ff" opacity=".92"/><circle cx="186" cy="60" r="24" fill="#f4f1ff" opacity=".95"/><g transform="translate(186 60)">{icon}</g></g>"##
             );
             // and how to give it: a fingertip that taps once (press), twice (double press) or
-            // stays down while a ring fills (hold), every 2.1 s (owner, 2026-10-16: "może powinna
-            // być animacja gestu pokazana?"); on the loop's grid, so the resting frames still repeat
+            // stays down while a ring fills (hold), every 2.1 s (owner, 2026-10-16); on the loop's grid, so the resting frames still repeat
             let cycle = LOOP / 8.0;
             let p = (t % cycle) / cycle;
             let (fx, fy) = (206.0_f32, 108.0_f32);
@@ -544,7 +541,7 @@ pub fn dial_svg_with(pet: &Pet, mood: Mood, t: f32, now: Instant, rotation: i32,
             );
         }
     }
-    // no name or mood over it (owner, 2026-10-14: "nie da się bez tekstu, żeby było czyściej?"):
+    // no name or mood over it (owner, 2026-10-14):
     // its face and the dial's color say how it feels
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{s}" height="{s}" viewBox="0 0 {s} {s}"><g transform="rotate({rotation} {c} {c})">{b}</g></svg>"#)
 }

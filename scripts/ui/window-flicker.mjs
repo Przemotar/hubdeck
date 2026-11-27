@@ -1,5 +1,4 @@
-// Do the window's keys flicker while the deck moves (owner, 2026-10-27: "migoczą przyciski na apce
-// … spada czytelnosc")? A test copy with his profiles picks a theme by a click in the Living deck
+// Do the window's keys flicker while the deck moves (owner, 2026-10-27)? A test copy with his profiles picks a theme by a click in the Living deck
 // panel, as he would, then records the window's own frames (CDP screencast, every frame the page
 // paints) for `seconds` and measures each key's brightness in each frame: a key that goes much
 // darker for a frame or two and comes back is a flash (a picture swapped in before it was decoded).

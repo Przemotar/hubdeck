@@ -1,5 +1,5 @@
 // Opening the Screensaver panel from its chip under the deck must not make the window jump (owner,
-// 2026-10-30: "jak kikma przycisk screensavera … mi miga na chwile i cos dziwnego (jaky budyz deck)").
+// 2026-10-30).
 // On a test copy with his profiles (its window off screen, never the focus): every animation frame
 // for 1.5 s after the click, where the deck stands and whether the panel is there; a frame with no
 // panel on the right, or the deck moving, is the flash. Screenshots in logs/saver-open/.
@@ -88,7 +88,7 @@ try {
     await win.locator("aside.inspector.living-panel button[aria-label]").first().click().catch(() => {});
     await sleep(800);
   }
-  // a preset as the screensaver (owner, 2026-10-30: "presety dorzucamy jako screensavery tez"): its tile
+  // a preset as the screensaver (owner, 2026-10-30): its tile
   // previews it, the deck moves, a press only wakes it
   const shownNow = () => win.evaluate(() => window.__TAURI_INTERNALS__.invoke("saver_shown"));
   const api = (route, body) => {
@@ -115,7 +115,7 @@ try {
   await sleep(800);
 
   // a screensaver previewed from its tile, then Deck look: the preset tried shows, not the screensaver
-  // (owner, 2026-10-30: "jak wchodze w living deck to wtedy dalej widze screensaver")
+  // (owner, 2026-10-30)
   await win.locator("[data-guide='saver']").click();
   await sleep(1000);
   await win.locator("aside.inspector.living-panel .dl-tile").first().click();

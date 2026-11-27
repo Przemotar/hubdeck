@@ -1,5 +1,4 @@
-// From the Plugins tab to a plugin's action on a key, as a new user goes (owner, 2026-10-18: "Jak
-// wchodzę w plugins to jak mam ich użyć? ... czy to jest intuicyjne i wygodne"). On a test copy of
+// From the Plugins tab to a plugin's action on a key, as a new user goes (owner, 2026-10-18). On a test copy of
 // its own (virtual modules, never the focus): install a plugin in the tab, then find its actions
 // and put one on a key; every step gets a screenshot (logs/plugin-use-*.png) and a note of what the
 // window says next.
@@ -58,7 +57,7 @@ try {
   // plugins below the built-in groups, a new one too (owner's 1b, 2026-10-18), opened and scrolled to
   check("a new plugin sits below the built-in groups, open and in view", firstGroup !== "Audio Switcher" && (await page.locator(".chooser-group-head", { hasText: "Audio Switcher" }).first().isVisible()) && (await page.locator(".chooser-group-head", { hasText: "Audio Switcher" }).first().evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })), `first group: ${firstGroup}`);
   // its group has the plugin's own picture, as Stream Deck shows its CategoryIcon (owner, 2026-10-18:
-  // "czy to celowo że nie mają żadnych ikon?")
+  // no icons at all, on purpose?)
   const groupImg = await page.locator(".chooser-group-head", { hasText: "Audio Switcher" }).first().locator(".library-icon img").getAttribute("src").catch(() => null);
   check("its group in the library has the plugin's picture", !!groupImg?.startsWith("data:image/"), String(groupImg).slice(0, 40));
   await shot("use-it");

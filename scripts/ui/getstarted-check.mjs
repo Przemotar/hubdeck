@@ -1,6 +1,5 @@
 // Get started must not show the tour's big purple button for a moment when the tour was done
-// (owner, 2026-10-18: "jak wchodzę w Getting started to dalej mi przez chwilę blinkuje ten duży
-// fioletowy przycisk"), nor the AI assistant's loading line when the tab opens again. On a test
+// (owner, 2026-10-18), nor the AI assistant's loading line when the tab opens again. On a test
 // copy of the owner's data (the tour done there): every frame after a click on the tab is recorded
 // (requestAnimationFrame), plus screenshots of the first ones.
 //   node scripts/ui/getstarted-check.mjs     # screenshots in logs/getstarted-*.png

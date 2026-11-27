@@ -1,4 +1,4 @@
-// Modules hanging over the base's edge (owner, 2026-10-19: "mozna wpiac panele w dowolny styk";
+// Modules hanging over the base's edge (owner, 2026-10-19;
 // #4: keys in 1-1-1 were drawn on top of the faders). A test copy (virtual modules, no deck, never
 // the focus) with Zendeman's deck from the #4 diagnostics, then the owner's slot 4-4 for the keys:
 // the deck view and Edit layout in dark and light, at two window sizes; nothing may overlap or be

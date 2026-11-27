@@ -1,12 +1,12 @@
 # A build for the owner's deck to test, faster than a release build (owner's pick 1a, 2026-10-18:
-# "Da się jakoś zrobić żeby szybciej się budowało?"; release builds took 10-11 min). Thin LTO, 16
+# release builds took 10-11 min). Thin LTO, 16
 # codegen units and incremental compiling, in a target folder of its own so the release build's
 # cache stays as it is. Public releases keep the full settings (Cargo.toml) and are built by CI.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts/test-build.ps1      # then scripts/win-install.ps1
 $ErrorActionPreference = "Stop"
 # below normal, so the owner's own programs keep the processor while it builds (owner, 2026-10-26:
-# "coś mi mega zamula"); cargo and rustc started from here inherit it
+# the machine slowed down); cargo and rustc started from here inherit it
 (Get-Process -Id $PID).PriorityClass = "Idle"
 $root = Split-Path -Parent $PSScriptRoot
 $env:CARGO_TARGET_DIR = Join-Path $root "target\test-build"

@@ -1,5 +1,4 @@
-// The living deck on the deck (docs/LIVING-DECK.md; owner, 2026-10-26: "chce tez miec builda gdzie
-// przetestuje to co zbudowales w nocy"): as a user does it in the window, a key style (skin) from the
+// The living deck on the deck (docs/LIVING-DECK.md; owner, 2026-10-26): as a user does it in the window, a key style (skin) from the
 // editor's first tab with the motion it was made with, the warning on a flickering motion, a template
 // taking the style off; then every preset of the Deck look view tried on the deck (its picture moves
 // and keeps its content, drawn by the graphics card), Discard, and every GPU layer compiled. The

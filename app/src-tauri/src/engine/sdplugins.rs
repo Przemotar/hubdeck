@@ -68,7 +68,7 @@ pub struct SdAction {
 }
 
 /// The library's group pictures of Stream Deck plugins, by group (the plugin's name): the plugin's
-/// actions were under an empty tile (owner, 2026-10-18: "czy to celowo że nie mają żadnych ikon?").
+/// actions were under an empty tile (owner, 2026-10-18).
 static GROUP_ICONS: RwLock<std::collections::BTreeMap<String, String>> = RwLock::new(std::collections::BTreeMap::new());
 
 pub fn group_icons() -> std::collections::BTreeMap<String, String> {

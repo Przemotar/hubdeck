@@ -1,5 +1,4 @@
-// Where the window's time goes while the deck moves (owner, 2026-10-26: "wolno renderuje to co się
-// dzieje na urządzeniu"): a test copy (his profiles, the living deck on, virtual modules, the window
+// Where the window's time goes while the deck moves (owner, 2026-10-26): a test copy (his profiles, the living deck on, virtual modules, the window
 // off screen, never the focus) measures the page's frames as it is, without the keys' blur
 // filters, and with the deck's drawing hidden.
 //   node scripts/ui/window-diag.mjs [path to hubdeck.exe]   # default: the test build

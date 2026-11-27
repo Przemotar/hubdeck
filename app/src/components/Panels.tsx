@@ -101,7 +101,7 @@ function markNudgeSeen(subject: string) {
  * The left column: Get started (the assistant) and the profiles list as two tabs. Actions are chosen
  * only in the right panel, where the control is known (owner's pick 1a, 2026-10-16, variant A).
  * Once set up, Profiles comes first and is open at start; Get started keeps the same places
- * (owner's pick 2a, 2026-10-16: "zawsze to samo" stays; docs/FLOWS.md difference 3).
+ * (owner's pick 2a, 2026-10-16: always the same places; docs/FLOWS.md difference 3).
  */
 export function LeftPanel({ view, tab, onTab, onOpenProfile, onNewProfile, onBuild, onTour }: { view: EngineView; tab: LeftTab; onTab: (tab: LeftTab) => void; onOpenProfile: () => void; onNewProfile: () => void; onBuild?: () => void; onTour?: () => void }) {
   useLanguage();
@@ -1088,7 +1088,7 @@ ${brief}` : head).catch(() => {}))
             </button>
           </div>
           <p className="help">{t("help.menuText")}</p>
-          {/* the server's one address (owner's "7. tak dodaj", 2026-10-30): no GitHub account needed */}
+          {/* the server's one address (owner, 2026-10-30): no GitHub account needed */}
           <div className="menu-list">
             <button role="menuitem" className="menu-row compact" onClick={() => (setOpen(false), window.dispatchEvent(new CustomEvent("hubdeck:whats-new")))}>
               <Icon name="sparkles" />
@@ -1715,8 +1715,8 @@ export function skinned(look: Look, skin: Skin | undefined): Look {
 const FRAME_BUDGET_MS = 1000 / 24;
 
 /**
- * The frame cost debugger (owner, 2026-10-27: "debugger który pokaże mi ile każdy z efektów/laerów
- * dodane ms na obliczenia i co sklada sie na te \"ciężkie obliczenia\""; his "ok" to the sketch):
+ * The frame cost debugger (owner, 2026-10-27: the ms each effect or layer adds and what the
+ * heavy work is made of; his "ok" to the sketch):
  * each layer's ms a frame, the heaviest marked, and the frame's parts, live once a second (the
  * panel asks; the load bar uses the same numbers). Its open state is kept per viewer. Shown nowhere
  * since the Living deck panel gave way to the Deck look view; kept until the owner picks whether
@@ -1822,8 +1822,7 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
   const name = (id: string) => (id === SAVER_FROM_LOOK ? t("saver.fromLook") : saverPreset(id) ? themeTitle(saverPreset(id)!) : t(`saver.scene.${id}` as Key));
   // the profile's own look from Deck look, as its thumbnail
   const lookTheme = draft.effects?.theme ?? null;
-  // a moving thumbnail as the deck shows it, as the presets have (owner, 2026-10-30: "czy screensavery
-  // tez nie powinny miec podgladu?"); scripts/ui/look-loops.mjs makes them as `saver-<id>`
+  // a moving thumbnail as the deck shows it, as the presets have (owner, 2026-10-30); scripts/ui/look-loops.mjs makes them as `saver-<id>`
   const tile = (id: string, swatch?: string) => (
     <button
       key={id || "none"}
@@ -1880,7 +1879,7 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
           </select>
         </div>
         {/* one list: the split into scenes and simple ones was the engine's, not the user's (owner,
-            2026-10-27: "czemu tam jest podział") */}
+            2026-10-27) */}
         <div className="field fx-group">
           <span className="label">{t("screens.saver")}</span>
           <div className="dl-tiles saver-tiles" role="radiogroup" aria-label={t("screens.saver")}>
@@ -1895,7 +1894,7 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
           <span className="label">{t("saver.presets")}</span>
           <div className="dl-tiles saver-tiles" role="radiogroup" aria-label={t("saver.presets")}>
             {/* only when the profile has a look; Spectrum stands still when nothing plays, as it does while
-                you are away (owner's "3. ok", 2026-10-30) */}
+                you are away (owner, 2026-10-30) */}
             {layersOf(draft.effects).length > 0 && tile(SAVER_FROM_LOOK)}
             {THEMES.filter((th) => !PRESETS_HIDDEN.has(th.id) && !SAVER_NOT_PRESETS.includes(th.id) && layersOf({ layers: th.layers }).length).map((th) => tile(`preset:${th.id}`))}
           </div>
@@ -4001,7 +4000,7 @@ function SdFromStreamDeck({ installed, onInstalled }: { installed: Set<string>; 
   }, []);
   if (list.length === 0) return null;
   // Elgato's encrypted ones cannot run here: one line says how many, so none seems lost (owner's
-  // 5a, 2026-10-18: "pokażmy te które są dostępne")
+  // 5a, 2026-10-18)
   const locked = (p: LocalPlugin) => !!p.problem && /encrypted/i.test(p.problem) && !installed.has(p.id);
   const lockedCount = list.filter(locked).length;
   const use = (p: LocalPlugin) => {

@@ -38,8 +38,7 @@ pub fn main_hidden() -> bool {
 const KEEP_HIDDEN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// The window's X: hide it, so coming back soon finds it as it was, and free the web view (about
-/// 400 MB) only after `KEEP_HIDDEN` (owner's pick 1a, 2026-10-22: "jak zamknąłem okno hubdecka
-/// to mi je zamknęło zamiast zminimalizować"; until then it was destroyed at once).
+/// 400 MB) only after `KEEP_HIDDEN` (owner's pick 1a, 2026-10-22; until then it was destroyed at once).
 pub fn hide_main(app: &AppHandle) {
     let Some(w) = app.get_webview_window("main") else { return };
     let _ = w.hide();

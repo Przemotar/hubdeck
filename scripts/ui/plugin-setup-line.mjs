@@ -1,5 +1,4 @@
-// The setup line under the HWiNFO plugins in the Plugins tab (owner, 2026-10-20: "Dodaj tę
-// linijkę"): shown for both, nothing cut, in the dark and the light look at 960 and 1280 wide.
+// The setup line under the HWiNFO plugins in the Plugins tab (owner, 2026-10-20): shown for both, nothing cut, in the dark and the light look at 960 and 1280 wide.
 // A test copy of its own (virtual modules, never the focus). Screenshots in logs/plugin-setup-*.png.
 //   node scripts/ui/plugin-setup-line.mjs [path to hubdeck.exe]    # default: the test build
 import { chromium } from "playwright-core";

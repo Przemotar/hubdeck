@@ -1,5 +1,4 @@
-// Settings > Diagnostics (owner, 2026-11-02: "panel do debugowania, w którym można zaznaczyć wybrany
-// moduł i zdebugować czy działa"). On a test copy with his profiles and virtual modules of every kind
+// Settings > Diagnostics (owner, 2026-11-02). On a test copy with his profiles and virtual modules of every kind
 // (the window off screen): every module is listed, the lights test runs its steps and asks, a mark and
 // a note give the hardware verdict, controls used on the virtual modules light up, the report is
 // copied; dark and light, two window sizes, nothing cut. Virtual modules have no device, so the reads

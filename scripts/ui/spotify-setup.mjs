@@ -1,5 +1,4 @@
-// Spotify's setup in four steps (owner's 1a, 2026-10-19: "zeby uzytkwonik mogl sobie sam ustawic
-// to spotify i mial to dobrze wytlumaczone"). A test copy of the given program (no deck, never the
+// Spotify's setup in four steps (owner's 1a, 2026-10-19). A test copy of the given program (no deck, never the
 // focus, a data folder without a Spotify sign-in): Settings > Connections > Spotify, as a user
 // opens it, in dark and light and at two window sizes. Clicks only what stays inside the copy:
 // Open the dashboard (the test copy does not open the browser). Not clicked: Copy (it would

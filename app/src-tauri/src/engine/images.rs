@@ -109,7 +109,7 @@ struct Picture {
     /// A logo on a see-through background (an app's icon): drawn like an icon, not edge to edge.
     icon_like: bool,
     /// An icon without its see-through margin, for drawing it over the whole key (macOS app icons
-    /// keep ~10% empty on each side: owner, 2026-10-14, "zostawiłeś trochę marginesu wokół ikon").
+    /// keep ~10% empty on each side: owner, 2026-10-14: a margin was left round the icons).
     trimmed: Option<String>,
 }
 

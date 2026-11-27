@@ -1,5 +1,5 @@
 // Before a panel is replaced by a new one (owner's "3 a", 2026-10-28: the key styles of the Living deck
-// panel fell out of the Deck look mockups and he had to ask "to zniknęło?"): every text the old panel
+// panel fell out of the Deck look mockups and he had to ask where they went): every text the old panel
 // shows (its i18n keys) must have a place in the new one, or be on the list of things he cut.
 //   node scripts/ui/feature-parity.mjs <old file>[:<function>] <new file> [--cut key,key]
 // Prints the keys of the old one the new one lacks; exits 1 when any are left.

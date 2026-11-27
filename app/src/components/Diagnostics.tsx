@@ -10,8 +10,7 @@ import { Icon } from "./Icon";
 import { ModuleThumb } from "./DeckView";
 
 /**
- * Settings > Diagnostics: check one module (owner, 2026-11-02: "panel do debugowania, w którym można
- * zaznaczyć wybrany moduł i zdebugować czy działa, czy jest ok i wychwycić ewentualnie jakieś błędy"),
+ * Settings > Diagnostics: check one module (owner, 2026-11-02),
  * after a faders user asked whether HubDeck or the module made one light stay red.
  *
  * A lights or screen test (the module is held: the deck's own pictures and lights wait until it ends),

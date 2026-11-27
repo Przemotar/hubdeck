@@ -3,14 +3,14 @@
 //! wakes the deck. Mood when you are away, nothing moving while you work.
 
 /// The scenes: the living deck's layers across all 15 keys, made for a deck nobody touches
-/// (owner, 2026-10-26: "jakieś wow, takie bardzo wysokiej jakości wygaszacza"). Each with the colour
+/// (owner, 2026-10-26). Each with the colour
 /// the dial and the lights take while it runs. The drawn effects (code rain, night sky, waves) and
 /// the big clock are gone (owner, 2026-10-30: "cdoe rain, nioght sky, waves, big clock do usuniecia").
 pub const SCENES: [(&str, &str); 8] =
     [("aurora", "#3ee6a8"), ("aquarium", "#2aa8e0"), ("lava", "#ff5a2a"), ("fire", "#ff8a1e"), ("snowfall", "#b8d4ff"), ("fireflies", "#d8e860"), ("neon", "#ff3aa8"), ("haunted", "#9a6ae0")];
 
 /// Scenes kept for their season but not offered: not in "Next", not in the key's list (owner,
-/// 2026-10-30: "snowy night schowaj - przywrócimy na zimę"). One already chosen keeps running.
+/// 2026-10-30). One already chosen keeps running.
 pub const HIDDEN: [&str; 1] = ["snowfall"];
 
 /// The screensavers taken out, and the scene a setting that still names one gets instead.
@@ -22,7 +22,7 @@ pub fn current(id: &str) -> String {
     if GONE.contains(&id) { INSTEAD.to_string() } else { id.to_string() }
 }
 
-/// A preset as the screensaver (owner, 2026-10-30: "presety dorzucamy jako screensavery tez"):
+/// A preset as the screensaver (owner, 2026-10-30):
 /// `FROM_LOOK` is the profile's own look from Deck look, `preset:<id>` a preset whose layers come
 /// with it (the window knows the presets).
 pub const FROM_LOOK: &str = "preset";

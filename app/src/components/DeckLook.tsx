@@ -6,9 +6,8 @@ import { NoneThumb, Thumb } from "./Thumb";
 import { FX_COST, FX_ORDER, FxOptions, skinned } from "./Panels";
 
 /**
- * The Deck look view (owner, 2026-10-28: "edycja może powinna być w dedykowanym oknie … żeby to
- * było mega przyjemne do ustawiania, używania, kombinowania i testowania"; mockups v1-v5 and two UX
- * reviews, https://claude.ai/artifact/YUqpk7baMNg5sePA8e7w8e): a preset to start from, then every
+ * The Deck look view (owner, 2026-10-28; mockups v1-v5 and two UX
+ * reviews): a preset to start from, then every
  * element by category, switched on and off; the deck shows the edit live (`effects_try`) and the
  * profile changes only on Apply. On the right the preview of his deck, the smoothness and the
  * elements on, or the settings of the one picked.
@@ -28,30 +27,28 @@ const MARK: Record<string, [string, string]> = {
   "studio-ink": ["droplets", "#6366f1"], "studio-impasto": ["paintbrush", "#b45309"], "space-nebula": ["sparkles", "#a855f7"], "space-orbit": ["orbit", "#0ea5e9"],
   "music-spectrum": ["audio-lines", "#10b981"], "music-vinyl": ["disc-3", "#e11d48"],
 };
-/** Presets taken off the list (owner, 2026-10-28: "code editor imo do usunięcia", "oba painters studio do
- * usunięcia", "space in orbit … chyba bym usunął", turntable "bym schował"); their elements stay. */
-// The two Halloween ones hidden on 2026-10-28 ("halloween zredukujemy do dwóch opcji") are back (owner,
-// 2026-10-29: "przywrócisz mi w programie te nasze halloweenowe presety")
+/** Presets taken off the list (owner, 2026-10-28: code editor, both painter's studios, space in
+ * orbit, the turntable); their elements stay. */
+// The two Halloween ones hidden on 2026-10-28 (Halloween cut to two) are back (owner,
+// 2026-10-29)
 // The three first Halloween ones give way to the two scenes kept for 0.2.0 (owner, 2026-10-29 "1 a",
 // 2026-10-30 "2 a"); of the upright copies only those drawn anew for both turns stay (owner, 2026-10-30:
-// "Zostawiamy tylko te kopie które obsługują poziom i pion"); the originals of those drawn anew give way to
+// only copies that work both lying and upright); the originals of those drawn anew give way to
 // them ("2/ b")
 const HIDDEN = PRESETS_HIDDEN;
-/** Elements taken off the lists (owner, 2026-10-28: the pumpkins "wyglądają brzydko", the frames round the
- * lanterns "tanio wygląda", and the scenes of the presets taken off); shown only where one is still on. */
+/** Elements taken off the lists (owner, 2026-10-28: the pumpkins looked ugly, the frames round the
+ * lanterns cheap, and the scenes of the presets taken off); shown only where one is still on. */
 const GONE: FxKind[] = ["pumpkins", "carved", "code", "ink", "impasto", "orbit", "vinyl",
-  // his pass through the elements (2026-10-28): backgrounds "cover aquarium, haunted landscape, ukiyo-e moon";
-  // blocks "frames and light (jakoś słabo to wygląda), stone frames"; light "gold, chrome, crystal jakoś
-  // dziwnie wyglądają"; presses "heart on like … ukryłbym", "firework … na sylwestra", "color bloom - słaby"
+  // his pass through the elements (2026-10-28): backgrounds cover aquarium, haunted landscape, ukiyo-e moon;
+  // blocks frames and light, stone frames; light gold, chrome, crystal; presses heart on like, firework (for
+  // New Year's Eve), color bloom
   "cover", "haunt", "ukiyo", "frames", "stone", "gold", "chrome", "crystal", "heart", "firework", "bloom", "flip", "finish"];
-/** The mixer of elements only in the dev app, where presets are made (owner, 2026-10-29: "same presety
- * (plus keystyle i ewentualnie light on the icons - ale może te rzeczy powinny być połączone)", "1 a"):
+/** The mixer of elements only in the dev app, where presets are made (owner, 2026-10-29, "1 a"):
  * people pick a preset, then the keys' style and light in one Keys section. */
 const MIXER = import.meta.env.DEV;
 /** The lights on the icons offered in the Keys section, one at a time. */
 const LIGHTS = ((FX_GROUPS.find((g) => g.group === "light")?.kinds ?? []) as FxKind[]).filter((k) => !FX_RETIRED.includes(k) && !FX_PENDING.includes(k) && !GONE.includes(k));
-/** Looks being tried as presets (owner, 2026-10-29: "te nowe testy i iteracje niech będą jako nowe sloty …
- * dorzucać bez nowych buildów"): one per `x-<name>.wgsl` in the shader folder, named in its `trials.json`;
+/** Looks being tried as presets (owner, 2026-10-29): one per `x-<name>.wgsl` in the shader folder, named in its `trials.json`;
  * only where trial layers run (a test build, `living_trials`). */
 type Trial = { id: string; name: string; layers: FxLayer[] };
 let TRIALS: Trial[] = [];
@@ -142,12 +139,12 @@ function LeaveQuestion({ onStay, onDiscard, onApply }: { onStay: () => void; onD
 
 
 /**
- * His deck 1:1 as the keys show it (owner, 2026-10-28: "chcę mieć to oddane 1:1 jak na decku"): the
+ * His deck 1:1 as the keys show it (owner, 2026-10-28): the
  * engine's 480x272 picture with only the 15 key windows open (79x75 every 100 and 99 px, his
  * calibration; `PROTOCOL.md`), the gaps the frames hide drawn as the frames. A click on a key presses it.
  * `turn` is how the keys module stands on screen, clockwise (its placement and the base's turn, as the
  * deck view draws it): the panel is turned the same way, so an upright deck is upright here too (owner,
- * 2026-10-30: "jak się weźmie w pion decka to nie przekręca się podgląd").
+ * 2026-10-30).
  */
 function Preview({ profile, page, module, turn, onPress }: { profile?: string; page: string | null; module?: string; turn: number; onPress: (key: number) => void }) {
   const frame = useKeysFrame(profile, page, module ?? "");
@@ -538,7 +535,7 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
               <div className="field">
                 <span className="label">{t("dl.presets")}</span>
                 <div className="dl-tiles">
-                  {/* "none" first (owner, 2026-10-30: "opcja none nie powinna być … jako pierwsza?") */}
+                  {/* "none" first (owner, 2026-10-30) */}
                   <button className={`dl-tile dl-none${!draft.theme && !on.length ? " is-sel" : ""}`} onClick={() => choosePreset(null)}>
                     <NoneThumb label={t("look.none")} />
                     <span className="dl-row">
@@ -552,7 +549,7 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
                         {/* an upright copy lying draws what its original draws: the same thumbnail; one
                             drawn anew (Fuji, koi, the mushroom hunt) has its own */}
                         <Thumb id={presetThumb(th.id)} moving={sel} />
-                        {/* no mark on the tile: the thumbnail says it (owner, 2026-10-30: "nie potrzebujemy już ikonek na presetach") */}
+                        {/* no mark on the tile: the thumbnail says it (owner, 2026-10-30) */}
                         <span className="dl-row">
                           <span className="dl-name">{shortName(th.id)}</span>
                         </span>

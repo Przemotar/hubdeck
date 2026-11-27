@@ -1,4 +1,4 @@
-// An update as a user gets it (owner, 2026-10-18: "Sprawdź"): the published older release is
+// An update as a user gets it (owner, 2026-10-18): the published older release is
 // installed; the installed program is started as a test copy (scripts/automation.ps1's mode: its
 // window off-screen, never the focus, its own data, virtual modules; a tray app's hidden window
 // has no page to drive until it is opened), and the same commands the Install button of

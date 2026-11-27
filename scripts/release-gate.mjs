@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The release gate (owner's pick 1a, 2026-10-14: "ale może nie aż 30 min"): no public release
+// The release gate (owner's pick 1a, 2026-10-14): no public release
 // unless this passes on Windows and on macOS. It checks, against the INSTALLED app with the deck
 // attached:
 //   1. audits: `cargo audit` (needs `cargo install cargo-audit`) and `pnpm audit --prod` (high+)
@@ -14,11 +14,11 @@
 //      the last minute:`); fails above --calls-per-hour (720, one every 5 s) for any host (owner's
 //      pick 3a, 2026-10-22: Spotify was asked every 3 s)
 //   7. questions: every question before something that cannot be undone comes up in the window and
-//      its Cancel changes nothing (`scripts/ui/questions.mjs` in the browser demo; owner, 2026-10-23:
-//      "dodaj ten test siedmiu pytań do bramki"; on 2026-10-18 a profile went without a question)
+//      its Cancel changes nothing (`scripts/ui/questions.mjs` in the browser demo; owner, 2026-10-23;
+//      on 2026-10-18 a profile went without a question)
 //   8. catalog: the installed app's `--catalog-check 20` downloads the 20 most popular catalog plugins
 //      as Install does and checks they would run on this system, nothing installed (owner's pick 1a,
-//      2026-10-23, "ale nie chce kolejnych testow ktore beda jeszcze bardizej wydluzaly deploy": it
+//      2026-10-23, but no more tests that make the release longer: it
 //      starts with the gate and runs beside the audits and the soak)
 //
 //   node scripts/release-gate.mjs [--profile <name or id>, default: a draft with every GIF and Mochi] [--minutes 5] [--every 5] [--restarts 3]
@@ -47,8 +47,8 @@ const win = process.platform === "win32";
 const mac = process.platform === "darwin";
 
 // limits (measured on the owner's machines, 2026-10-14: 92 MB flat, 2-10 % with Mochi on the dial;
-// the peak raised to 500 on 2026-10-31, owner: "Może powinno być 500MB? … pamięć nie rośnie więc jest
-// spoko": the GPU device alone holds ~274 MB on his RTX 3060 Ti, 380-395 MB in all)
+// the peak raised to 500 on 2026-10-31, owner's word, as the memory does not grow:
+// the GPU device alone holds ~274 MB on his RTX 3060 Ti, 380-395 MB in all)
 const LIMITS = {
   growthMbPerMin: 3, // steady growth after the first minute
   peakMb: 500,

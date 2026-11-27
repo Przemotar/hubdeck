@@ -1,6 +1,5 @@
 // The window's X hides the window and keeps what was open in it; its web view is freed only after
-// it stayed hidden (owner's pick 1a, 2026-10-22: "jak zamknąłem okno hubdecka to mi je zamknęło
-// zamiast zminimalizować"). The test copy closes the window the way the system does (the test
+// it stayed hidden (owner's pick 1a, 2026-10-22). The test copy closes the window the way the system does (the test
 // API sends CloseRequested), with the wait cut to 8 s. Reopening from the tray icon is the owner's
 // step: a click on the tray would take his focus.
 //   node scripts/ui/window-close.mjs [path to hubdeck.exe]    # default: the test build

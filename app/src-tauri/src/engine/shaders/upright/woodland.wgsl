@@ -1,5 +1,4 @@
-// The mushroom hunt as one picture in the 480x480 world square (`world()`; owner, 2026-10-29: "wolałbym
-// poprawić ten mushroom hunt … fajniej, ładniej ale optymalniej", under 35 ms a frame on the software
+// The mushroom hunt as one picture in the 480x480 world square (`world()`; owner, 2026-10-29, under 35 ms a frame on the software
 // renderer with the mushrooms): an old mixed forest in the morning. The trunks stand through the
 // whole height, so lying the deck sees a wide stand of them and upright a tall one; the canopy closes
 // over the top (upright, its whole top row), the forest floor fills the bottom row in both turns
@@ -7,8 +6,8 @@
 // with lichen, roots and moss at their feet, three depths, the far ones pale in the haze; shafts of
 // sun through gaps in the canopy that breathe slowly, flecks of light moving on the floor and the
 // trunks when the wind stirs; ground mist between the trunks; ferns, moss, needles, cones and
-// fallen leaves on the floor. The falling leaves are the `leaves` layer over it, as before (owner:
-// "wolałem te poprzednie liście").
+// fallen leaves on the floor. The falling leaves are the `leaves` layer over it, as before (owner: he
+// preferred the earlier leaves).
 // Cheap by construction: a pixel looks only at the trunks standing in its own strip, a fern only
 // near its own place.
 const GROUND = 318.0;
@@ -175,7 +174,7 @@ fn under(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     // --- the canopy: a dark roof with gaps of sky, densest at the top (no leaves on the trees, owner:
-    // "nie muszą być na drzewach i z nich spadać, bo tu to jakoś sztucznie wygląda")
+    // leaves falling from them looked artificial here)
     let roofn = fbm3(vec2<f32>(p.x * 0.035 + tm * 0.01 + gust * 0.04, p.y * 0.05));
     let roof = smoothstep(0.42, 0.62, roofn) * smoothstep(150.0, 10.0, p.y);
     col = mix(col, vec3<f32>(0.06, 0.1, 0.04), roof * 0.85);

@@ -1,5 +1,4 @@
-// The window while the deck shows its screensaver (owner's pick 1a, 2026-10-18: "jak na wygaszaczu
-// klikam na przycisk to nie znika wygaszacz"). On a test copy of its own (virtual modules, never the
+// The window while the deck shows its screensaver (owner's pick 1a, 2026-10-18). On a test copy of its own (virtual modules, never the
 // focus): a Screensaver key starts one, the window must say so with End and keep showing the keys,
 // a click on a key in the window must end it, and End must end the next one.
 //   node scripts/ui/saver-check.mjs           # screenshots in logs/saver-check-*.png

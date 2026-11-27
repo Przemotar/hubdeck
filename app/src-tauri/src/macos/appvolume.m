@@ -1,4 +1,4 @@
-// Per-app volume on macOS (owner, 2026-10-13: "rób wszystko teraz"). macOS has no API to set one
+// Per-app volume on macOS (owner, 2026-10-13). macOS has no API to set one
 // app's volume; since macOS 14.2 an app's sound can be tapped (Core Audio process taps): HubDeck
 // taps the app with "muted when tapped", so the app is no longer heard directly, and plays the
 // tapped sound to the speakers itself at the volume asked for (an aggregate device of the default

@@ -1,4 +1,4 @@
-// A heart for a "Like" (owner's "Lubię to", his second most pressed key): from the liked key a
+// A heart for a "Like" key: from the liked key a
 // heart's outline swells across the deck and fades, small hearts float up from the key, and the
 // key itself blushes. Up to four at once: `aux[i]` = key centre x, y, start (layer clock), on.
 fn sd_heart(q0: vec2<f32>) -> f32 {

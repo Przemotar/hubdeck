@@ -135,8 +135,7 @@ export function ActionChooser({
   };
   const firsts = (browse ? [] : FIRST_PICKS[gesture === "tap" ? kind : "press"] ?? []).map((id) => fitting.find((a) => a.id === id)).filter((a): a is ActionDef => !!a);
   const all = [...new Set(fitting.map((a) => a.group))];
-  // built-in groups first, plugins below them, a new one too (owner's 1b, 2026-10-18: "nie powinny
-  // się dodawać na samym dole?"); Use it opens it there and scrolls to it
+  // built-in groups first, plugins below them, a new one too (owner's 1b, 2026-10-18); Use it opens it there and scrolls to it
   const groups = all;
   // a plugin's group: its own picture (Stream Deck's CategoryIcon), else its first action's
   const groupPicture = (g: string, items: ActionDef[]) => view.catalog?.groupIcons?.[g] ?? (items[0]?.icon.startsWith("data:") ? items[0].icon : null);

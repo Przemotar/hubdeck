@@ -4,11 +4,11 @@ The engine draws one 480x272 picture; the keys module shows a 79x75 window of it
 (`render.rs` `PanelGeometry::default`: every 100 px across, 99 down) and hides the rest behind
 the grid. The windows are laid out with the window's own proportions (`DeckView.tsx`: keys 54.5
 wide, gaps 7.6, a 20 margin), so what this prints is what the owner sees in the app and on the
-deck, not the whole canvas (owner, 2026-10-28: "nie całe pole jest widoczne").
+deck, not the whole canvas (owner, 2026-10-28).
 
 `--turn` is the deck's turn (0, 90, 180, 270; `fx_film`'s `HUBDECK_TURN`): the frame is turned
 upright for the viewer, so 90 and 270 show the upright deck, 3 columns by 5 rows (owner,
-2026-10-29: "niektórzy mogą mieć ustawione te 15 klawiszy w pionie").
+2026-10-29).
 
     python -I scripts/ui/deck-view.py <frame.png> [<frame2.png> ...] --out <dir> [--scale 2] [--turn 90]
 """

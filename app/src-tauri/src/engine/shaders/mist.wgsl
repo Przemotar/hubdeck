@@ -1,4 +1,4 @@
-// B7: fog made anew, with depth (owner, 2026-10-26: the first fog "wygląda słabo", keys jumped).
+// B7: fog made anew, with depth (owner, 2026-10-26: the first fog looked weak, keys jumped).
 // Three banks at three depths drift with the wind at their own pace: the far bank lies behind the
 // icons (`under`), the near one passes in front of them (`over`), thin, so the icons read through
 // it. Large, smooth shapes only (no fine noise: it made the keys tremble), lit from the deck's

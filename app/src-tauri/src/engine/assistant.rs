@@ -285,7 +285,7 @@ pub fn sketch_profile(idea: &Idea) -> (Option<Profile>, Vec<String>) {
 pub(crate) fn with_real_apps(p: &mut Profile) {
     let is_target = |t: &str| t.contains("://") || t.contains('\\') || t.contains('/') || t.starts_with("shell:");
     for b in p.controls.values_mut() {
-        // a key with only a label looks unfinished (owner: "same teksty"): its action's icon
+        // a key with only a label looks unfinished (owner): its action's icon
         let bare = b.look.icon.as_deref().unwrap_or_default().is_empty() && b.look.image.as_deref().unwrap_or_default().is_empty();
         if bare && let Some(def) = super::actions::find(&b.action).filter(|d| super::render::icon_svg(d.icon).is_some()) {
             b.look.icon = Some(def.icon.to_string());
@@ -956,7 +956,7 @@ pub fn assistant_send(app: AppHandle, message: String, scan: Option<String>, lan
         let sent = (|| -> Result<(), String> {
             let prompt = match (first, scan) {
                 // the first message: the scan, the catalog and the user's words; sketches come
-                // from the interview (owner, 2026-10-12: "mocniejszy wywiad", picked "Wywiad, potem
+                // from the interview (owner, 2026-10-12, picked "Wywiad, potem
                 // szkice"), so no quick sketches here any more
                 (true, Some(scan)) => format!("{scan}\n\n{}\n\nThe user says: {message}", catalog_text()),
                 _ => message,

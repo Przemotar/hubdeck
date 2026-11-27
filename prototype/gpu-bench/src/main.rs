@@ -1,5 +1,5 @@
 //! The shader comparison of the living deck's stage 1 (docs/LIVING-DECK.md; owner, 2026-10-26:
-//! "test tych shaderów na gpu żeby tworzyć super efekty"): the same ripple the engine draws on the
+//! a test of these shaders on the GPU, for great effects): the same ripple the engine draws on the
 //! CPU (`canvas.rs` `Ripple`: a wave field at half the panel's size, 12 steps a frame, the picture
 //! bent and lit by its slope), and a heavier one only a GPU could afford in the frame (the field at
 //! the panel's full size, 48 steps, caustics from its curvature), each on the CPU and as WGSL

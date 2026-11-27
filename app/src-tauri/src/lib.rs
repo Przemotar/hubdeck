@@ -195,7 +195,7 @@ pub fn guard(args: &[String]) {
 /// One HubDeck on the real deck. The single-instance plugin lets a second start run on when it
 /// finds the first one's lock but not its message window (it only exits after handing the start
 /// over to that window), and on 2026-10-14 four copies ran on the deck at once, each with its own
-/// engine (flickering screensaver, the owner's "rozpierdol"). This lock is a file in the user's
+/// engine (a flickering screensaver, a mess). This lock is a file in the user's
 /// temp folder, held for the life of the process (the system lets it go when the process ends,
 /// also when it is killed); a copy that quits for a restart has 10 s to let it go.
 fn take_the_deck_lock() {

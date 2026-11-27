@@ -1,5 +1,4 @@
-// "Show" on the banner for a profile that made itself (owner, 2026-10-22: "jak klikam show to nic
-// się nie dzieje"): the profile list was already open, so the click changed nothing. Now Show
+// "Show" on the banner for a profile that made itself (owner, 2026-10-22): the profile list was already open, so the click changed nothing. Now Show
 // brings the new profile's row into view, lights it once and the banner goes. On the owner's own
 // data (his Counter-Strike 2 profile made itself on 2026-10-21). A test copy of its own (virtual
 // modules, never the focus). Screenshots in logs/auto-show-*.png.

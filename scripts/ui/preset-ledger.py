@@ -1,5 +1,5 @@
-"""Every living-deck preset with what it is made of and what it cost (owner, 2026-10-29: "Chcę dla każdego
-z presetów mieć podgląd - ile linijek zajmują, ile ważą, ile czasu powstawał, ile kosztowały").
+"""Every living-deck preset with what it is made of and what it cost (owner, 2026-10-29: for each
+preset its lines, its size, how long it took to make and what it cost).
 
 Built-in presets (`engine.ts` THEMES): their GPU layers' shader files (lines, bytes); the time from the
 first to the last commit that touched those files; the cost as the usage of every model call in this
@@ -20,7 +20,9 @@ import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SH = ROOT / "app/src-tauri/src/engine/shaders"
-PROJ = pathlib.Path.home() / ".claude/projects/C--Users-przem-claude-projects-masterhub"
+# Claude Code keeps a project's transcripts under ~/.claude/projects/<the repository path with every
+# character but letters and digits turned into "-">
+PROJ = pathlib.Path.home() / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(ROOT))
 KEYS = ("output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "input_tokens")
 
 

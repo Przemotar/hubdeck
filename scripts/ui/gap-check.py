@@ -3,7 +3,7 @@
 The deck shows a 79x75 window of the 480x272 picture per key, every 100 px across and 99 down
 (`deck-view.py`); the rest hides behind the grid. A horizon, a branch or a beam that runs along a
 gap, or a sun, a face or a boat whose middle sits in one, is cut or lost on the deck (session 38:
-"to słońce nie jest za wysoko?", "ten łuk ma podporę na łączeniu"). This finds:
+the sun too high, the arch resting on a gap). This finds:
 
 - lines: long horizontal or vertical edges (a strong change of brightness that runs on for at least
   a third of the picture) and where they lie, in a window or in a gap;

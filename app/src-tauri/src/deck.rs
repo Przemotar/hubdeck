@@ -33,9 +33,7 @@ pub struct ModuleInfo {
     /// The number of its first control: 0, or for a second module of the same kind the numbers
     /// after (`knobs.3` .. `knobs.5`, `keys.15` .. `keys.29`, `dial.1`). Each module keeps its numbers
     /// (remembered by serial number in `module-numbers.json`), so taking one off never hands its
-    /// actions to another (owner, 2026-11-01: "co jak ktoś wepnie modul nr 1, a potem taki sam modul
-    /// nr 2, a potem ten nr 1 odepnie?"); every kind works this way since 2026-11-02 (owner: "dodać
-    /// te obsługę wielu modułów tego samego typu dla każdego z modułów").
+    /// actions to another (owner, 2026-11-01); every kind works this way since 2026-11-02 (owner).
     pub first: u16,
 }
 
@@ -127,7 +125,7 @@ pub struct DeckSnapshot {
 
 /// The sensor only tells one upright position (vertical) from the rest (`PROTOCOL.md`); the rest
 /// is taken as lying flat, turned left. Upright, the drawings stood upside down at 0 (owner's deck,
-/// 2026-10-14: "obracanie decku przekręca rzeczy do góry nogami"): that position is a half turn
+/// 2026-10-14): that position is a half turn
 /// from 0, 90 degrees on from lying flat at 270 the other way.
 pub fn base_turn(orientation: Option<&str>, turn_override: Option<i32>) -> i32 {
     match (turn_override, orientation) {

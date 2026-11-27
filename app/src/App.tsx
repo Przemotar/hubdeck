@@ -332,7 +332,7 @@ export default function App() {
           <KeyStudio view={view} control={studio} onClose={() => setStudio(null)} />
         </main>
       ) : livingOpen && !calibrating && !arranging ? (
-        // the Deck look view over the whole window (owner, 2026-10-28: "edycja może powinna być w dedykowanym oknie")
+        // the Deck look view over the whole window (owner, 2026-10-28)
         <main className="workspace">
           <DeckLook
             view={view}

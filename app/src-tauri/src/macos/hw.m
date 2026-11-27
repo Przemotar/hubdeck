@@ -1,5 +1,4 @@
-// macOS hardware readings and monitor brightness for HubDeck (owner, 2026-10-13: "rób wszystko
-// teraz"). Apple gives no public API for these, so this uses the same system interfaces the well
+// macOS hardware readings and monitor brightness for HubDeck (owner, 2026-10-13). Apple gives no public API for these, so this uses the same system interfaces the well
 // known open-source tools use (Stats / macmon for sensors, MonitorControl for brightness), each one
 // looked up at run time: a Mac without one gets "not available" instead of a crash or a link error.
 //

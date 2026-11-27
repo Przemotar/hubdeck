@@ -4,7 +4,7 @@
 //! OpenAction Marketplace and GitHub repositories with a plugin file, with their stars, systems,
 //! category and dial support. When that file cannot be read, the OpenAction list and Elgato's are
 //! joined here as before. Plugins only Elgato's Stream Deck app installs are left out (owner,
-//! 2026-10-18: "pokażmy te które są dostępne i tyle"). Nothing is fetched until the tab opens.
+//! 2026-10-18). Nothing is fetched until the tab opens.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -332,7 +332,7 @@ fn catalog() -> Result<Vec<Entry>, String> {
     Ok(list)
 }
 
-/// Only plugins that run here (owner, 2026-10-18: "pokażmy te które są dostępne i tyle"); the
+/// Only plugins that run here (owner, 2026-10-18); the
 /// hosted catalog leaves them out too, the app's own lists may not.
 fn runnable(mut list: Vec<Entry>) -> Vec<Entry> {
     list.retain(|e| !SHARED.wont_run.contains_key(&e.id));

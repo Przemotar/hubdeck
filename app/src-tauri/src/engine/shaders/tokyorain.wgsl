@@ -1,7 +1,7 @@
 // Tokyo rain through the glass: a night facade of neon boards, the wet street mirroring them,
 // drops on the glass of every key. A press ignites a neon sign at the top of that key.
 
-const YS: f32 = 290.0; // the street line, in the lower grille gap in both turns (owner, 2026-10-29: "wystarczy ten horyzont przenieść")
+const YS: f32 = 290.0; // the street line, in the lower grille gap in both turns (owner, 2026-10-29)
 const DY: f32 = YS - 190.0; // how far the street line moved down from the first version; the boards stand on it
 
 fn aa_w(d: f32, w: f32) -> f32 {

@@ -1,4 +1,4 @@
-// Japan A, after the owner's reference picture (2026-10-26, "to jest japoński klimat"): a bright,
+// Japan A, after the owner's reference picture (2026-10-26, the Japanese mood): a bright,
 // flat, saturated day held dark by design. The top row: a blue sky with soft clouds, a big
 // red-orange sun low in the middle behind the mountain, cherry branches with dense pink blossom
 // and dark red buds coming in from both top corners; the middle row: Mount Fuji, deep blue with a

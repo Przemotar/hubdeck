@@ -1,6 +1,4 @@
-// A second keys module and a second dial with controls of their own (owner, 2026-11-02: "dodać te
-// obsługę wielu modułów tego samego typu dla każdego z modułów a po prostu screensaver i preset
-// będą jedne"). On a test copy with his profiles and virtual modules: the second keys module is
+// A second keys module and a second dial with controls of their own (owner, 2026-11-02). On a test copy with his profiles and virtual modules: the second keys module is
 // keys.15 .. keys.29 and the second dial dial.1 in the API, the window and the engine; a press of the
 // second module's third key runs keys.17's action, a turn of the second dial runs dial.1's; then the
 // copy starts without the first keys module and the second keeps keys.15 .. keys.29 (remembered in

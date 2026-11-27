@@ -295,7 +295,7 @@ function Ctl(props: { ctx: Ctx; index: number; kind: ModuleKind; label: string; 
  */
 /**
  * The LED's color at full brightness, for a caption: a light that shows the level dims with it
- * and its caption went nearly black at a low volume (owner, 2026-10-14: "system knob nie jest podpisany").
+ * and its caption went nearly black at a low volume (owner, 2026-10-14).
  */
 export function readable(color: string | null | undefined): string | undefined {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(color ?? "");

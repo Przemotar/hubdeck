@@ -1,6 +1,5 @@
 const STONES = false;
-// The koi pond as one picture in the 480x480 world square (`world()`; owner, 2026-10-29: "liście
-// lotosu i kwiaty mogą być też na tych poza, ale ryby nie mogą wypływać poza aktualny kadr"): the
+// The koi pond as one picture in the 480x480 world square (`world()`; owner, 2026-10-29): the
 // water, its bottom, the lily pads and lotus flowers (and the stones round the pond) lie in the
 // square, so turning the deck shows another crop of the same pond; the koi swim in what the deck
 // shows now (`to_view`), never out of it. Seen from above: deep green water over a pebble bottom
@@ -8,8 +7,7 @@ const STONES = false;
 // turned up and drops of water; pink lotus flowers; six koi of their kinds (kohaku, showa, sanke,
 // ogon, asagi, chagoi) with fins and veil tails, scales and a sheen down the back, their shadows on
 // the bottom. A press is food: pellets fall, rings spread, the koi come to that key for a while; the
-// lily pads rock when a koi passes under them or a ring reaches them. No petals (owner, 2026-10-29:
-// "z tych koi chyba usunąłbym te płatki").
+// lily pads rock when a koi passes under them or a ring reaches them. No petals (owner, 2026-10-29).
 fn fbm(p: vec2<f32>) -> f32 {
     var v = 0.0;
     var a = 0.5;

@@ -327,7 +327,7 @@ export interface FrameCost {
 export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain"];
 /**
  * The layer kinds by what they do, as the panel offers them; "blocks" are built on the keys being
- * windows onto one screen (owner, 2026-10-26: "wykorzystać to że te przyciski są takimi bloczkami").
+ * windows onto one screen (owner, 2026-10-26).
  */
 export const FX_GROUPS: { group: "canvas" | "reaction" | "page" | "inhabitant" | "scene" | "blocks" | "light" | "finish"; kinds: FxKind[] }[] = [
   { group: "canvas", kinds: ["fog", "mist", "rain", "neonrain", "snow", "fireflies", "embers", "fire", "leaves", "sakura"] },
@@ -340,8 +340,7 @@ export const FX_GROUPS: { group: "canvas" | "reaction" | "page" | "inhabitant" |
   { group: "finish", kinds: ["finish"] },
 ];
 /**
- * Kinds being made anew (owner, 2026-10-26: "Fog wygląda słabo - wywaliłbym go albo napisał od
- * zera"): the panel shows their tile only to a profile that has them on, so it can be switched off.
+ * Kinds being made anew (owner, 2026-10-26): the panel shows their tile only to a profile that has them on, so it can be switched off.
  */
 export const FX_RETIRED: FxKind[] = ["fog"];
 /**
@@ -506,8 +505,7 @@ export const FX_TINT: Record<FxKind, string> = withUpright({
   tokyorain: "#ff3c9a",
 });
 /**
- * Themes: one click puts their layers on the deck with their palette (owner, 2026-10-26: "1 a, tak
- * super pomysł"); the key styles stay. The layers show as switched-on tiles and stay adjustable.
+ * Themes: one click puts their layers on the deck with their palette (owner, 2026-10-26); the key styles stay. The layers show as switched-on tiles and stay adjustable.
  */
 export const THEMES: { id: string; layers: FxLayer[] }[] = [
   // Halloween for 0.2.0, each one scene made by the skill's agents (owner, 2026-10-29: "Z halloween
@@ -560,8 +558,7 @@ export const THEMES: { id: string; layers: FxLayer[] }[] = [
     ],
   },
   // Poland A: golden autumn: low golden light over a line of autumn trees, leaves tumbling down,
-  // settling on the icons, a press blowing them away (owner, 2026-10-26: "Zacznik polskiej złotej
-  // jesieni i japonii")
+  // settling on the icons, a press blowing them away (owner, 2026-10-26)
   {
     id: "poland-autumn",
     layers: [
@@ -577,7 +574,7 @@ export const THEMES: { id: string; layers: FxLayer[] }[] = [
     id: "poland-hunt",
     layers: [{ kind: "woodland" }, { kind: "mushrooms" }, { kind: "leaves", density: 20 }],
   },
-  // Japan A after the owner's reference picture (2026-10-26, "to jest japoński klimat"): a day with
+  // Japan A after the owner's reference picture (2026-10-26, the Japanese mood): a day with
   // Fuji, the red sun, cherry branches, a torii in the lake, petals falling
   {
     id: "japan-sakura",
@@ -589,7 +586,7 @@ export const THEMES: { id: string; layers: FxLayer[] }[] = [
     layers: [{ kind: "koi" }, { kind: "sakura", density: 35 }],
   },
   // Tokyo Rain: a night street of neon boards seen through wet glass, a press lights a sign over the key
-  // (owner, 2026-10-30: from its trial slot into 0.2.0, "bo jest spoko")
+  // (owner, 2026-10-30: from its trial slot into 0.2.0)
   {
     id: "japan-tokyo-rain",
     layers: [{ kind: "tokyorain" }],
@@ -637,14 +634,13 @@ export const THEMES: { id: string; layers: FxLayer[] }[] = [
     layers: [{ kind: "vinyl" }],
   },
 ];
-/** The presets kept (owner, 2026-10-29: "wszystkie pozostałe presety (które zdecydowaliśmy się
- * zostawić)") each get an upright copy, `<id>-up`: the same layers, the scenes with an upright copy
+/** The presets kept (owner, 2026-10-29) each get an upright copy, `<id>-up`: the same layers, the scenes with an upright copy
  * swapped for it; the originals stay as they are. */
 const UPRIGHT_THEMES = ["poland-autumn", "poland-hunt", "japan-sakura", "japan-koi", "matrix-rain", "neon-synthwave", "neon-circuit", "space-nebula", "music-spectrum"];
 /** The upright copies whose scene draws its own falling things (Fuji's petals off its branches, the
  * mushroom hunt's leaves off its canopy; the koi pond has none, owner 2026-10-29): that layer is left
  * out of the copy. Fuji keeps the falling petals: its own stay by the branches at the edges, so a press in
- * the middle did nothing (owner, 2026-10-30: "na fuji upright nie działają liście"). */
+ * the middle did nothing (owner, 2026-10-30). */
 const OWN_FALL: Record<string, FxKind> = { "japan-koi": "sakura" };
 for (const id of UPRIGHT_THEMES) {
   // right after its original, so the two stand side by side
@@ -981,9 +977,9 @@ export interface Screens {
 }
 
 /** The screensavers (`saver.rs`): drawn from the clock, and scenes of the living deck's layers
- * across all 15 keys (owner, 2026-10-26: "jakieś wow, takie bardzo wysokiej jakości wygaszacza"),
+ * across all 15 keys (owner, 2026-10-26),
  * with the colour the dial and the lights take. */
-// `hidden`: kept for its season, not offered (owner, 2026-10-30: "snowy night schowaj - przywrócimy na zimę")
+// `hidden`: kept for its season, not offered (owner, 2026-10-30)
 export const SAVER_SCENES: { id: string; color: string; gpu: boolean; hidden?: boolean }[] = [
   { id: "aurora", color: "#3ee6a8", gpu: true },
   { id: "aquarium", color: "#2aa8e0", gpu: true },
@@ -995,7 +991,7 @@ export const SAVER_SCENES: { id: string; color: string; gpu: boolean; hidden?: b
   { id: "haunted", color: "#9a6ae0", gpu: true },
 ];
 
-/** A screensaver that is a preset (owner, 2026-10-30: "presety dorzucamy jako screensavery"): "preset" follows
+/** A screensaver that is a preset (owner, 2026-10-30): "preset" follows
  * the profile's own look from Deck look, "preset:<id>" is that preset; drawn without answering presses (the
  * first touch only wakes the deck). */
 export const SAVER_FROM_LOOK = "preset";
@@ -1051,7 +1047,7 @@ export function useLightSettings(): LightSettings | null {
 /** The shared screen settings, kept fresh for the chip under the deck. */
 const screensListeners = new Set<(s: Screens) => void>();
 // the last ones read, so a panel opened later starts with them instead of an empty first frame
-// (owner, 2026-10-30: the Screensaver panel "miga na chwile": the window had no right panel while
+// (owner, 2026-10-30: the Screensaver panel flashed for a moment: the window had no right panel while
 // it read them)
 let lastScreens: Screens | null = null;
 export const knownScreens = () => lastScreens;
@@ -1727,8 +1723,7 @@ function useLiveJpeg<F extends { jpeg: string }>(which: "keys" | "dial"): { fram
     let current: string | null = null;
     let alive = true;
     // a picture goes on the page only once it is decoded, the last one staying until then: swapped
-    // in undecoded, the keys flashed empty at 20 pictures a second (owner, 2026-10-27: "migoczą
-    // przyciski na apce"); pictures that come while one decodes keep only the newest
+    // in undecoded, the keys flashed empty at 20 pictures a second (owner, 2026-10-27); pictures that come while one decodes keep only the newest
     let decoding = false;
     let waiting: F | null = null;
     const show = (f: F) => {

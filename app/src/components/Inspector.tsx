@@ -156,7 +156,7 @@ const appShown = (name: string) => name.split(/[\\/]/).pop()!.replace(/\.(exe|ap
 
 /**
  * An app chosen from a list (open now, used lately, installed) with icons and a search, not a
- * name to guess (owner, 2026-10-15: "jak użytkownik ma wiedzieć jaką apkę może wybrać?");
+ * name to guess (owner, 2026-10-15);
  * typing a name stays as a small fallback for an app that is not listed.
  */
 function AppField({ id, value, onChange, onPicked, foreground }: { id: string; value: string; onChange: (v: unknown) => void; onPicked?: (value: string, look: { label: string }) => void; foreground: string }) {
@@ -265,8 +265,7 @@ const PET_FIT: PetFit = { size: 100, x: 0, y: 0 };
 const PET_PREVIEW_PX = 150;
 
 /**
- * How Mochi's body picture sits (owner's 2a, 2026-10-18: "podgląd jak będzie wyglądać w różnych
- * stanach ... położenia i rozmiar"): the engine draws it happy, petted, hungry and asleep; the
+ * How Mochi's body picture sits (owner's 2a, 2026-10-18): the engine draws it happy, petted, hungry and asleep; the
  * picture is dragged in the big preview, Size scales it, Reset puts it back. Shown at once while it
  * changes, saved a moment after.
  */
@@ -292,8 +291,7 @@ function PetFitField({ id, value, siblings, onChange }: { id: string; value: unk
   const drag = useRef<{ x: number; y: number; from: PetFit; px: number } | null>(null);
   const names = [t("petFit.happy"), t("petFit.petted"), t("petFit.hungry"), t("petFit.asleep")];
   const src = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  // four as big as the panel allows (owner, 2026-10-18: "takie małe - nie widać np. czy czapka
-  // nocna pasuje"); a drag on any of them moves the picture
+  // four as big as the panel allows (owner, 2026-10-18); a drag on any of them moves the picture
   return (
     <div className="pet-fit">
       <div className="pet-fit-shots">

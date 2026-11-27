@@ -1,5 +1,5 @@
-// Where profiles are shown, variant A (owner's pick, 2026-10-22: "1 a" to the mockups at
-// https://claude.ai/artifact/H6ftEWxm4L6VHhiuRsn1Zu): the home profile is the first tab of the
+// Where profiles are shown, variant A (owner's pick, 2026-10-22: "1 a" to the mockups):
+// the home profile is the first tab of the
 // top bar with a thin line after it, and the list on the left is grouped into Home, Your profiles
 // and For apps and games, with Ready for your apps folded. On the owner's own profiles; a test
 // copy of its own (virtual modules, never the focus). Screenshots in logs/profile-groups-*.png

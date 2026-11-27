@@ -140,7 +140,7 @@ const DIAL_FRAME: Duration = Duration::from_millis(36);
 /// A moving key panel is drawn at most this often (20 a second; the GIFs run at 14-25).
 const KEYS_MOVING_EVERY: Duration = Duration::from_millis(50);
 /// The living deck's pictures at most this often: 24 a second, what the key screen shows at most
-/// (counted on film, 2026-10-26; owner: "ja bym powalczył o te 24 fps").
+/// (counted on film, 2026-10-26; owner).
 const CANVAS_EVERY: Duration = Duration::from_micros(41_667);
 /// Mochi's resting frames kept as JPEG: one loop and a little (420 frames, ~6 KB each).
 const PET_FRAMES_KEPT: usize = 480;
@@ -238,12 +238,12 @@ pub enum Msg {
 
 /// The looks plugins give the active profile's controls now (see `publish_looks`).
 /// The dial's last picture as the hardware got it, for the window's drawing of the deck (owner,
-/// 2026-10-15: "w apce na dialu nie pokazuje dokładnie tego co jest pokazywane na urządzeniu").
+/// 2026-10-15).
 static DIAL_SHOWN: std::sync::LazyLock<std::sync::Mutex<Option<serde_json::Value>>> = std::sync::LazyLock::new(Default::default);
 /// At most this often to the window (the hardware gets every frame).
 const DIAL_MIRROR_EVERY: Duration = Duration::from_millis(125);
 /// The key panel's pictures to the window as often as the living deck draws them (owner,
-/// 2026-10-26: "wolno renderuje to co się dzieje na urządzeniu": at 125 ms the window showed 7.2
+/// 2026-10-26: it drew what happens on the deck slowly; at 125 ms the window showed 7.2
 /// of the deck's 22.5 a second).
 const KEYS_MIRROR_EVERY: Duration = Duration::from_millis(40);
 
@@ -1075,8 +1075,7 @@ impl Engine {
         Ok(app)
     }
 
-    /// An app announced itself (`POST /api/apps/announce`, owner 2026-10-13: "dlaczego muszę to
-    /// robić ręcznie?"): connect it without a click and say so in the window; an app already
+    /// An app announced itself (`POST /api/apps/announce`, owner 2026-10-13): connect it without a click and say so in the window; an app already
     /// connected is refreshed, one the user disconnected is refused.
     pub fn announce_app(&self, url: &str) -> Result<serde_json::Value, String> {
         let known: Vec<states::AppSource> = self.lock().store.settings.apps.clone();
@@ -1347,9 +1346,8 @@ static KEYS_SENT_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 static KEYS_SENT_BY_MODULE: [std::sync::atomic::AtomicU64; api::SAME_KIND_MODULES] = [const { std::sync::atomic::AtomicU64::new(0) }; api::SAME_KIND_MODULES];
 
 /// Where the key panel's frames spend their time since the window last asked ([`frame_cost`]):
-/// the frame cost debugger in the Living deck panel (owner, 2026-10-27: "debugger który pokaże
-/// mi ile każdy z efektów/laerów dodane ms na obliczenia i co sklada sie na te \"ciężkie
-/// obliczenia\""; his "ok" to the sketch the same night).
+/// the frame cost debugger in the Living deck panel (owner, 2026-10-27: the ms each effect or
+/// layer adds and what the heavy work is made of; his "ok" to the sketch the same night).
 #[derive(Default)]
 struct FrameCost {
     frames: u32,
@@ -1408,8 +1406,7 @@ pub fn frame_cost() -> serde_json::Value {
 }
 
 /// The key screen's pictures a second and HubDeck's CPU (% of one core) since the last call
-/// (owner, 2026-10-26: "Da się zrobić żeby mi jakoś framerate pokazywało jaki mi to wszystko
-/// generuje na decku?"). The first call gives zeros; the window asks once a second.
+/// (owner, 2026-10-26). The first call gives zeros; the window asks once a second.
 pub fn deck_rate() -> (f32, Option<f32>) {
     static LAST: Mutex<Option<(Instant, u64, Option<u64>)>> = Mutex::new(None);
     let now = Instant::now();
@@ -1542,7 +1539,7 @@ fn pictures_waiting(screen: Screen) -> bool {
 
 /// What the deck really got while things moved: pictures of the key panel and the dial, LED
 /// batches and how busy the engine thread was, written to the log every 10 s (owner, 2026-10-14:
-/// "jakiś stress test ... co tam zamula"). Quiet while nothing moves.
+/// a stress test of what slows it down). Quiet while nothing moves.
 struct Perf {
     since: Instant,
     panel: u32,
@@ -1612,9 +1609,8 @@ struct LedSender {
     tx: crossbeam_channel::Sender<(String, Arc<mh_device::Module>, Vec<report::Report>)>,
     failed: Arc<Mutex<HashSet<String>>>,
     /// Batches given and not sent yet, by module: lights to the music wait instead of queueing,
-    /// so the deck never shows a beat from the past (owner, 2026-10-19: "mam wrazenie ze jest duzy
-    /// delay"); by module, or the knobs always found the edge's batch waiting and never changed
-    /// (owner: "galki nie mrugaja").
+    /// so the deck never shows a beat from the past (owner, 2026-10-19); by module, or the knobs always found the edge's batch waiting and never changed
+    /// (owner).
     pending: Arc<Mutex<HashMap<String, usize>>>,
 }
 
@@ -1693,7 +1689,7 @@ fn schedule_steps(start: Instant, params: &serde_json::Value) -> Vec<(Instant, B
 /// The steps of a toggle's first press as bindings (their state tells which side is on).
 /// The two icons of an audio key with a second device ("Switch with"): its own icon for the first
 /// device (headphones when it has none) and a speaker for the second, as the Audio Switcher
-/// plugin draws them (owner, 2026-11-02: "ulepszyć u nas ten przycisk żeby wyglądał jak tamten").
+/// plugin draws them (owner, 2026-11-02).
 fn audio_pair(binding: &Binding) -> Option<(String, String)> {
     let p = &binding.params;
     let both = binding.action == "core.audioDevice" && !actions::param_str(p, "device").trim().is_empty() && !actions::param_str(p, "with").trim().is_empty();
@@ -2547,7 +2543,7 @@ impl Worker {
         let key_place = format!("{active}|{}", id.split(':').next().unwrap_or(id));
         // a call over the network (an HTTP key, an app's state key) runs beside the deck: a server
         // that did not answer held every picture until it gave up, up to 5 s (owner, 2026-10-28:
-        // "jak naciskam przycisk kosza … zawiesza mi na chwilę deck"; Windows tries a refused
+        // the bin key froze the deck for a moment; Windows tries a refused
         // local port for about 2 s)
         let state_call = binding.action == states::ACTION && !actions::param_str(&binding.params, "url").trim().is_empty();
         if matches!(event, InputEvent::Press(true)) && (binding.action == actions::HTTP || state_call) {
@@ -2902,8 +2898,7 @@ impl Worker {
         let ruled = self.rules_now();
         // the keys module with the lowest numbers is the main one: the living deck's preset and the
         // screensaver show there, and the window mirrors it live; a second keys module shows its own
-        // keys without the scene, and goes dark while the screensaver runs (owner, 2026-11-02: "ten
-        // drugi panel zostaje jako dodatkowy ale bez presetu")
+        // keys without the scene, and goes dark while the screensaver runs (owner, 2026-11-02)
         let mirror_first = snapshot.modules.iter().filter(|m| m.kind == "keys").map(|m| usize::from(m.first)).min().unwrap_or(0);
         for m in snapshot.modules.iter().filter(|m| m.kind == "keys") {
             // a test copy's virtual keys have no module: their picture is drawn for the window only
@@ -3055,8 +3050,7 @@ impl Worker {
                 self.sent.remove(&m.id);
                 continue;
             }
-            // moving pictures keep the full quality too (owner, 2026-10-26: "nie możemy pogarszać
-            // jakości"; at 80 the encoder halved the colour and Firefox's icon showed it); speed
+            // moving pictures keep the full quality too (owner, 2026-10-26; at 80 the encoder halved the colour and Firefox's icon showed it); speed
             // comes from drawing less and tighter Huffman tables, never from a worse picture
             let gifs = looks.iter().any(|l| l.image.as_deref().is_some_and(|i| i.contains('#')));
             let motion = looks.iter().any(|l| l.t > 0.0);
@@ -4712,8 +4706,7 @@ impl Worker {
     /// Tells the window when the screensaver starts, changes or ends, so it draws it itself.
     fn publish_saver(&mut self) {
         // a preview (its panel, a key) shows in the window too; one that started by itself does not
-        // (owner's pick 1a, 2026-10-18; 2026-10-27: "Jak klikam screensavet to chciałym mieć podląd
-        // screensavera też w apce")
+        // (owner's pick 1a, 2026-10-18; 2026-10-27)
         let shown = (self.saver_on && !self.blanked).then(|| {
             let effect = self.saver_pick().0;
             let preview = self.lock().saver_preview.as_ref().is_some_and(|(_, until)| *until > Instant::now());

@@ -1,6 +1,4 @@
-// Picking a profile only switches to it; home is set with its own button (owner, 2026-10-22: "nie
-// podoba mi się to, że zaznaczenie ustawia dany panel jako home a nie po prostu na niego
-// przełącza", and his "1 a": an app's profile gives back to the profile picked last). On the
+// Picking a profile only switches to it; home is set with its own button (owner, 2026-10-22, and his "1 a": an app's profile gives back to the profile picked last). On the
 // owner's own profiles: a click in the list and in the top bar, his Counter-Strike 2 profile
 // taking over and giving back, "Set as home" and back, Auto-switch off, and a restart that starts
 // on home. A test copy of its own (virtual modules, never the focus; the app in front is faked

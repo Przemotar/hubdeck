@@ -6,7 +6,7 @@
 //   node scripts/ui/flows.mjs [out-dir]        # screenshots of every step land in out-dir
 //   CHROMIUM=/path/to/chrome node scripts/ui/flows.mjs   # a browser of your own
 //
-// Exit code 1 when a step fails. (Owner, 2026-10-13: "testowałeś różne flow klikania?")
+// Exit code 1 when a step fails. (Owner, 2026-10-13)
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import os from 'node:os';

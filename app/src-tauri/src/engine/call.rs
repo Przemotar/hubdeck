@@ -1,4 +1,4 @@
-//! Is a call on? (owner, 2026-10-12: "wykrywanie rozmowy"). A call app that records the default
+//! Is a call on? (owner, 2026-10-12). A call app that records the default
 //! microphone right now means yes: Zoom, Teams, Discord, Slack, Webex, Skype, or a browser (Google
 //! Meet and the web versions). Looked at every few seconds; the engine shows the call's profile and
 //! the edge says whether the microphone is on.

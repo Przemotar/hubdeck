@@ -124,7 +124,7 @@ switch off) also came while HubDeck sent it a new rainbow color every 20 ms (the
 both drops had a high LED rate. At 10 colors a second (2026-10-19, 21:06 to 22:58, music playing
 part of it) it stayed connected. Index `FF` with one color for the whole module is what goes out
 for HubDeck's rainbow on knobs and faders now (`GET /api/leds`: 10 colors a second); the owner,
-looking at the deck that evening: "Te podsiweltnei dobrze dziala" (not a per-module check). Likely,
+looking at the deck that evening: the lights work well (not a per-module check). Likely,
 not proven: the faders' firmware takes about 25 LED reports a second, not 50; HubDeck stays under 30.
 
 ### Two modules of the same kind (2026-11-01)

@@ -1,4 +1,4 @@
-// Lights to the music on macOS (owner's "1 a", 2026-10-30: "Chyba nie działa światło pod muzykę";
+// Lights to the music on macOS (owner's "1 a", 2026-10-30;
 // it was Windows only). What plays is heard through a Core Audio process tap of every process,
 // not muted (macOS 14.2+, the API the per-app volume uses), as Windows hears the speakers'
 // loopback (engine/beat.rs). The tap's IO block mixes each buffer to mono into a ring that

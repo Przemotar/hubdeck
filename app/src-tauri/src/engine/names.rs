@@ -1,5 +1,4 @@
-//! Names the services know, for the window's lists (owner, 2026-10-15: "Tam gdzie mamy mieć coś z
-//! apek to powinna być jakaś lista ... a nie miejsce na nazwę"; his 4a, 2026-10-16): Streamlabs
+//! Names the services know, for the window's lists (owner, 2026-10-15; his 4a, 2026-10-16): Streamlabs
 //! scenes and sources, Home Assistant entities, Spotify playlists, Twitch categories. Each worker
 //! writes what it read; the window asks with `names_list`. A kind that is absent means the service
 //! never answered (not connected): the field stays typed.

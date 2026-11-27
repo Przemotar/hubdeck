@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Is the public README ready? (owner's pick 2a, 2026-10-16: "Na pewno readme jest dopieszczone?",
+// Is the public README ready? (owner's pick 2a, 2026-10-16,
 // after my "ready" a second look still found a dead link and an inside word.) Checks the exported
 // README (../hubdeck, what the public sees; run scripts/export-public.sh first):
 //   1. every relative link, picture and #anchor exists there

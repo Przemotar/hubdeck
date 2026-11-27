@@ -1,5 +1,4 @@
-// Mochi with a body picture of the user's own (owner, 2026-10-18: "zmienianie grafiki mochi ale
-// właśnie tylko ta grafika bez oczu i ust i emocji"). On a test copy of its own (virtual modules,
+// Mochi with a body picture of the user's own (owner, 2026-10-18). On a test copy of its own (virtual modules,
 // never the focus): Mochi on the dial, a cut-out picture (an orange cat) as its body, as a user
 // would set it: the dial's settings show "Its body" with the picture's thumbnail, Change and
 // Remove; the dial in the window shows the picture; Remove brings Mochi's own body back.

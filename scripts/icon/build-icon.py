@@ -1,5 +1,5 @@
-"""The app icon "k1" (owner, 2026-10-30: "k1 chyba najlepszy. idziemy w to", "przyciski nie mogą być
-ciemne", "Nie rób tego jednego podświetlonego", "bez tego outline i ikona dociągnięta do brzegów"): six light
+"""The app icon "k1" (owner, 2026-10-30: k1 the best; light keys, none lit on its own, no outline, the
+icon out to the edges): six light
 keys, 3 x 2, on a tile in the app's violet (--acc #8b7cf6), no outline. Made with the skill `app-icon`
 (rounds and the art director's notes: private/icon-process/). Contrast at 3:1: 62-65 % of it on a light and
 76 % on a dark Windows taskbar at 16-32 px.

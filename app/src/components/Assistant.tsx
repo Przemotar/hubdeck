@@ -431,7 +431,7 @@ function useUnchecked(id: string, version?: string) {
   return unchecked;
 }
 
-/** The ideas as decks, one at a time (owner's pick C, 2026-10-12, "zlewa mi się wszystko"): the
+/** The ideas as decks, one at a time (owner's pick C, 2026-10-12: all of them at once blurred together): the
  * arrows, the dots or a turn of the dial flip through them, and while one is on the deck the
  * window shows the same one. */
 function Sketches({ sketches, ideas, view, live }: { sketches: [string, string][]; ideas: Idea[]; view: EngineView; live: boolean }) {
@@ -1052,7 +1052,7 @@ export function AssistantPanel({ view, onTour, onBuild }: { view: EngineView; on
           />
         )}
         {(talk.phase === "start" || talk.phase === "scanning") && (
-          // always the same places (owner's pick M2, 2026-10-14: "zawsze to samo"): the tour, building
+          // always the same places (owner's pick M2, 2026-10-14): the tour, building
           // step by step, the AI assistant (always open), then a suggestion; only the tour's look
           // changes once a tour deck was kept, and before that it is marked Recommended
           <div className="as-intro">

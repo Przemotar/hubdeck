@@ -202,8 +202,7 @@ fn notify_new_version(app: &AppHandle, version: &str) {
 }
 
 /// A newer version found by the last check, kept for the window and the tray: the window is
-/// made only when it is opened, so the event at start reached nobody (owner, 2026-10-16: "nie
-/// widzę info o update").
+/// made only when it is opened, so the event at start reached nobody (owner, 2026-10-16).
 static AVAILABLE: std::sync::Mutex<Option<UpdateInfo>> = std::sync::Mutex::new(None);
 
 /// How often HubDeck looks again while it runs: it can stay in the tray for days.

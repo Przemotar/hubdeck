@@ -280,7 +280,7 @@ fn stop_ids(ctx: &Ctx) -> Vec<&'static str> {
 
 /// The deck from what is kept, and the parts with the controls each one put on it.
 fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
-    // the screensaver starts off (owner, 2026-10-16: "zostawiłbym defaultowo bez wygaszacza"; it
+    // the screensaver starts off (owner, 2026-10-16; it
     // stays one switch away here and in Settings > Lights and screens); every other part starts on
     let keep = |stop: &str| choices.keep.get(stop).copied().unwrap_or(stop != "superSaver");
     let look = |stop: &str| choices.look.get(stop).copied().unwrap_or(0);

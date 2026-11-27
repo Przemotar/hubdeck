@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// HubDeck's plugin catalog in one file (owner's pick A, 2026-10-18: "jedna zakładka z sortowaniem,
-// podaniem źródła, popularnością"): every free Stream Deck plugin that installs in HubDeck with one
+// HubDeck's plugin catalog in one file (owner's pick A, 2026-10-18): every free Stream Deck plugin that installs in HubDeck with one
 // click, from three sources, with what the Plugins tab sorts and filters by.
 //   - Elgato Marketplace's 300 most downloaded: only those whose authors publish an open file
 //     (matched by hand, `elgatoOpen` in app/src-tauri/src/engine/sdcatalog.json); the rank, the
@@ -11,7 +10,7 @@
 //     years (forks and archived ones left out).
 // Every GitHub repository adds its stars and last change; its manifest.json the plugin id, the
 // systems, dial support and an icon. Plugins only Elgato's app installs are left out (owner,
-// 2026-10-18: "pokażmy te które są dostępne i tyle").
+// 2026-10-18).
 //
 //   GITHUB_TOKEN=... node scripts/plugins/catalog.mjs [out.json]    # default: site/plugins.json
 //
@@ -270,8 +269,7 @@ async function main() {
   const dropped = [];
   for (const e of entries.values()) {
     const f = facts.get(key(repoOf(e.repository) ?? ""));
-    // only what installs (owner, 2026-10-18: "jak ktoś gdzieś podaje repo to musisz sprawdzać czy
-    // jeszcze istnieje"; YouTube Ticker's repository was gone and its Install said "http status:
+    // only what installs (owner, 2026-10-18; YouTube Ticker's repository was gone and its Install said "http status:
     // 404"): a download address that answers, else a repository that exists and has
     // a plugin file in a release (OpenAction's own ship a .zip, which the app's pick_asset takes)
     // (an archived repository still installs: Audio Switcher, Audio Mute, IFTTT were tried)

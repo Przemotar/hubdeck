@@ -3,9 +3,9 @@
 import path from "node:path";
 const SHOTS = process.env.SHOTS;
 const ANSWERS = [
-  "Głównie praca z AI i agentami (Claude Code, kilka sesji naraz), do tego Spotify i czytanie newsów w Firefoxie. W gry teraz prawie nie gram.",
-  "Przełączanie się między sesjami agentów i szukanie, która czeka na mnie. I ciągłe ogarnianie muzyki.",
-  "Sesje Claude Code, Spotify (graj, lubię, głośność), Firefox z newsami, dyktowanie.",
+  "Głównie montaż wideo w DaVinci Resolve, do tego Spotify i przeglądarka. Wieczorami trochę gram.",
+  "Ciągłe szukanie skrótów przy montażu i przełączanie się między oknami. I ogarnianie muzyki.",
+  "DaVinci Resolve (cięcie, odtwarzanie, znaczniki), Spotify (graj, lubię, głośność), Chrome.",
   "Spokojnie, ale z prawdziwymi ikonami aplikacji. Bez fajerwerków.",
   "Wystarczy pytań, pokaż pomysły.",
 ];

@@ -162,7 +162,7 @@ pub fn store_logo(dir: &Path, logo: &str) -> Option<String> {
 /// the program's icon.
 pub fn picture(item: &Item) -> Result<String, String> {
     // the same app's picture is made once per run: the tour rebuilds its deck at every click and
-    // reading an app's icon from its bundle is slow (owner: the looks switched "mega wolno")
+    // reading an app's icon from its bundle is slow (owner: the looks switched very slowly)
     static MADE: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
     let key = format!("{}|{}|{}|{}", item.target, item.exe, item.logo, item.cover.as_deref().unwrap_or_default());
     if let Some(name) = MADE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)).cloned() {

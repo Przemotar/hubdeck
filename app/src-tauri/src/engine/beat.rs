@@ -1,5 +1,4 @@
-//! The music's beat for the lights (owner, 2026-10-19: "żeby deck podświetlał się w rytm muzyki,
-//! która leci na spotify"). Spotify gives no beat to apps like HubDeck's (its audio analysis is
+//! The music's beat for the lights (owner, 2026-10-19). Spotify gives no beat to apps like HubDeck's (its audio analysis is
 //! closed to them since 2024-11), so the sound itself is listened to: what goes to the speakers,
 //! through Windows' loopback capture (WASAPI, the documented way audio visualizers in lighting
 //! apps do it). Listening only while a light uses the effect or the living deck's music layer is
@@ -140,7 +139,7 @@ fn refresh() {
 /// while nothing is heard (the light then shows its color as it is). `predict`: when the kicks
 /// keep a sure tempo, the flash comes on the beat it predicts, [`LEAD_MS`] early so it reaches the
 /// deck on time; `false` only reacts to what was heard (the first way, kept to compare; owner,
-/// 2026-10-19: "z mozliwoscia przelaczenia na stary dla testu").
+/// 2026-10-19: switchable to the old one for a test).
 pub fn glow(now: Instant, t: &Tuning) -> Option<Glow> {
     let heard = HEARD_AT.load(Ordering::Relaxed);
     let now_ms = ms(now);
@@ -215,15 +214,13 @@ fn since_predicted(now_ms: u64, period: u64, anchor: u64, lead: u64) -> u64 {
     (ahead - anchor) % period
 }
 
-/// Ready-made tunings of (dim, from), 0..=100 each (owner, 2026-10-19: "jakies kilka presetow dac
-/// i ustawic najlepszy"); `beat` is the default.
+/// Ready-made tunings of (dim, from), 0..=100 each (owner, 2026-10-19); `beat` is the default.
 pub const PRESETS: [(&str, u8, u8); 4] = [("soft", 20, 10), ("beat", 60, 45), ("punchy", 85, 60), ("beats", 100, 100)];
 
 /// The brightness for the loudness against its usual level (`rel`, 1 = as loud as the last
 /// seconds), the ms since the last beat, how dark it gets between beats (`dim` 0..1; owner:
 /// "moglyby bardziej przygasac") and from how loud a part it lights up at all (`from` 0..1;
-/// owner: "muzyka jest praktycznie caly czas wiec ten poziom bazowy mozna by bylo ustawiac od
-/// jakiegos poziomu"): 0 follows every sound, 1 only parts well above the usual.
+/// owner): 0 follows every sound, 1 only parts well above the usual.
 fn envelope(rel: f32, flash: f32, dim: f32, from: f32) -> f32 {
     let (dim, from) = (dim.clamp(0.0, 1.0), from.clamp(0.0, 1.0));
     let threshold = 0.5 + 0.9 * from;

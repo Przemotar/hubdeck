@@ -1,5 +1,5 @@
-// The Deck look view (session 36; owner, 2026-10-28: "edycja może powinna być w dedykowanym oknie";
-// mockups v1-v5 at https://claude.ai/artifact/YUqpk7baMNg5sePA8e7w8e): as a user does it in the
+// The Deck look view (session 36; owner, 2026-10-28;
+// mockups v1-v5): as a user does it in the
 // window, on a test copy with the owner's profiles (virtual modules, its window off screen, never
 // the focus): the Living deck chip opens the view; a preset tried shows on the deck while the
 // profile stays as it was; no Elements tab, the Keys section's style and light (one at a time, kept
@@ -89,15 +89,14 @@ try {
   await cut("open");
 
   // 1b. a key whose server does not answer (his trash key: Music Toolkit off) leaves the deck moving
-  // (owner, 2026-10-28: "jak naciskam przycisk kosza … zawiesza mi na chwilę deck")
+  // (owner, 2026-10-28)
   const t0 = Date.now();
   await api("test/input", { kind: "keys", index: 7, gesture: "press" });
   const seen = new Set();
   for (let n = 0; n < 12; n++) (seen.add((await picture()).slice(-400)), await sleep(150));
   check("a key calling a server that is off does not stop the deck", seen.size >= 6, `${seen.size} different pictures in 1.8 s, the press answered in ${Date.now() - t0 - 1800} ms`);
 
-  // 1b. the preview stands as the keys module does (owner, 2026-10-30: "jak się weźmie w pion decka to nie
-  // przekręca się podgląd"): his placements have the keys turned a quarter
+  // 1b. the preview stands as the keys module does (owner, 2026-10-30): his placements have the keys turned a quarter
   const placements = JSON.parse(fs.readFileSync(path.join(dir, "placements.json"), "utf8")).placements ?? {};
   const keysTurn = Object.entries(placements).find(([k]) => k.startsWith("keys@"))?.[1]?.rotation ?? 0;
   const tall = (await win.locator(".dl-panel.is-upright").count()) === 1;
@@ -116,7 +115,7 @@ try {
   check("Apply is offered once something changed", await win.getByRole("button", { name: "Apply", exact: true }).isEnabled());
   await shot("2-preset");
 
-  // 2b. the A/B branches as test presets in a test build (owner, 2026-10-29: "wyniki wrzucić do apki")
+  // 2b. the A/B branches as test presets in a test build (owner, 2026-10-29)
   // any trial slot (Tokyo Rain was one until it was built in, 2026-10-30)
   const trial = win.locator(`.dl-tile[title$="(próba)"]`);
   if (await trial.count()) {

@@ -72,8 +72,8 @@ function KeyChip({ look, on, current, name, onToggle }: { look: Look; on: boolea
 }
 
 /**
- * The full key editor (owner's "2 a", 2026-10-25: mockup A, "w tym małym okienku słabo się tym
- * operuje"): the icon library on the left, the key big and live in the middle (drag the icon or
+ * The full key editor (owner's "2 a", 2026-10-25: mockup A: the small window was awkward to
+ * work in): the icon library on the left, the key big and live in the middle (drag the icon or
  * the label), the look's tabs on the right, and the page's other keys to change together.
  */
 export function KeyStudio({ view, control, onClose }: { view: EngineView; control: string; onClose: () => void }) {
@@ -123,8 +123,7 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
     for (const id of more) if (p.controls[id]) changes[id] = { ...p.controls[id], look: withLook(p.controls[id].look ?? {}, l) };
     api.setBindings(p.id, changes).catch((e) => console.error("bindings_set", e));
   };
-  // undo and redo (owner, 2026-10-25: "brakuje mi opcji cofania i powtarzania akcji i skrótów
-  // klawiszowych"): a quick run of changes (a drag, a color picker held, typing) is one step
+  // undo and redo (owner, 2026-10-25): a quick run of changes (a drag, a color picker held, typing) is one step
   const past = useRef<Look[]>([]);
   const future = useRef<Look[]>([]);
   const lastStep = useRef(0);

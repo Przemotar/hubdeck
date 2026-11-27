@@ -1,5 +1,5 @@
-// Two modules of the same kind on one base (owner, 2026-11-01: "dwa takie same moduły", and "co jak
-// ktoś wepnie modul nr 1, a potem taki sam modul nr 2, a potem ten nr 1 odepnie?"). On a test copy
+// Two modules of the same kind on one base (owner, 2026-11-01: plug in module 1,
+// then a second one of the same kind, then take module 1 off). On a test copy
 // with his profiles and two virtual knobs modules: the second one's controls are knobs.3 .. knobs.5
 // in the API, the engine and the window; a colour set on knobs.4 lights only the second module; its
 // turn reaches knobs.4. Then the copy starts again without the first knobs module: the second keeps

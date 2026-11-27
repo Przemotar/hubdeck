@@ -130,7 +130,7 @@ def main() -> None:
             if bad:
                 report.append(f"{name}: the engine printed: " + " | ".join(bad)[:600])
         if a.bare:
-            # the scene alone, the whole panel turned upright, at 2x (owner, 2026-10-29: "gołe tła? Bez ikon i ramek?")
+            # the scene alone, the whole panel turned upright, at 2x (owner, 2026-10-29)
             for turn, name in ((0, "land"), (90, "port")):
                 sheet = pathlib.Path(tmp) / f"bare-{name}"
                 film(shader, turn, a.seconds, sheet, bare=True)

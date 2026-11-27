@@ -1,8 +1,8 @@
 # The window and working with the deck: audit before 0.2.0
 
-Asked by the owner on 2026-10-27 (session 34): "jak porobisz te tryby, efekty, presety to chciałym
-żebyś zrobić audyt, analizę naszego UI, ustawienia, pracy z deckiem, konfigurowania go i sprawdził
-czy nei trzeba czegoś poprawić, dopolishować, usprawnić albo uproscic". Done alone in the night
+Asked by the owner on 2026-10-27 (session 34): once the modes, effects and presets were made, an
+audit of the UI, the settings, the work with the deck and its setup, for what to fix, polish,
+improve or simplify. Done alone in the night
 session 35 on the test copy with his own profiles; every finding below is a proposal with variants
 for his pick (looks are decided with him), except the ones marked **done**, which were plain bugs
 or numbers that lied, fixed the same night and named in the morning page.
@@ -39,7 +39,7 @@ picture. Stream Deck shows looks as pictures in its Marketplace and keeps the ap
 - b) The theme tiles stay in the panel but carry a small picture each (two columns), the effects stay.
 - c) Text tiles as now, grouped under headings; the effects under "Customize effects".
 
-### F2. The load bar called a light theme heavy (**done**, wybrałem: the bar follows the measured time)
+### F2. The load bar called a light theme heavy (**done**, his pick: the bar follows the measured time)
 The bar estimated the load from a table of guesses; Halloween's lanterns read "Heavy" with a
 warning at 8 ms of the 41.7 ms a picture has. Now it shows the frame cost's measured time (an
 estimate only until the first second's measurement); the walk checks the two agree.
@@ -58,7 +58,7 @@ chip, the theme), a screensaver 2 (its chip, its tile).
 
 ### F5. His grey keys stand as grey squares in every scene
 A key with its own lighter colour keeps 80 % of it under a scene (his word of 2026-10-26: under the
-aurora "szare przyciski … robią się niewidoczne"), so in every theme his X, X and CPU keys sit as
+aurora the grey keys disappeared), so in every theme his X, X and CPU keys sit as
 flat grey squares, holes in the forest, the lake or the nebula (the morning page shows them). This
 touches that pick of his.
 - **a) (recommended)** On a scene such a key becomes frosted glass: the scene behind it blurred and

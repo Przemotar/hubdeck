@@ -79,8 +79,8 @@ mod platform {
 
     /// No window in front: the app in front was closed and Windows activated nothing (the
     /// desktop shows). Reported as no app, so the deck goes home instead of waiting on the closed
-    /// app's profile until the next click (owner, 2026-10-16: closing Chrome went home "dopiero po
-    /// jakiejś chwili"; the foreground stayed NULL until another window was clicked).
+    /// app's profile until the next click (owner, 2026-10-16: closing Chrome went home only after
+    /// a while; the foreground stayed NULL until another window was clicked).
     fn report_nothing() {
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         if *last != "\t" {

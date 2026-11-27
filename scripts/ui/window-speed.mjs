@@ -1,5 +1,4 @@
-// How fast the window follows the deck (owner, 2026-10-26: "apka jakoś wolno działa i wolno renderuje
-// to co się dzieje na urządzeniu"; #9, sotomskir: "2-5s lag between changing the action and the
+// How fast the window follows the deck (owner, 2026-10-26; #9, sotomskir: "2-5s lag between changing the action and the
 // image appearing in the app"): a test copy of its own (his profiles, virtual modules, the window
 // off screen, never the focus) times a change of action as a user makes it, to the new picture on
 // the key in the window, and counts the window's pictures of a moving deck.

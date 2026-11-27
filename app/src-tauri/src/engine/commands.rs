@@ -44,7 +44,7 @@ pub async fn living_gpu() -> bool {
 
 /// The looks being tried (`x-<name>.wgsl`, A/B branches) the shader folder holds, as (kind, name):
 /// the Deck look view lists one test preset for each, so a new one needs no build (owner,
-/// 2026-10-29: "dorzucać bez nowych buildów"). None in a release.
+/// 2026-10-29). None in a release.
 #[tauri::command]
 pub fn living_trials() -> Vec<(String, String)> {
     super::canvas::trials()
@@ -531,8 +531,7 @@ pub fn screens_set(engine: State<'_, Engine>, screens: Screens) -> Res<()> {
 }
 
 /// Mochi with a binding's body picture in four moments (happy, petted, hungry, asleep), as SVG,
-/// for the body's Fit field (owner's 2a, 2026-10-18: "podgląd jak będzie wyglądać w różnych
-/// stanach").
+/// for the body's Fit field (owner's 2a, 2026-10-18).
 #[tauri::command]
 pub async fn pet_preview(params: serde_json::Value) -> Vec<String> {
     tauri::async_runtime::spawn_blocking(move || super::pet::previews(&params)).await.unwrap_or_default()

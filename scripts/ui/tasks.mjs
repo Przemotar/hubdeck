@@ -1,4 +1,4 @@
-// The task test (owner, 2026-10-13: "czy sama apka nie jest przekombinowana?"): eight things a
+// The task test (owner, 2026-10-13): eight things a
 // newcomer does first, each done the shortest way the window offers, counting what it costs: clicks
 // (and picks in a list), fields typed, and screens passed through (a page, a panel or a picker that
 // replaces what was there). Runs headless against the browser demo (the vite server on :1460, i.e.

@@ -95,7 +95,7 @@ def main():
     print(f"{len(derived)} derived; the connector model matches {agree} of {shared} known pairs", file=sys.stderr)
 
 
-# ---------- any module in any connector (owner, 2026-10-19: "mozna wpiac panele w dowolny styk") ----------
+# ---------- any module in any connector (owner, 2026-10-19) ----------
 # The official app lists 88 module-in-connector positions and leaves out those that hang over the
 # base's edge (keys in 1-1-1 on a user's deck, #4). A connector is a point on the base with a
 # direction; each module kind has its own connector point under it, so a position is the slot's

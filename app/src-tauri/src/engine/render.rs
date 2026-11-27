@@ -267,7 +267,7 @@ fn ease(p: f32) -> f32 {
 
 /// A key's built-in motion as what goes under its content and what goes over it, in the key's
 /// accent (its icon color): only these layers are drawn again each frame, the label never (owner,
-/// 2026-10-25: "te animacje ... mają być topowej jakości" and as light as can be).
+/// 2026-10-25: top quality and as light as can be).
 fn key_motion(look: &Look, s: f32, accent: &str) -> (String, String) {
     if look.t <= 0.0 {
         return (String::new(), String::new());
@@ -599,8 +599,7 @@ pub fn with_ring(svg: &str, color: &str) -> String {
     }
 }
 
-/// Lights to the music on the dial (owner, 2026-10-19: "A diale tez moglyby swiecic … tak samo
-/// jak podstawa"): a ring round its edge in `color`, as bright as the edge's flash (`level`
+/// Lights to the music on the dial (owner, 2026-10-19): a ring round its edge in `color`, as bright as the edge's flash (`level`
 /// 0..1, in tenths so a steady glow draws nothing new).
 pub fn with_music_ring(svg: &str, color: &str, level: f32) -> String {
     let level = (level.clamp(0.0, 1.0) * 10.0).round() / 10.0;
@@ -827,7 +826,7 @@ fn picture(uri: &str, size: f32, label: &str, fg: &str, label_px: f32, round: bo
         let (rows, px) = fit(label, label_px, label_px * 0.72, max_w, false);
         let label = text(size / 2.0, baseline - (label_px - px) * 0.35, px, fg, &rows[0]);
         // the label's own shadow, no strip across the picture (owner, 2026-10-30, "2 b": the grey
-        // strip cut the logos; https://claude.ai/artifact/49hkreHQu3U55R4iKmEtHG variant C)
+        // strip cut the logos; variant C)
         out += r##"<defs><filter id="ts" x="-30%" y="-80%" width="160%" height="260%"><feDropShadow dx="0" dy="0.8" stdDeviation="1.2" flood-color="#000" flood-opacity="0.95"/></filter></defs>"##;
         out += &format!(r#"<g filter="url(#ts)">{label}</g>"#);
     }

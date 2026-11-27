@@ -104,7 +104,7 @@ try {
   await sleep(900);
   l = await look();
   check("Back to its place takes the moves off", !l.iconDx && !l.iconDy && !l.labelDy, JSON.stringify(l));
-  // undo and redo, with the keys (owner: "brakuje mi opcji cofania i powtarzania akcji i skrótów")
+  // undo and redo, with the keys (owner)
   await big.focus();
   await win.keyboard.press("Control+z");
   await sleep(900);

@@ -1,5 +1,4 @@
-// What each theme costs (the performance audit before 0.2.0; owner, 2026-10-27: "dokładniejszy
-// audyt wydajności i optymalizacji zarówno samego decku jak i apki"): a test copy with his profiles
+// What each theme costs (the performance audit before 0.2.0; owner, 2026-10-27): a test copy with his profiles
 // (virtual modules, its window off screen, never the focus) puts each theme from `engine.ts` on the
 // active profile, lets it settle, then reads the frame cost debugger (`frame_cost`: each layer's
 // ms, the keys, the JPEG) and HubDeck's CPU (`deck_rate`) once a second for `seconds`, and keeps a

@@ -1,5 +1,4 @@
-// A second press on a scene that shows one press plays at once (owner, 2026-10-30: "przycisk nacisnąć i
-// sekundę później nacisnąć i powinien być ten sam efekt powtórzony"): on a test copy, Tokyo Rain tried on
+// A second press on a scene that shows one press plays at once (owner, 2026-10-30): on a test copy, Tokyo Rain tried on
 // the deck, key 0 pressed, a second later key 14; the picture over key 14 must change within 0.5 s.
 //   node scripts/ui/press-again.mjs [path to hubdeck.exe]
 import { chromium } from "playwright-core";
