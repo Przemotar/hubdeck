@@ -1,5 +1,5 @@
-// The assistant on the owner's own data (owner, 2026-10-19: "porobic podemnie jakies profile i przy
-// okazji szukac co trzeba poprawic albo co dodac do agenta do profili"). A test copy with a fresh
+// The assistant on the owner's own data (owner, 2026-10-19: make profiles for him and find on the
+// way what to fix or add in the assistant). A test copy with a fresh
 // copy of his data (his apps, his time in front of them, his modules; no drafts), never the focus:
 // Get started > the assistant, his words in the box, then every draft it makes is shown on the
 // deck (Try) and screenshotted, with what the profile check finds. Nothing reaches his real data.

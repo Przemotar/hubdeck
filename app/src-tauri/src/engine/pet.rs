@@ -237,7 +237,7 @@ pub fn dial_svg(pet: &Pet, mood: Mood, t: f32, now: Instant, rotation: i32) -> S
 }
 
 /// The action's param of a picture of the user's own for Mochi's body (Discussions #3; owner,
-/// 2026-10-18: "tylko ta grafika bez oczu i ust i emocji"): only the body changes, the face, the
+/// 2026-10-18: only the picture, without the eyes, mouth and moods): only the body changes, the face, the
 /// moods and every reaction are drawn over it as on Mochi.
 pub const BODY_PARAM: &str = "body";
 

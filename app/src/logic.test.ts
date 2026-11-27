@@ -2,7 +2,7 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { controlId, hasState, hubRainbow, pageReachable, pressable, RAINBOW_MS } from "./engine";
+import { controlId, hasState, hubRainbow, inSeason, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
 import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
 import type { ModuleInfo } from "./deck";
@@ -235,5 +235,32 @@ describe("questions before something that cannot be undone", () => {
   it("opens the system's dialogs only through confirm.ts", () => {
     const sources = import.meta.glob(["./**/*.{ts,tsx}", "!./demo/**", "!./**/*.test.ts", "!./confirm.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
     expect(Object.entries(sources).filter(([, text]) => text.includes("@tauri-apps/plugin-dialog")).map(([file]) => file)).toEqual([]);
+  });
+});
+
+describe("seasons (owner, 2026-11-27: out of season a preset folds, it does not go)", () => {
+  it("knows a season inside one year and over the new year", () => {
+    expect(inSeason(SEASONS.halloween, new Date(2026, 9, 1))).toBe(true);
+    expect(inSeason(SEASONS.halloween, new Date(2026, 10, 5))).toBe(true);
+    expect(inSeason(SEASONS.halloween, new Date(2026, 10, 6))).toBe(false);
+    expect(inSeason(SEASONS.christmas, new Date(2026, 11, 1))).toBe(true);
+    expect(inSeason(SEASONS.christmas, new Date(2027, 0, 6))).toBe(true);
+    expect(inSeason(SEASONS.christmas, new Date(2027, 0, 7))).toBe(false);
+    expect(inSeason(SEASONS.christmas, new Date(2026, 10, 30))).toBe(false);
+    expect(inSeason(SEASONS.winter, new Date(2028, 1, 29))).toBe(true);
+    expect(inSeason(SEASONS.winter, new Date(2027, 2, 1))).toBe(false);
+  });
+  it("folds a seasonal preset and its upright copy out of season, never a plain one", () => {
+    const nov27 = new Date(2026, 10, 27);
+    expect(outOfSeason("halloween-hill", nov27)).toBe(true);
+    expect(outOfSeason("halloween-hill-up", nov27)).toBe(true);
+    expect(outOfSeason("halloween-hill", new Date(2026, 9, 20))).toBe(false);
+    expect(outOfSeason("snowfall", nov27)).toBe(true);
+    expect(outOfSeason("snowfall", new Date(2026, 11, 2))).toBe(false);
+    expect(outOfSeason("japan-tokyo-rain", nov27)).toBe(false);
+  });
+  it("says a season's dates in the window's language", () => {
+    expect(seasonDates("halloween", "en")).toBe("Oct 1 – Nov 5");
+    expect(seasonDates("christmas", "pl")).toMatch(/^1 gru – 6 sty$/);
   });
 });

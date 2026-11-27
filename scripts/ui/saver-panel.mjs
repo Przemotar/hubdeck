@@ -1,5 +1,5 @@
-// The screensaver's panel (owner, 2026-10-26, a voice note: "oddzielny panel do ustawienia wygaszacza
-// dla danego profilu … z ustawieniem czasu"; his "1a": one shared saver and delay, a profile may
+// The screensaver's panel (owner, 2026-10-26, a voice note: a panel of its own to set a profile's
+// screensaver, with its delay; his "1a": one shared saver and delay, a profile may
 // have its own): as a user does it in the window, the Screensaver chip under the deck, a scene for
 // all profiles, its preview on the deck (the keys' picture, the dial's clock, the log), the
 // profile's own saver and its delay, back to the shared one, the dial and the lights, Settings >

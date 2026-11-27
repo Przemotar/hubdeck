@@ -23,6 +23,10 @@ fn main() {
         let args: Vec<String> = std::env::args().skip(2).collect();
         return hubdeck_lib::guard(&args);
     }
+    // NVIDIA readings in a process of their own, so a fault in the driver cannot end HubDeck (#15)
+    if std::env::args().nth(1).as_deref() == Some("--gpu-reader") {
+        return hubdeck_lib::gpu_reader();
+    }
     // the release gate: what Install would get for the most popular catalog plugins here
     if std::env::args().nth(1).as_deref() == Some("--catalog-check") {
         let args: Vec<String> = std::env::args().skip(2).collect();

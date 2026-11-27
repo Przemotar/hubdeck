@@ -5,7 +5,7 @@ looping) plus a still poster <id>.jpg (the liveliest frame), shown as the deck s
 windows with their gaps, cropped tight to them (no frame or plate: the effect gets the room). An
 item kept for 26 s (a ghost crossing now and then) gives its liveliest 2 s.
 
-    python -I scripts/ui/look-loops.py [--width 300] [--quality 80]
+    python -I scripts/ui/look-loops.py [--width 300] [--quality 80] [--only id,id]
 """
 import argparse
 import importlib.util
@@ -37,12 +37,14 @@ def main() -> None:
     ap.add_argument("--width", type=int, default=300)
     ap.add_argument("--quality", type=int, default=80)
     ap.add_argument("--stride", type=int, default=1, help="keep every n-th picture (2: 7.5 a second)")
+    ap.add_argument("--only", help="pack only these ids (comma-separated), leave the other loops as they are")
     a = ap.parse_args()
+    only = set(a.only.split(",")) if a.only else None
     src = ROOT / "logs" / "look-loops"
     out = ROOT / "app" / "public" / "looks"
     out.mkdir(parents=True, exist_ok=True)
     total = 0
-    for d in sorted(p for p in src.iterdir() if p.is_dir()):
+    for d in sorted(p for p in src.iterdir() if p.is_dir() and (only is None or p.name in only)):
         raw = [Image.open(f).convert("RGB") for f in sorted(d.glob("*.jpg"))]
         if not raw:
             continue

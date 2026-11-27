@@ -5943,6 +5943,11 @@ button.lib-foot:focus-visible span {
 /* two a row in the side panel */
 .saver-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .dl-keys .dl-sub { font-size: 12px; font-weight: 600; color: var(--tx2); margin-top: 6px; }
+/* seasonal presets out of their season, folded below the rest (owner, 2026-11-27) */
+.dl-season { margin-top: 12px; }
+.dl-season > summary { font-size: 12px; font-weight: 600; color: var(--tx2); cursor: pointer; padding: 4px 0; user-select: none; }
+.dl-season > summary:hover { color: var(--tx); }
+.dl-season[open] > summary { margin-bottom: 8px; }
 /* six choices a row: no tile left alone on a second row at the usual widths */
 .dl-keys .dl-tiles { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 .dl-tile { position: relative; font: inherit; color: var(--tx); text-align: left; background: var(--bg2); border: 1px solid var(--line-strong); border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; min-width: 0; }

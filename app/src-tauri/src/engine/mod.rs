@@ -31,6 +31,7 @@ pub mod game_icons;
 pub mod games;
 mod gestures;
 pub mod gpu;
+pub mod gpureader;
 pub mod guard;
 pub mod ha_watch;
 pub mod homeassistant;
@@ -2645,7 +2646,8 @@ impl Worker {
                     let effect = if saver::known(&effect) {
                         effect
                     } else {
-                        let all: Vec<&str> = saver::SCENES.iter().map(|(id, _)| *id).filter(|id| !saver::HIDDEN.contains(id)).collect();
+                        let today = saver::today();
+                        let all: Vec<&str> = saver::SCENES.iter().map(|(id, _)| *id).filter(|id| !saver::out_of_season(id, today)).collect();
                         let next = all[self.saver_next % all.len()];
                         self.saver_next += 1;
                         next.to_string()

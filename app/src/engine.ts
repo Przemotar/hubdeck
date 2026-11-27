@@ -508,8 +508,8 @@ export const FX_TINT: Record<FxKind, string> = withUpright({
  * Themes: one click puts their layers on the deck with their palette (owner, 2026-10-26); the key styles stay. The layers show as switched-on tiles and stay adjustable.
  */
 export const THEMES: { id: string; layers: FxLayer[] }[] = [
-  // Halloween for 0.2.0, each one scene made by the skill's agents (owner, 2026-10-29: "Z halloween
-  // zostaje R2 X2a i R4 C+"; 2026-10-30 "2 a": the three below hidden)
+  // Halloween for 0.2.0, each one scene made by the skill's agents (owner, 2026-10-29: of Halloween,
+  // R2 X2a and R4 C+ stay; 2026-10-30 "2 a": the three below hidden)
   {
     id: "halloween-hill",
     layers: [{ kind: "hollowhill" }],
@@ -979,13 +979,13 @@ export interface Screens {
 /** The screensavers (`saver.rs`): drawn from the clock, and scenes of the living deck's layers
  * across all 15 keys (owner, 2026-10-26),
  * with the colour the dial and the lights take. */
-// `hidden`: kept for its season, not offered (owner, 2026-10-30)
+// `hidden`: not offered; a seasonal one is in `seasonOf` and folds out of its season instead
 export const SAVER_SCENES: { id: string; color: string; gpu: boolean; hidden?: boolean }[] = [
   { id: "aurora", color: "#3ee6a8", gpu: true },
   { id: "aquarium", color: "#2aa8e0", gpu: true },
   { id: "lava", color: "#ff5a2a", gpu: true },
   { id: "fire", color: "#ff8a1e", gpu: true },
-  { id: "snowfall", color: "#b8d4ff", gpu: true, hidden: true },
+  { id: "snowfall", color: "#b8d4ff", gpu: true },
   { id: "fireflies", color: "#d8e860", gpu: true },
   { id: "neon", color: "#ff3aa8", gpu: true },
   { id: "haunted", color: "#9a6ae0", gpu: true },
@@ -998,6 +998,53 @@ export const SAVER_FROM_LOOK = "preset";
 export const saverPreset = (effect: string) => (effect.startsWith("preset:") ? effect.slice(7) : null);
 /** HubDeck's Discord server, through the project site's one address (`site/discord/`). */
 export const DISCORD = "https://przemotar.github.io/hubdeck/discord";
+
+/** A season, by month and day, both ends in; it may run over the new year. */
+export type Season = { from: [number, number]; to: [number, number] };
+/** The seasons of seasonal presets and screensavers (owner, 2026-11-27: out of its season one is not
+ * switched off but folded into "Out of season" below the rest, still there to pick). */
+export const SEASONS: Record<"halloween" | "christmas" | "winter" | "newYear", Season> = {
+  halloween: { from: [10, 1], to: [11, 5] },
+  christmas: { from: [12, 1], to: [1, 6] },
+  winter: { from: [12, 1], to: [2, 29] },
+  newYear: { from: [12, 27], to: [1, 2] },
+};
+export type SeasonId = keyof typeof SEASONS;
+/** Which season a preset or a screensaver scene belongs to, by its id without "-up". */
+const SEASON_OF: Record<string, SeasonId> = {
+  "halloween-hill": "halloween",
+  "halloween-hollow": "halloween",
+  "halloween-night": "halloween",
+  "halloween-lanterns": "halloween",
+  "halloween-spooky": "halloween",
+  haunted: "halloween",
+  snowfall: "winter",
+};
+export const seasonOf = (id: string): SeasonId | undefined => SEASON_OF[id.replace(/-up$/, "")];
+export function inSeason(s: Season, date: Date): boolean {
+  const day = (m: number, d: number) => m * 100 + d;
+  const today = day(date.getMonth() + 1, date.getDate());
+  const from = day(...s.from);
+  const to = day(...s.to);
+  return from <= to ? today >= from && today <= to : today >= from || today <= to;
+}
+/** A seasonal preset or scene whose season is not on now. */
+export const outOfSeason = (id: string, date = new Date()): boolean => {
+  const s = seasonOf(id);
+  return !!s && !inSeason(SEASONS[s], date);
+};
+/** A season's dates in the window's language: "Oct 1 – Nov 5" in English, day first in Polish. */
+export function seasonDates(s: SeasonId, locale: string): string {
+  const one = ([m, d]: [number, number]) => {
+    const at = new Date(2000, m - 1, d);
+    try {
+      return at.toLocaleDateString(locale, { month: "short", day: "numeric" });
+    } catch {
+      return at.toLocaleDateString("en", { month: "short", day: "numeric" });
+    }
+  };
+  return `${one(SEASONS[s].from)} – ${one(SEASONS[s].to)}`;
+}
 
 /** The presets Deck look offers (the rest are kept for profiles that still wear them). */
 export const PRESETS_HIDDEN = new Set(["halloween-night", "halloween-lanterns", "halloween-spooky", "poland-hunt", "japan-sakura", "japan-koi", "poland-autumn-up", "matrix-rain-up", "neon-synthwave-up", "neon-circuit-up", "space-nebula-up", "music-spectrum-up", "dev-editor", "studio-ink", "studio-impasto", "space-orbit", "music-vinyl"]);

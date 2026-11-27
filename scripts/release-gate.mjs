@@ -95,11 +95,12 @@ async function attached() {
 }
 
 // --- the process ---------------------------------------------------------------------------
-// the app, not its guard (`hubdeck --guard ...`, app/src-tauri/src/guard.rs), which runs the same program
+// the app, not its guard (`hubdeck --guard ...`, app/src-tauri/src/guard.rs) or its NVIDIA reader
+// (`hubdeck --gpu-reader`, engine/gpureader.rs), which run the same program
 function pid() {
   try {
     if (win) {
-      const out = execFileSync("powershell", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "Name='hubdeck.exe'" | Where-Object { $_.ExecutablePath -eq '${appPath}' -and $_.CommandLine -notmatch '--guard' } | Select-Object -First 1).ProcessId`], { encoding: "utf8" }).trim();
+      const out = execFileSync("powershell", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "Name='hubdeck.exe'" | Where-Object { $_.ExecutablePath -eq '${appPath}' -and $_.CommandLine -notmatch '--guard|--gpu-reader' } | Select-Object -First 1).ProcessId`], { encoding: "utf8" }).trim();
       return out ? Number(out) : null;
     }
     const lines = execFileSync("ps", ["-axo", "pid=,args="], { encoding: "utf8" }).split("\n");
@@ -110,10 +111,13 @@ function pid() {
   }
 }
 
-/** Memory (MB: private bytes on Windows, resident on macOS) and CPU seconds used so far. */
+/** Memory (MB: private bytes on Windows, resident on macOS) and CPU seconds used so far; on Windows
+ * with the app's NVIDIA reader, whose work was the app's own before 0.2.5. */
 function sample(p) {
   if (win) {
-    const out = execFileSync("powershell", ["-NoProfile", "-Command", `$p = Get-Process -Id ${p}; "$($p.PrivateMemorySize64) $($p.TotalProcessorTime.TotalSeconds)"`], { encoding: "utf8" }).trim();
+    const kids = `$k = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=${p}" | Where-Object { $_.CommandLine -match '--gpu-reader' } | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue })`;
+    const sum = `$m = $p.PrivateMemorySize64 + [long]($k | Measure-Object PrivateMemorySize64 -Sum).Sum; $c = $p.TotalProcessorTime.TotalSeconds + [double]($k | ForEach-Object { $_.TotalProcessorTime.TotalSeconds } | Measure-Object -Sum).Sum`;
+    const out = execFileSync("powershell", ["-NoProfile", "-Command", `$p = Get-Process -Id ${p}; ${kids}; ${sum}; "$m $c"`], { encoding: "utf8" }).trim();
     const [bytes, cpu] = out.split(/\s+/).map((v) => Number(v.replace(",", ".")));
     return { mb: bytes / 1048576, cpu };
   }
@@ -201,6 +205,46 @@ function sizes() {
 }
 
 // --- 3. soak -------------------------------------------------------------------------------
+/** CPU seconds of every process so far, by pid (with its name): the rest of the PC during the soak.
+ * One soak swings with the PC's own load (session 46: 0.2.3 and 0.2.4 both ~19 % while other apps'
+ * WebView2 and Firefox kept cores busy, 13.4 % a week before), so the report says how busy it was. */
+function allCpu() {
+  const seen = new Map();
+  try {
+    if (win) {
+      const out = execFileSync("powershell", ["-NoProfile", "-Command", `Get-Process | ForEach-Object { "$($_.Id) $($_.TotalProcessorTime.TotalSeconds) $($_.Name)" }`], { encoding: "utf8" });
+      for (const l of out.split(/\r?\n/)) {
+        const [id, cpu, ...name] = l.trim().split(/\s+/);
+        if (id && cpu) seen.set(Number(id), { name: name.join(" "), cpu: Number(cpu.replace(",", ".")) || 0 });
+      }
+    } else {
+      for (const l of execFileSync("ps", ["-axo", "pid=,time=,comm="], { encoding: "utf8" }).split("\n")) {
+        const [id, time, ...name] = l.trim().split(/\s+/);
+        if (!id || !time) continue;
+        const cpu = time.split(/[-:]/).map(Number).reverse().reduce((sum, v, i) => sum + v * [1, 60, 3600, 86400][i], 0);
+        seen.set(Number(id), { name: path.basename(name.join(" ")), cpu });
+      }
+    }
+  } catch {}
+  return seen;
+}
+
+/** The rest of the PC between two `allCpu()`: % of one core in all, and the busiest programs. */
+function others(before, after, seconds, skip) {
+  const byName = new Map();
+  let total = 0;
+  for (const [id, a] of after) {
+    if (skip.has(id)) continue;
+    const used = a.cpu - (before.get(id)?.name === a.name ? before.get(id).cpu : 0);
+    if (!(used > 0)) continue;
+    total += used;
+    byName.set(a.name, (byName.get(a.name) ?? 0) + used);
+  }
+  const pct = (s) => (100 * s) / seconds;
+  const busiest = [...byName].sort((x, y) => y[1] - x[1]).slice(0, 5).map(([n, s]) => `${n} ${pct(s).toFixed(0)} %`);
+  return { pct: pct(total), busiest };
+}
+
 // --- calls to other services ---------------------------------------------------------------
 // The app writes `calls in the last minute: <host> N, ...` once a minute (engine/calls.rs); the
 // lines inside the soak are added up per host and turned into calls an hour.
@@ -283,6 +327,8 @@ async function soak() {
   try {
     let last = sample(p);
     let lastAt = Date.now();
+    var machineBefore = allCpu();
+    var machineFrom = Date.now();
     const end = Date.now() + minutes * 60_000;
     soakWindow = [end - minutes * 60_000, end];
     while (Date.now() < end) {
@@ -295,6 +341,8 @@ async function soak() {
       process.stdout.write(`  ${rows.at(-1).t.toFixed(1)} min  ${s.mb.toFixed(1)} MB  ${rows.at(-1).cpu.toFixed(1)} %\r`);
     }
   } finally {
+    var machineAfter = allCpu();
+    var machineSeconds = (Date.now() - machineFrom) / 1000;
     if (tried) await call("POST", "try/end").catch(() => {});
     if (draft) await call("POST", `drafts/${draft}/discard`).catch((e) => console.log(`the soak draft stays (throw it away in the Assistant): ${e.message}`));
   }
@@ -322,6 +370,10 @@ async function soak() {
   }
   report("soak memory", slope <= LIMITS.growthMbPerMin && peak <= LIMITS.peakMb, `${rows[0].mb.toFixed(1)} -> ${rows.at(-1).mb.toFixed(1)} MB, growth ${slope.toFixed(2)} MB/min after the first minute (limit ${LIMITS.growthMbPerMin}), peak ${peak.toFixed(1)} MB (limit ${LIMITS.peakMb})`);
   report("soak CPU", cpuAvg <= LIMITS.cpuAvgPct, `average ${cpuAvg.toFixed(1)} %, peak ${cpuPeak.toFixed(1)} % of one core (limit ${LIMITS.cpuAvgPct} average); ${csv}`);
+  // the app, its guard and its NVIDIA reader are HubDeck, not the rest of the PC
+  const ours = new Set([...machineAfter].filter(([, a]) => /^hubdeck$/i.test(a.name)).map(([id]) => id));
+  const rest = others(machineBefore, machineAfter, machineSeconds, ours);
+  console.log(`  the rest of the PC meanwhile: ${rest.pct.toFixed(0)} % of one core (${os.cpus().length} logical cores); busiest: ${rest.busiest.join(", ") || "none"}`);
   // one soak swings with the PC's own load (2026-11-01: the same build 14.3-22.8 %): over the limit,
   // compare with the last release in turns before blaming the code
   if (cpuAvg > LIMITS.cpuAvgPct) console.log("  over the limit: compare with the last release on this PC: powershell -File scripts/gate-ab.ps1 -Baseline <last> -Candidate <this>");

@@ -1,5 +1,6 @@
 //! System load for the dial, keys and full-panel graphs: CPU and memory from the OS, NVIDIA GPU
-//! load, temperature and memory through NVML (part of the NVIDIA driver), and the CPU temperature
+//! load, temperature and memory through NVML (part of the NVIDIA driver, read in a process of its
+//! own: `gpureader.rs`), and the CPU temperature
 //! and other GPUs from LibreHardwareMonitor when the user runs it (`lhm.rs`, read only while a
 //! control shows such a value). No kernel driver of our own: one froze this PC when the official
 //! app shipped it.
@@ -173,7 +174,8 @@ pub fn watch(tx: Sender<Msg>) {
     use sysinfo::System;
     let mut sys = System::new();
     let mut cpu = CpuLoad::new();
-    let nvml = nvml_wrapper::Nvml::init().map_err(|e| log::info!("no NVIDIA GPU readings ({e})")).ok();
+    // NVML runs in a process of its own: a fault in the driver after a wake ended HubDeck (#15)
+    super::gpureader::start();
     let mut first = true;
     /// Where LibreHardwareMonitor's readings come from.
     #[cfg(windows)]
@@ -188,10 +190,10 @@ pub fn watch(tx: Sender<Msg>) {
         let cpu_load = cpu.sample(&mut sys);
         let ram = ram_used(&mut sys);
         let mut sample = Sample { cpu: cpu_load, ram, ..Sample::default() };
-        if let Some(device) = nvml.as_ref().and_then(|n| n.device_by_index(0).ok()) {
-            sample.gpu = device.utilization_rates().ok().map(|u| u.gpu as f32);
-            sample.gpu_temp = device.temperature(nvml_wrapper::enum_wrappers::device::TemperatureSensor::Gpu).ok().map(|t| t as f32);
-            sample.vram = device.memory_info().ok().filter(|m| m.total > 0).map(|m| m.used as f32 / m.total as f32 * 100.0);
+        if let Some(r) = super::gpureader::latest() {
+            sample.gpu = r.load;
+            sample.gpu_temp = r.temp;
+            sample.vram = r.vram;
         }
         // macOS: the CPU and GPU temperatures and the GPU load from the system's own sensors
         #[cfg(target_os = "macos")]

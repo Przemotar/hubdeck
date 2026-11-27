@@ -2204,8 +2204,8 @@ impl OnGpu {
             "orbit" => ("orbit", include_str!("shaders/orbit.wgsl"), (1, 1)),
             "vinyl" => ("vinyl", include_str!("shaders/vinyl.wgsl"), (1, 1)),
             "impasto" => ("impasto", include_str!("shaders/impasto.wgsl"), (1, 1)),
-            // Halloween for 0.2.0, made by the skill's agents (owner, 2026-10-29: "Z halloween zostaje
-            // R2 X2a i R4 C+"): Hollow Hill and Lantern Hollow, kept as he judged them in trial slots
+            // Halloween for 0.2.0, made by the skill's agents (owner, 2026-10-29: of Halloween,
+            // R2 X2a and R4 C+ stay): Hollow Hill and Lantern Hollow, kept as he judged them in trial slots
             "hollowhill" => ("hollowhill", include_str!("shaders/hollowhill.wgsl"), (1, 1)),
             "lanternhollow" => ("lanternhollow", include_str!("shaders/lanternhollow.wgsl"), (1, 1)),
             // Tokyo Rain, made by the skill's agent and kept from its trial slot (owner, 2026-10-30)

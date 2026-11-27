@@ -1180,6 +1180,8 @@
 "look.undo": "元に戻す",
 "look.reset": "プリセットに戻す",
 "dl.presets": "プリセット",
+"dl.outOfSeason": "シーズン外 ({n})",
+"dl.season": "シーズン: {dates}",
 "look.elements": "要素 ({n})",
 "look.mine": "マイルック",
 "look.none": "見た目なし",

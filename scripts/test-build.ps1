@@ -4,6 +4,9 @@
 # cache stays as it is. Public releases keep the full settings (Cargo.toml) and are built by CI.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts/test-build.ps1      # then scripts/win-install.ps1
+#   ... -Jobs 4      # fewer compile jobs when the PC is short of memory (2026-11-27: each rustc of the
+#                    # app took 2-2.8 GB while Windows reported it was out of virtual memory)
+param([int]$Jobs = 0)
 $ErrorActionPreference = "Stop"
 # below normal, so the owner's own programs keep the processor while it builds (owner, 2026-10-26:
 # the machine slowed down); cargo and rustc started from here inherit it
@@ -14,6 +17,7 @@ $env:CARGO_PROFILE_RELEASE_LTO = "thin"
 # at most half the processor's cores, the compile jobs and the final optimisation's threads alike
 # (owner's "1 a", 2026-10-26: the PC stays smooth, a build takes ~7-8 min instead of ~5)
 $half = [Math]::Max(2, [Math]::Floor([Environment]::ProcessorCount / 2))
+if ($Jobs -gt 0) { $half = $Jobs }
 $env:CARGO_BUILD_JOBS = "$half"
 $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "$half"
 $env:CARGO_PROFILE_RELEASE_INCREMENTAL = "true"

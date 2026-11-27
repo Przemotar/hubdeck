@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { askInWindow, confirmed, open, save, told } from "../confirm";
 import { invoke } from "@tauri-apps/api/core";
 import type { ControlRef, LiveState, ModuleKind } from "../deck";
-import { api, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
+import { api, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
 import { AssistantPanel, refreshNudge, useNudge, useSetUp } from "./Assistant";
@@ -1778,8 +1778,8 @@ export function FrameCostView({ cost }: { cost: FrameCost | null }) {
   );
 }
 
-/** The screensaver's panel (owner, 2026-10-26: "oddzielny panel do ustawienia wygaszacza dla danego
- * profilu … z ustawieniem czasu"; his "1a": one shared saver and delay, a profile may have its own),
+/** The screensaver's panel (owner, 2026-10-26: a panel of its own to set a profile's screensaver,
+ * with its delay; his "1a": one shared saver and delay, a profile may have its own),
  * in the inspector's place. */
 /** Presets that make no screensaver: the spectrum follows what plays, and nothing plays while you are away. */
 const SAVER_NOT_PRESETS = ["music-spectrum", "music-spectrum-up"];
@@ -1820,6 +1820,8 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
   };
   const own = (on: boolean) => commitProfile({ ...draft, saver: on ? { effect: now.effect, afterMinutes: now.afterMinutes, layers: nowLayers } : undefined });
   const name = (id: string) => (id === SAVER_FROM_LOOK ? t("saver.fromLook") : saverPreset(id) ? themeTitle(saverPreset(id)!) : t(`saver.scene.${id}` as Key));
+  const saverPresets = THEMES.filter((th) => !PRESETS_HIDDEN.has(th.id) && !SAVER_NOT_PRESETS.includes(th.id) && layersOf({ layers: th.layers }).length);
+  const seasonal = [...SAVER_SCENES.filter((sc) => !sc.hidden && outOfSeason(sc.id)).map((sc) => sc.id), ...saverPresets.filter((th) => outOfSeason(th.id)).map((th) => `preset:${th.id}`)];
   // the profile's own look from Deck look, as its thumbnail
   const lookTheme = draft.effects?.theme ?? null;
   // a moving thumbnail as the deck shows it, as the presets have (owner, 2026-10-30); scripts/ui/look-loops.mjs makes them as `saver-<id>`
@@ -1885,21 +1887,30 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
           <div className="dl-tiles saver-tiles" role="radiogroup" aria-label={t("screens.saver")}>
             {/* "off" first (owner, 2026-10-30) */}
             {tile("")}
-            {SAVER_SCENES.filter((sc) => !sc.hidden).map((sc) => tile(sc.id, sc.color || undefined))}
+            {SAVER_SCENES.filter((sc) => !sc.hidden && !outOfSeason(sc.id)).map((sc) => tile(sc.id, sc.color || undefined))}
           </div>
         </div>
-        {/* the presets too, without their answer to presses (owner, 2026-10-30: "presety dorzucamy jako
-            screensavery tez (no ale bez efektu nacisniecia bo nacisnietcie wybudza, tak?)") */}
+        {/* the presets too, without their answer to presses, since a press wakes the deck (owner,
+            2026-10-30) */}
         <div className="field fx-group">
           <span className="label">{t("saver.presets")}</span>
           <div className="dl-tiles saver-tiles" role="radiogroup" aria-label={t("saver.presets")}>
             {/* only when the profile has a look; Spectrum stands still when nothing plays, as it does while
                 you are away (owner, 2026-10-30) */}
             {layersOf(draft.effects).length > 0 && tile(SAVER_FROM_LOOK)}
-            {THEMES.filter((th) => !PRESETS_HIDDEN.has(th.id) && !SAVER_NOT_PRESETS.includes(th.id) && layersOf({ layers: th.layers }).length).map((th) => tile(`preset:${th.id}`))}
+            {saverPresets.filter((th) => !outOfSeason(th.id)).map((th) => tile(`preset:${th.id}`))}
           </div>
           <p className="help">{t("saver.gpuHelp")}</p>
         </div>
+        {/* seasonal scenes and presets out of their season, folded, still there to pick (owner, 2026-11-27) */}
+        {seasonal.length > 0 && (
+          <details className="dl-season fx-group" open={seasonal.includes(now.effect)}>
+            <summary className="dl-sub">{t("dl.outOfSeason", { n: seasonal.length })}</summary>
+            <div className="dl-tiles saver-tiles" role="radiogroup" aria-label={t("dl.outOfSeason", { n: seasonal.length })}>
+              {seasonal.map((id) => tile(id, SAVER_SCENES.find((sc) => sc.id === id)?.color || undefined))}
+            </div>
+          </details>
+        )}
         <button className="tool align-start" disabled={!now.effect} onClick={() => api.saverTry(now.effect).catch((e) => setMessage(String(e)))}>
           <Icon name="play" />
           {t("saver.try")}

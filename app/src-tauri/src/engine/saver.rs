@@ -5,13 +5,29 @@
 /// The scenes: the living deck's layers across all 15 keys, made for a deck nobody touches
 /// (owner, 2026-10-26). Each with the colour
 /// the dial and the lights take while it runs. The drawn effects (code rain, night sky, waves) and
-/// the big clock are gone (owner, 2026-10-30: "cdoe rain, nioght sky, waves, big clock do usuniecia").
+/// the big clock are gone (owner, 2026-10-30).
 pub const SCENES: [(&str, &str); 8] =
     [("aurora", "#3ee6a8"), ("aquarium", "#2aa8e0"), ("lava", "#ff5a2a"), ("fire", "#ff8a1e"), ("snowfall", "#b8d4ff"), ("fireflies", "#d8e860"), ("neon", "#ff3aa8"), ("haunted", "#9a6ae0")];
 
-/// Scenes kept for their season but not offered: not in "Next", not in the key's list (owner,
-/// 2026-10-30). One already chosen keeps running.
-pub const HIDDEN: [&str; 1] = ["snowfall"];
+/// Scenes of a season, (from month, day), (to month, day), both ends in, over the new year when
+/// from > to: out of it one is not in a key's "Next" (owner, 2026-11-27: out of season a scene folds,
+/// it does not go; the window folds it the same way, `engine.ts` SEASONS). One chosen keeps running.
+const SEASONAL: [(&str, (u32, u32), (u32, u32)); 2] = [("snowfall", (12, 1), (2, 29)), ("haunted", (10, 1), (11, 5))];
+
+/// A seasonal scene whose season is not on at `today` (month, day).
+pub fn out_of_season(id: &str, today: (u32, u32)) -> bool {
+    let Some((_, from, to)) = SEASONAL.iter().find(|(s, _, _)| *s == id) else { return false };
+    let day = |(m, d): (u32, u32)| m * 100 + d;
+    let (t, f, e) = (day(today), day(*from), day(*to));
+    !(if f <= e { t >= f && t <= e } else { t >= f || t <= e })
+}
+
+/// Today as (month, day), local time.
+pub fn today() -> (u32, u32) {
+    use chrono::Datelike as _;
+    let now = chrono::Local::now();
+    (now.month(), now.day())
+}
 
 /// The screensavers taken out, and the scene a setting that still names one gets instead.
 const GONE: [&str; 4] = ["rain", "stars", "waves", "clock"];
@@ -90,6 +106,18 @@ pub fn clock() -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seasonal_scenes_leave_next_out_of_their_season() {
+        assert!(out_of_season("snowfall", (11, 27)));
+        assert!(!out_of_season("snowfall", (12, 1)));
+        assert!(!out_of_season("snowfall", (1, 15)));
+        assert!(!out_of_season("snowfall", (2, 29)));
+        assert!(out_of_season("snowfall", (3, 1)));
+        assert!(!out_of_season("haunted", (10, 31)));
+        assert!(out_of_season("haunted", (11, 6)));
+        assert!(!out_of_season("aurora", (7, 1)));
+    }
 
     #[test]
     fn every_scene_is_known_layers() {

@@ -15,7 +15,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
-const repo = path.resolve(process.argv[2] || path.join(root, "..", "hubdeck"));
+// the export sits beside the main working tree, also when this runs from a worktree of it
+// (session 46: the gate's readme stage looked beside .claude/worktrees/<name>)
+const main = path.dirname(path.resolve(root, execFileSync("git", ["-C", root, "rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim()));
+const repo = path.resolve(process.argv[2] || path.join(main, "..", "hubdeck"));
 const file = path.join(repo, "README.md");
 // names the window dropped (sessions 14-15): keep this list as names change
 const STALE = [/\bActions tab\b/i, /\bNew deck\b/, /\binspector\b/i, /\baction library\b/i, /Settings > Help and about fills/i, /\bkey editor\b/i];

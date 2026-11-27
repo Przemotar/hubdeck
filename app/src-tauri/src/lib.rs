@@ -186,6 +186,12 @@ pub fn mcp_assistant() {
     engine::mcp::run_assistant();
 }
 
+/// `hubdeck --gpu-reader`: NVIDIA readings for the running HubDeck, a line a second
+/// (`engine/gpureader.rs`).
+pub fn gpu_reader() {
+    engine::gpureader::run();
+}
+
 /// `hubdeck --guard <data dir> <log dir>`: hands the deck back and restarts HubDeck if it ends
 /// without quitting (`guard.rs`).
 pub fn guard(args: &[String]) {

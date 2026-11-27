@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, baseKind, DISCORD, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, themeTitle, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
-import { t, useLanguage, type Key } from "../i18n";
+import { api, baseKind, DISCORD, outOfSeason, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, seasonDates, seasonOf, themeTitle, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
+import { getLanguage, t, useLanguage, type Key } from "../i18n";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
 import { FX_COST, FX_ORDER, FxOptions, skinned } from "./Panels";
@@ -446,6 +446,22 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
   const ghost = hover && !isOn(hover) ? msOf(hover) : 0;
   const focusLayer = focus ? draft.layers.find((l) => l.kind === focus) : undefined;
   const title = draft.own ?? (draft.changed || !draft.theme ? (draft.theme ? t("look.own") : t("look.none")) : themeName(draft.theme));
+  const offered = [...THEMES.filter((th) => !HIDDEN.has(th.id) || draft.theme === th.id), ...trials];
+  const presetTile = (th: { id: string }) => {
+    const sel = draft.theme === th.id && !draft.changed && !draft.own;
+    const season = seasonOf(th.id);
+    return (
+      <button key={th.id} className={`dl-tile${sel ? " is-sel" : ""}`} onClick={() => choosePreset(th.id)} title={season ? `${themeName(th.id)} · ${t("dl.season", { dates: seasonDates(season, getLanguage()) })}` : themeName(th.id)}>
+        {/* an upright copy lying draws what its original draws: the same thumbnail; one
+            drawn anew (Fuji, koi, the mushroom hunt) has its own */}
+        <Thumb id={presetThumb(th.id)} moving={sel} />
+        {/* no mark on the tile: the thumbnail says it (owner, 2026-10-30) */}
+        <span className="dl-row">
+          <span className="dl-name">{shortName(th.id)}</span>
+        </span>
+      </button>
+    );
+  };
 
   const rail = ORDER.map((g) => {
     const kinds = g === "skin" ? [] : (FX_GROUPS.find((x) => x.group === g)?.kinds ?? []).filter((k) => (!FX_RETIRED.includes(k) && !FX_PENDING.includes(k) && !GONE.includes(k)) || isOn(k));
@@ -542,21 +558,16 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
                       <span className="dl-name">{t("look.none")}</span>
                     </span>
                   </button>
-                  {[...THEMES.filter((th) => !HIDDEN.has(th.id) || draft.theme === th.id), ...trials].map((th) => {
-                    const sel = draft.theme === th.id && !draft.changed && !draft.own;
-                    return (
-                      <button key={th.id} className={`dl-tile${sel ? " is-sel" : ""}`} onClick={() => choosePreset(th.id)} title={themeName(th.id)}>
-                        {/* an upright copy lying draws what its original draws: the same thumbnail; one
-                            drawn anew (Fuji, koi, the mushroom hunt) has its own */}
-                        <Thumb id={presetThumb(th.id)} moving={sel} />
-                        {/* no mark on the tile: the thumbnail says it (owner, 2026-10-30) */}
-                        <span className="dl-row">
-                          <span className="dl-name">{shortName(th.id)}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
+                  {offered.filter((th) => !outOfSeason(th.id)).map(presetTile)}
                 </div>
+                {/* a seasonal preset out of its season is folded here, still there to pick (owner,
+                    2026-11-27); open by itself when the one worn now is in it */}
+                {offered.some((th) => outOfSeason(th.id)) && (
+                  <details className="dl-season" open={!!draft.theme && outOfSeason(draft.theme)}>
+                    <summary className="dl-sub">{t("dl.outOfSeason", { n: offered.filter((th) => outOfSeason(th.id)).length })}</summary>
+                    <div className="dl-tiles">{offered.filter((th) => outOfSeason(th.id)).map(presetTile)}</div>
+                  </details>
+                )}
                 {/* one line, where people want to say something about a preset (owner's "2 a", 2026-10-30) */}
                 <p className="help dl-discord">
                   {t("look.discord")}{" "}
