@@ -3,7 +3,7 @@
 // after my "ready" a second look still found a dead link and an inside word.) Checks the exported
 // README (../hubdeck, what the public sees; run scripts/export-public.sh first):
 //   1. every relative link, picture and #anchor exists there
-//   2. every web link answers (Reddit blocks tools: 403 is fine; release downloads may 404 before
+//   2. every web link answers (Reddit and Ko-fi block tools: 403 is fine; release downloads may 404 before
 //      a release is published: a warning)
 //   3. GitHub renders it with nothing left raw (through `gh api markdown`)
 //   4. no word the window no longer uses (STALE)
@@ -49,7 +49,7 @@ for (const u of web) {
     code = 0;
   }
   if (code >= 200 && code < 400) continue;
-  if (code === 403 && /redd\.it|reddit\.com/.test(u)) continue;
+  if (code === 403 && /redd\.it|reddit\.com|ko-fi\.com/.test(u)) continue;
   if (code === 404 && /releases\/latest\/download/.test(u)) warns.push(`${u}: 404 (no published release yet?)`);
   else fails.push(`${u}: ${code || "no answer"}`);
 }

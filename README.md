@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="site/images/icon.png" width="104" height="104" alt="HubDeck">
+  <img src="site/images/icon.png" width="96" height="96" alt="HubDeck">
 </p>
 
 <h1 align="center">HubDeck</h1>
 
 <p align="center">
-  <b>The free, open-source app for the Cooler Master MasterHUB modular deck</b>,<br>
-  an alternative to the official MasterHUB software.<br>
-  Windows and macOS. No account, no cloud, no telemetry.
+  <b>A free, open-source alternative to the official software for the Cooler Master MasterHUB modular deck.</b><br>
+  Every module, a living deck of moving scenes behind your keys, profiles that follow your apps, Stream Deck plugins.<br>
+  Windows and macOS, Linux experimental. No account, no cloud, no telemetry.
 </p>
 
 <p align="center">
@@ -15,20 +15,21 @@
   <a href="https://github.com/Przemotar/hubdeck/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Przemotar/hubdeck/ci.yml?branch=main&label=CI"></a>
   <a href="https://przemotar.github.io/hubdeck/discord"><img alt="Discord" src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white"></a>
   <a href="#license"><img alt="License: MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue"></a>
-  <img alt="Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-555">
+  <img alt="Windows, macOS, Linux (experimental)" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20(exp.)-555">
 </p>
 
 <p align="center">
   <a href="https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-windows-x64-setup.exe"><b>Download for Windows</b></a> ·
   <a href="https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-macos.dmg"><b>Download for macOS</b></a> ·
+  <a href="#install">Linux (from source)</a> ·
   <a href="https://przemotar.github.io/hubdeck/">Website</a> ·
-  <a href="#documentation">Docs</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
-![HubDeck: the deck drawn live with its LED colors, a key selected and what it does on the right](docs/images/hubdeck-main.png)
+![HubDeck in 30 seconds: a key pressed on the deck gets an action picked in the window, the dial changes its face, ready decks switch with a click](docs/images/hubdeck-film.gif)
 
-![HubDeck in 23 seconds: a key pressed on the deck gets an action picked in the window, the dial changes its face, ready decks switch with a click](docs/images/hubdeck-film.gif)
+**Safe to try:** HubDeck never writes firmware, and you do not uninstall anything. To go back, quit
+HubDeck and start the official app; your modules are unchanged.
 
 > HubDeck is an independent project. It is not made, endorsed or supported by Cooler Master.
 > "Cooler Master" and "MasterHUB" are trademarks of their owner and are used here only to say
@@ -36,35 +37,35 @@
 
 ## Quick start
 
-1. [Download for Windows](https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-windows-x64-setup.exe) or [for macOS](https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-macos.dmg) and install it ([step by step](#install)).
+1. [Download for Windows](https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-windows-x64-setup.exe) or [for macOS](https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-macos.dmg) and install it. The app is not code-signed yet, so the first start needs one extra click ([step by step](#install)).
 2. Quit the official MasterHUB app: two apps cannot drive the deck at once.
 3. Open HubDeck from the tray and click **Show me on my deck**: one question, and in about five
    minutes your deck is set up for your modules and apps. No account and no AI needed.
 
 ## Supported modules
 
-| Module | Windows 10/11 | macOS 12+ |
-|---|---|---|
-| Base with the edge light | ✓ | ✓ |
-| 15 LCD keys | ✓ | ✓ |
-| Dial with its round screen | ✓ | ✓ |
-| 3 knobs | ✓ | ✓ |
-| 5 faders | ✓ | ✓ |
-| 2 rollers | ✓ | ✓ |
+| Module | Windows 10/11 | macOS 12+ | Linux (experimental) |
+|---|---|---|---|
+| Base with the edge light | ✓ | ✓ | ✓ |
+| 15 LCD keys | ✓ | ✓ | ✓ |
+| Dial with its round screen | ✓ | ✓ | ✓ |
+| 3 knobs | ✓ | ✓ | ✓ |
+| 5 faders | ✓ | ✓ | ✓ |
+| 2 rollers | ✓ | ✓ | ✓ |
 
-Checked module by module on real hardware. Attach and take off modules while HubDeck runs; it finds
-where each one sits and how it is turned. One base at a time for now.
+Checked module by module on real hardware (Linux on Fedora 44 / KDE Wayland). Attach and take off
+modules while HubDeck runs; it finds where each one sits and how it is turned. One base at a time
+for now.
 
 ## Highlights
 
+![HubDeck: the deck drawn live with its LED colors, a key selected and what it does on the right](docs/images/hubdeck-main.png)
+
 - **Every module, live.** 15 LCD keys, the round dial, knobs, faders, rollers and the edge light,
   found and drawn as they sit on your base, while it runs.
-- **A living deck.** The 15 keys show one moving scene behind your icons, as if they were windows
-  onto it, and it answers your presses: Christmas Eve with snow settling on your icons, an aurora
-  over snowy spruces, a forest in autumn, Fuji, a koi pond, code rain, a nebula and more
-  ([below](#the-living-deck)).
 - **A deck made for you in minutes.** Say what you do most; HubDeck builds a deck for your modules
-  and apps and walks you through it on the hardware. No AI needed.
+  and apps and walks you through it on the hardware. No AI needed. An optional assistant runs on
+  your own Claude Code (Claude Pro or Max plan, or an Anthropic API key).
 - **Profiles that follow the app in front**, with per-app volume, mute, media with cover art, OBS,
   Home Assistant, monitor brightness and system stats.
 - **Stream Deck plugins** run in HubDeck: the Plugins tab lists about 300 that install with one
@@ -73,61 +74,19 @@ where each one sits and how it is turned. One base at a time for now.
   with HubDeck or drop on its window. Of 53 popular ones checked, 44 start and draw on Windows
   (marked "tried in HubDeck"; [the list](docs/STREAMDECK-PLUGINS.md#tried)); tell us when one does
   not work.
-- **Your language and your fonts.** English, Polish and Japanese built in, or a language file of
-  your own; any font on your computer for the text on the deck.
+- **A living deck.** The 15 keys show one moving scene behind your icons, as if they were windows
+  onto it, and it answers your presses: Christmas Eve with snow settling on your icons, an aurora
+  over snowy spruces, a forest in autumn, Fuji, a koi pond, code rain, a nebula and more. 16
+  presets, seasonal ones first in their season ([below](#the-living-deck)).
 - **Safe by design.** Firmware is never written; dangerous commands are refused in code. Nothing
   leaves your computer unless you turn it on ([PRIVACY.md](PRIVACY.md)).
-- **Light.** About 3 % of one CPU core and 40 MB of memory in the tray with a clock and meters on the keys; 9 % and 62 MB with 22 animations on the deck (Windows, measured before the release).
-
-## The living deck
-
-![Deck look: the presets with the seasonal ones first, and the deck live on the right with First Star Window behind the icons](docs/images/hubdeck-living-deck.png)
-[![The twelve presets one after another as the deck shows them, with a press on key 8 in each](docs/images/hubdeck-presets.gif)](https://przemotar.github.io/hubdeck/media/hubdeck-presets.mp4)
-
-The keys module can be one picture instead of fifteen squares. A scene is drawn live behind your
-icons and seen through the key windows, moving all the time, and a press does something in it:
-leaves thrown out of the key, a gust through the cherry blossom, koi swimming to the key for food,
-a jump to hyperspace. Your icons and labels stay on top, with a soft dark halo behind them so they
-stay readable.
-
-Click **Living deck** under the deck in the window. **Deck look** opens with the presets (each
-thumbnail moves when you point at it) and your deck as it really is, live: the deck shows a preset
-while you try it, a click on a key in the preview presses it, and nothing is kept until you click
-**Apply** (it is saved in the profile). The presets:
-
-- Christmas: **First Star Window** (Christmas Eve from inside a warm cottage; snow settles on your
-  icons and a press knocks it off) and **The Tree in the Room** (a lit spruce in a dark room, snow
-  past the window)
-- Winter: **Aurora over the Spruces** (a slow green aurora over a snowy forest) and **Frost Pane**
-  (twilight through frosted glass; a press melts the frost on its key)
-- Halloween: **Hollow Hill** (a crooked manor on a knoll, a harvest moon, a graveyard in the fog)
-  and **Lantern Hollow** (jack-o'-lanterns, an owl, a black cat, now and then a witch across the
-  moon)
-- **Golden autumn** and **Mushroom hunt**: a forest against the low sun, and the inside of an old
-  forest with ceps and fly agarics on the floor
-- **Fuji and sakura**, **Koi pond** and **Tokyo Rain**: a bright day at Mount Fuji, a pond seen from
-  above, a street at night through wet glass
-- **Code rain**, **Synthwave**, **Cyber rig**, **Nebula** and **Spectrum**: the last one shows what
-  plays on your speakers (on a Mac from macOS 14.2; HubDeck listens only while it is on and records
-  nothing)
-
-Seasonal presets come first in their season, each with its season's mark; outside their dates
-(autumn Sep 1 - Nov 30, Halloween Oct 1 - Nov 5, Christmas Dec 1 - Jan 6, winter Dec 1 - Feb 29)
-they wait in a closed "Out of season" row, still there to pick.
-
-Mushroom hunt, Fuji and sakura and Koi pond are drawn as one picture for a deck lying flat or
-standing upright. **Keys**, in the same view, gives every key a style and a light on the icons,
-and they stay when you change the preset; **Save as mine** keeps a look of your own.
-
-The scenes are drawn by the graphics card, up to 24 pictures a second (as many as the key screens
-show). On a computer without a graphics card HubDeck can use, the window says so and the deck runs
-without them.
-
-**Screensaver**, beside Living deck under the deck: after the minutes you set without a touch, a
-scene across all 15 keys (aurora, aquarium, lava lamp, fireplace, summer night, neon rain, snowy
-night in winter or haunted night at Halloween), any of the presets, or a simple one; meanwhile the dial can show a clock and the
-lights breathe in the scene's color. The first touch only ends it, it does not press a key. One for
-every profile, or a profile's own; **Preview on the deck** shows it for 20 seconds.
+- **Updates you control.** Nothing installs until you click Install, with the changes shown first;
+  **Go back to the version before** in Settings; daily profile backups with Restore.
+- **Light.** About 3 % of one CPU core and 40 MB of memory in the tray with a clock and meters on
+  the keys; 9.4 % and 62 MB with 22 animations on the deck (Windows, measured before every
+  release).
+- **Your language and your fonts.** English, Polish and Japanese built in, or a language file of
+  your own; any font on your computer for the text on the deck.
 
 ## Built from what deck owners complain about
 
@@ -327,6 +286,56 @@ registration), a shared profiles gallery, more than one base.
 - Tray app that starts with the system; dark and light look; English, Polish and Japanese.
 
 </details>
+
+## The living deck
+
+![Deck look: the presets with the seasonal ones first, and the deck live on the right with First Star Window behind the icons](docs/images/hubdeck-living-deck.png)
+[![The twelve presets one after another as the deck shows them, with a press on key 8 in each](docs/images/hubdeck-presets.gif)](https://przemotar.github.io/hubdeck/media/hubdeck-presets.mp4)
+
+The keys module can be one picture instead of fifteen squares. A scene is drawn live behind your
+icons and seen through the key windows, moving all the time, and a press does something in it:
+leaves thrown out of the key, a gust through the cherry blossom, koi swimming to the key for food,
+a jump to hyperspace. Your icons and labels stay on top, with a soft dark halo behind them so they
+stay readable.
+
+Click **Living deck** under the deck in the window. **Deck look** opens with the presets (each
+thumbnail moves when you point at it) and your deck as it really is, live: the deck shows a preset
+while you try it, a click on a key in the preview presses it, and nothing is kept until you click
+**Apply** (it is saved in the profile). The presets:
+
+- Christmas: **First Star Window** (Christmas Eve from inside a warm cottage; snow settles on your
+  icons and a press knocks it off) and **The Tree in the Room** (a lit spruce in a dark room, snow
+  past the window)
+- Winter: **Aurora over the Spruces** (a slow green aurora over a snowy forest) and **Frost Pane**
+  (twilight through frosted glass; a press melts the frost on its key)
+- Halloween: **Hollow Hill** (a crooked manor on a knoll, a harvest moon, a graveyard in the fog)
+  and **Lantern Hollow** (jack-o'-lanterns, an owl, a black cat, now and then a witch across the
+  moon)
+- **Golden autumn** and **Mushroom hunt**: a forest against the low sun, and the inside of an old
+  forest with ceps and fly agarics on the floor
+- **Fuji and sakura**, **Koi pond** and **Tokyo Rain**: a bright day at Mount Fuji, a pond seen from
+  above, a street at night through wet glass
+- **Code rain**, **Synthwave**, **Cyber rig**, **Nebula** and **Spectrum**: the last one shows what
+  plays on your speakers (on a Mac from macOS 14.2; HubDeck listens only while it is on and records
+  nothing)
+
+Seasonal presets come first in their season, each with its season's mark; outside their dates
+(autumn Sep 1 - Nov 30, Halloween Oct 1 - Nov 5, Christmas Dec 1 - Jan 6, winter Dec 1 - Feb 29)
+they wait in a closed "Out of season" row, still there to pick.
+
+Mushroom hunt, Fuji and sakura and Koi pond are drawn as one picture for a deck lying flat or
+standing upright. **Keys**, in the same view, gives every key a style and a light on the icons,
+and they stay when you change the preset; **Save as mine** keeps a look of your own.
+
+The scenes are drawn by the graphics card, up to 24 pictures a second (as many as the key screens
+show). On a computer without a graphics card HubDeck can use, the window says so and the deck runs
+without them.
+
+**Screensaver**, beside Living deck under the deck: after the minutes you set without a touch, a
+scene across all 15 keys (aurora, aquarium, lava lamp, fireplace, summer night, neon rain, snowy
+night in winter or haunted night at Halloween), any of the presets, or a simple one; meanwhile the dial can show a clock and the
+lights breathe in the scene's color. The first touch only ends it, it does not press a key. One for
+every profile, or a profile's own; **Preview on the deck** shows it for 20 seconds.
 
 ## Screenshots
 
