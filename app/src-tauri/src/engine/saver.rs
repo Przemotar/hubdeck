@@ -9,10 +9,13 @@
 pub const SCENES: [(&str, &str); 8] =
     [("aurora", "#3ee6a8"), ("aquarium", "#2aa8e0"), ("lava", "#ff5a2a"), ("fire", "#ff8a1e"), ("snowfall", "#b8d4ff"), ("fireflies", "#d8e860"), ("neon", "#ff3aa8"), ("haunted", "#9a6ae0")];
 
+/// (month, day)
+type MonthDay = (u32, u32);
+
 /// Scenes of a season, (from month, day), (to month, day), both ends in, over the new year when
 /// from > to: out of it one is not in a key's "Next" (owner, 2026-11-27: out of season a scene folds,
 /// it does not go; the window folds it the same way, `engine.ts` SEASONS). One chosen keeps running.
-const SEASONAL: [(&str, (u32, u32), (u32, u32)); 2] = [("snowfall", (12, 1), (2, 29)), ("haunted", (10, 1), (11, 5))];
+const SEASONAL: [(&str, MonthDay, MonthDay); 2] = [("snowfall", (12, 1), (2, 29)), ("haunted", (10, 1), (11, 5))];
 
 /// A seasonal scene whose season is not on at `today` (month, day).
 pub fn out_of_season(id: &str, today: (u32, u32)) -> bool {
