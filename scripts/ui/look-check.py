@@ -46,10 +46,11 @@ def binary() -> pathlib.Path:
 
 
 PROFILE = None  # a profile file whose main page stands on the keys (--profile), else the engine's sample
+WITH = ""  # engine layers drawn with the scene (--with snow): a preset made of the scene and built-in layers
 
 
 def film(shader: pathlib.Path, turn: int, seconds: float, sheet: pathlib.Path, bare: bool = False) -> str:
-    kind = shader.stem
+    kind = shader.stem + ("," + WITH if WITH else "")
     env = dict(os.environ, HUBDECK_SHADER_DIR=str(shader.parent), HUBDECK_FX=kind, HUBDECK_SHEET=str(sheet),
                HUBDECK_SECONDS=str(seconds), HUBDECK_PRESSES="7@1.0", HUBDECK_TURN=str(turn))
     if bare:
@@ -99,9 +100,11 @@ def main() -> None:
     ap.add_argument("--seconds", type=float, default=4.0)
     ap.add_argument("--profile", help="a profile .json whose main page stands on the keys (the owner's real page)")
     ap.add_argument("--bare", action="store_true", help="also the bare scene: no icons, no grille (bare-land.png, bare-port.png)")
+    ap.add_argument("--with", dest="with_", default="", help="built-in layers drawn with the scene, comma-separated (e.g. snow)")
     a = ap.parse_args()
-    global PROFILE
+    global PROFILE, WITH
     PROFILE = a.profile
+    WITH = a.with_
     shader = pathlib.Path(a.shader).resolve()
     if not re.fullmatch(r"x-[a-z0-9-]+", shader.stem):
         sys.exit("the file must be named x-<name>.wgsl (a trial layer)")

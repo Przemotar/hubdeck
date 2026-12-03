@@ -3,7 +3,7 @@ browser without knowing who made which): each `x-<name>.wgsl` drawn by the engin
 like the owner's), as the deck shows it 1:1 (`deck-view.py`, the grille and the plate), landscape and
 upright, 8 s with presses at 2 s and 5 s, as H.264 MP4 that loops in a page.
 
-    python -I scripts/ui/blind-loops.py [--profile <profile.json>] <out dir> <label>=<x-name.wgsl> [...]
+    python -I scripts/ui/blind-loops.py [--profile <profile.json>] [--with snow] <out dir> <label>=<x-name.wgsl> [...]
 
 `--profile`: a profile whose main page stands on the keys (the owner's real page), else the engine's sample.
 
@@ -26,13 +26,14 @@ deck_view = __import__("deck-view").deck_view  # noqa: E402
 SECONDS = 8.0
 PRESSES = "7@2.0,11@5.0"
 PROFILE = None
+WITH = ""  # built-in layers drawn with every scene (--with snow)
 
 
 def loop(shader: pathlib.Path, turn: int, out: pathlib.Path, poster: pathlib.Path | None) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         sheet = pathlib.Path(tmp) / "sheet"
         # look-check.py's film() presses once; the loops press twice
-        env = dict(os.environ, HUBDECK_SHADER_DIR=str(shader.parent), HUBDECK_FX=shader.stem, HUBDECK_SHEET=str(sheet),
+        env = dict(os.environ, HUBDECK_SHADER_DIR=str(shader.parent), HUBDECK_FX=shader.stem + ("," + WITH if WITH else ""), HUBDECK_SHEET=str(sheet),
                    HUBDECK_SECONDS=str(SECONDS), HUBDECK_PRESSES=PRESSES, HUBDECK_TURN=str(turn))
         if PROFILE:
             env["HUBDECK_PROFILE"] = PROFILE
@@ -53,10 +54,12 @@ def loop(shader: pathlib.Path, turn: int, out: pathlib.Path, poster: pathlib.Pat
 
 
 def main() -> None:
-    global PROFILE
+    global PROFILE, WITH
     args = sys.argv[1:]
     if args[:1] == ["--profile"]:
         PROFILE, args = args[1], args[2:]
+    if args[:1] == ["--with"]:
+        WITH, args = args[1], args[2:]
     if len(args) < 2:
         sys.exit(__doc__)
     out = pathlib.Path(args[0])

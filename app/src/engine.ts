@@ -305,7 +305,11 @@ type BaseKind =
   | "impasto"
   | "hollowhill"
   | "lanternhollow"
-  | "tokyorain";
+  | "tokyorain"
+  | "christmastree"
+  | "frostpane"
+  | "auroraspruce"
+  | "firststar";
 /** Where the key panel's frames spend their time, in ms a frame (`engine::frame_cost`). */
 /** A look the user saved from the Deck look view ("Moje"). */
 export interface MyLook {
@@ -324,7 +328,7 @@ export interface FrameCost {
   sendMs: number;
 }
 /** Layers drawn on the graphics card (`canvas::GPU_KINDS`). */
-export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain"];
+export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "christmastree", "frostpane", "auroraspruce", "firststar"];
 /**
  * The layer kinds by what they do, as the panel offers them; "blocks" are built on the keys being
  * windows onto one screen (owner, 2026-10-26).
@@ -334,7 +338,7 @@ export const FX_GROUPS: { group: "canvas" | "reaction" | "page" | "inhabitant" |
   { group: "reaction", kinds: ["ripple", "water", "burst", "springs", "heart", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "batburst", "ghostrise"] },
   { group: "page", kinds: ["flip"] },
   { group: "inhabitant", kinds: ["bats", "hop", "eyes", "ghost", "spider", "storks"] },
-  { group: "scene", kinds: ["scene", "aurora", "aquarium", "cover", "lava", "caustics", "haunt", "goldlight", "woodland", "fuji", "ukiyo", "lanterns", "koi", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain"] },
+  { group: "scene", kinds: ["scene", "aurora", "aquarium", "cover", "lava", "caustics", "haunt", "goldlight", "woodland", "fuji", "ukiyo", "lanterns", "koi", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "christmastree", "frostpane", "auroraspruce", "firststar"] },
   { group: "blocks", kinds: ["glass", "frames", "liquid", "frost", "pumpkins", "webs", "carved", "stone", "slime", "mushrooms"] },
   { group: "light", kinds: ["light", "holo", "relief", "gold", "chrome", "crystal", "candle", "spectral"] },
   { group: "finish", kinds: ["finish"] },
@@ -425,6 +429,10 @@ export const FX_OPTIONS: Record<FxKind, ("strength" | "speed" | "density" | "win
   hollowhill: [],
   lanternhollow: [],
   tokyorain: [],
+  christmastree: [],
+  frostpane: [],
+  auroraspruce: [],
+  firststar: [],
 });
 /** Each kind's own colour (`canvas.rs` `default_tint`). */
 export const FX_TINT: Record<FxKind, string> = withUpright({
@@ -503,6 +511,10 @@ export const FX_TINT: Record<FxKind, string> = withUpright({
   hollowhill: "#ff8a2a",
   lanternhollow: "#ffa03a",
   tokyorain: "#ff3c9a",
+  christmastree: "#ffb85a",
+  frostpane: "#a8d8ff",
+  auroraspruce: "#5fe8a8",
+  firststar: "#ffcf6a",
 });
 /**
  * Themes: one click puts their layers on the deck with their palette (owner, 2026-10-26); the key styles stay. The layers show as switched-on tiles and stay adjustable.
@@ -591,6 +603,28 @@ export const THEMES: { id: string; layers: FxLayer[] }[] = [
     id: "japan-tokyo-rain",
     layers: [{ kind: "tokyorain" }],
   },
+  // First Star Window, Christmas: Christmas Eve through a 15-pane cottage window, a lit tree, the first
+  // star over a church; a press lets gold and red tinsel out of its pane (owner, 2026-11-27: picked blind, released before its season)
+  {
+    id: "christmas-first-star",
+    // the snow layer settles on the icons and a press knocks it off (owner, 2026-11-27: more interaction)
+    layers: [{ kind: "firststar" }, { kind: "snow" }],
+  },
+  // The Tree in the Room, Christmas: a context-free maker's close-up, pulled back over two passes on the owner's words (owner, 2026-11-28)
+  {
+    id: "christmas-tree",
+    layers: [{ kind: "christmastree" }],
+  },
+  // Aurora over the Spruces, winter: a context-free maker's scene after one judge+improve pass, picked blind (owner, 2026-11-28)
+  {
+    id: "winter-aurora",
+    layers: [{ kind: "auroraspruce" }],
+  },
+  // Frost Pane, winter: made by Gemini 4 Neon in the open round, its first version picked blind over its second (owner, 2026-11-28)
+  {
+    id: "winter-frost-pane",
+    layers: [{ kind: "frostpane" }],
+  },
   // for developers, gamers, creators, sim players and musicians (owner's "1 a", 2026-10-26), each
   // pair side by side
   {
@@ -667,7 +701,7 @@ export const themeTitle = (id: string): string => {
   return REDRAWN_THEMES.includes(base) ? name : t("effects.upright", { name });
 };
 /** The kinds named by `effects.kind.<kind>` (the ones added in session 33). */
-const NAMED_KINDS: FxKind[] = ["fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain"];
+const NAMED_KINDS: FxKind[] = ["fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "christmastree", "frostpane", "auroraspruce", "firststar"];
 export const fxGroup = (kind: FxKind) => FX_GROUPS.find((g) => g.kinds.includes(baseKind(kind)))?.group ?? "canvas";
 
 /** A layer kind's name as the window shows it. */
@@ -1003,7 +1037,9 @@ export const DISCORD = "https://przemotar.github.io/hubdeck/discord";
 export type Season = { from: [number, number]; to: [number, number] };
 /** The seasons of seasonal presets and screensavers (owner, 2026-11-27: out of its season one is not
  * switched off but folded into "Out of season" below the rest, still there to pick). */
-export const SEASONS: Record<"halloween" | "christmas" | "winter" | "newYear", Season> = {
+export const SEASONS: Record<"autumn" | "halloween" | "christmas" | "winter" | "newYear", Season> = {
+  // the autumn presets fold in December (owner, 2026-11-28)
+  autumn: { from: [9, 1], to: [11, 30] },
   halloween: { from: [10, 1], to: [11, 5] },
   christmas: { from: [12, 1], to: [1, 6] },
   winter: { from: [12, 1], to: [2, 29] },
@@ -1019,8 +1055,22 @@ const SEASON_OF: Record<string, SeasonId> = {
   "halloween-spooky": "halloween",
   haunted: "halloween",
   snowfall: "winter",
+  "christmas-tree": "christmas",
+  "poland-autumn": "autumn",
+  "poland-hunt": "autumn",
+  "winter-frost-pane": "winter",
+  "winter-aurora": "winter",
+  "christmas-first-star": "christmas",
 };
 export const seasonOf = (id: string): SeasonId | undefined => SEASON_OF[id.replace(/-up$/, "")];
+/** A season's mark on a preset tile (owner, 2026-11-28, "b": seasonal presets first, each with a small
+ * mark of its season in the tile's corner). */
+export const SEASON_ICON: Record<SeasonId, string> = { autumn: "leaf", halloween: "ghost", christmas: "star", winter: "snowflake", newYear: "sparkles" };
+/** The list with the presets in their season first, the rest in their order (a stable sort). */
+export function inSeasonFirst<T extends { id: string }>(list: T[], date = new Date()): T[] {
+  const first = (id: string) => (seasonOf(id) && !outOfSeason(id, date) ? 0 : 1);
+  return list.map((x, i) => [x, i] as const).sort((a, b) => first(a[0].id) - first(b[0].id) || a[1] - b[1]).map(([x]) => x);
+}
 export function inSeason(s: Season, date: Date): boolean {
   const day = (m: number, d: number) => m * 100 + d;
   const today = day(date.getMonth() + 1, date.getDate());
@@ -1062,6 +1112,10 @@ export const PRESET_LIGHTS: Record<string, string[]> = {
   "japan-sakura": ["#267cff", "#ff4326"],
   "japan-koi": ["#6bff26", "#ff4c26"],
   "japan-tokyo-rain": ["#ff26a8", "#26b4ff"],
+  "christmas-first-star": ["#265cff"],
+  "christmas-tree": ["#ff8126"],
+  "winter-aurora": ["#26ffc9"],
+  "winter-frost-pane": ["#2681ff"],
   "matrix-rain": ["#26ff78"],
   "neon-synthwave": ["#a726ff", "#ff7e26"],
   "neon-circuit": ["#26ffe4", "#ff26e0"],

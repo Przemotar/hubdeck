@@ -60,8 +60,9 @@ where each one sits and how it is turned. One base at a time for now.
 - **Every module, live.** 15 LCD keys, the round dial, knobs, faders, rollers and the edge light,
   found and drawn as they sit on your base, while it runs.
 - **A living deck.** The 15 keys show one moving scene behind your icons, as if they were windows
-  onto it, and it answers your presses: a forest in autumn, Fuji, a koi pond, code rain, a nebula,
-  two for Halloween and more ([below](#the-living-deck)).
+  onto it, and it answers your presses: Christmas Eve with snow settling on your icons, an aurora
+  over snowy spruces, a forest in autumn, Fuji, a koi pond, code rain, a nebula and more
+  ([below](#the-living-deck)).
 - **A deck made for you in minutes.** Say what you do most; HubDeck builds a deck for your modules
   and apps and walks you through it on the hardware. No AI needed.
 - **Profiles that follow the app in front**, with per-app volume, mute, media with cover art, OBS,
@@ -80,7 +81,7 @@ where each one sits and how it is turned. One base at a time for now.
 
 ## The living deck
 
-![Deck look: the presets, and the deck live on the right with Hollow Hill behind the icons](docs/images/hubdeck-living-deck.png)
+![Deck look: the presets with the seasonal ones first, and the deck live on the right with First Star Window behind the icons](docs/images/hubdeck-living-deck.png)
 [![The twelve presets one after another as the deck shows them, with a press on key 8 in each](docs/images/hubdeck-presets.gif)](https://przemotar.github.io/hubdeck/media/hubdeck-presets.mp4)
 
 The keys module can be one picture instead of fifteen squares. A scene is drawn live behind your
@@ -94,6 +95,11 @@ thumbnail moves when you point at it) and your deck as it really is, live: the d
 while you try it, a click on a key in the preview presses it, and nothing is kept until you click
 **Apply** (it is saved in the profile). The presets:
 
+- Christmas: **First Star Window** (Christmas Eve from inside a warm cottage; snow settles on your
+  icons and a press knocks it off) and **The Tree in the Room** (a lit spruce in a dark room, snow
+  past the window)
+- Winter: **Aurora over the Spruces** (a slow green aurora over a snowy forest) and **Frost Pane**
+  (twilight through frosted glass; a press melts the frost on its key)
 - Halloween: **Hollow Hill** (a crooked manor on a knoll, a harvest moon, a graveyard in the fog)
   and **Lantern Hollow** (jack-o'-lanterns, an owl, a black cat, now and then a witch across the
   moon)
@@ -105,6 +111,10 @@ while you try it, a click on a key in the preview presses it, and nothing is kep
   plays on your speakers (on a Mac from macOS 14.2; HubDeck listens only while it is on and records
   nothing)
 
+Seasonal presets come first in their season, each with its season's mark; outside their dates
+(autumn Sep 1 - Nov 30, Halloween Oct 1 - Nov 5, Christmas Dec 1 - Jan 6, winter Dec 1 - Feb 29)
+they wait in a closed "Out of season" row, still there to pick.
+
 Mushroom hunt, Fuji and sakura and Koi pond are drawn as one picture for a deck lying flat or
 standing upright. **Keys**, in the same view, gives every key a style and a light on the icons,
 and they stay when you change the preset; **Save as mine** keeps a look of your own.
@@ -114,8 +124,8 @@ show). On a computer without a graphics card HubDeck can use, the window says so
 without them.
 
 **Screensaver**, beside Living deck under the deck: after the minutes you set without a touch, a
-scene across all 15 keys (aurora, aquarium, lava lamp, fireplace, summer night, neon rain or
-haunted night), any of the presets, or a simple one; meanwhile the dial can show a clock and the
+scene across all 15 keys (aurora, aquarium, lava lamp, fireplace, summer night, neon rain, snowy
+night in winter or haunted night at Halloween), any of the presets, or a simple one; meanwhile the dial can show a clock and the
 lights breathe in the scene's color. The first touch only ends it, it does not press a key. One for
 every profile, or a profile's own; **Preview on the deck** shows it for 20 seconds.
 

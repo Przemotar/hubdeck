@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, baseKind, DISCORD, outOfSeason, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, seasonDates, seasonOf, themeTitle, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
+import { api, baseKind, DISCORD, inSeasonFirst, outOfSeason, SEASON_ICON, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, seasonDates, seasonOf, themeTitle, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
 import { getLanguage, t, useLanguage, type Key } from "../i18n";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
@@ -20,7 +20,7 @@ const ORDER: Cat[] = ["scene", "canvas", "blocks", "light", "inhabitant", "react
 const DEPTH: Record<Cat, [number, number, number]> = { scene: [0, 0, 1], canvas: [1, 0, 0], blocks: [0, 1, 0], light: [0, 1, 0], inhabitant: [1, 0, 0], reaction: [1, 0, 0], page: [1, 0, 0], finish: [1, 0, 0], skin: [0, 1, 0] };
 /** Each preset's mark: its icon on its own colour (a grey line icon did not read, UX review). */
 const MARK: Record<string, [string, string]> = {
-  "halloween-hill": ["ghost", "#7c4dff"], "halloween-hollow": ["flame", "#f97316"], "japan-tokyo-rain": ["cloud-rain", "#db2777"],
+  "halloween-hill": ["ghost", "#7c4dff"], "halloween-hollow": ["flame", "#f97316"], "japan-tokyo-rain": ["cloud-rain", "#db2777"], "christmas-tree": ["trees", "#16a34a"], "winter-frost-pane": ["trees", "#60a5fa"], "winter-aurora": ["mountain-snow", "#34d399"], "christmas-first-star": ["sparkles", "#f59e0b"],
   "halloween-night": ["ghost", "#7c4dff"], "halloween-lanterns": ["flame", "#f97316"], "halloween-spooky": ["skull", "#22a35a"],
   "poland-autumn": ["leaf", "#d4a017"], "poland-hunt": ["trees", "#8a5a2b"], "japan-sakura": ["mountain-snow", "#e0607e"], "japan-koi": ["fish", "#1f8fbf"],
   "matrix-rain": ["binary", "#16a34a"], "dev-editor": ["code", "#3b82f6"], "neon-synthwave": ["sunset", "#ec4899"], "neon-circuit": ["cpu", "#06b6d4"],
@@ -455,6 +455,12 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
         {/* an upright copy lying draws what its original draws: the same thumbnail; one
             drawn anew (Fuji, koi, the mushroom hunt) has its own */}
         <Thumb id={presetThumb(th.id)} moving={sel} />
+        {/* its season's mark in the corner (owner, 2026-11-28, "b") */}
+        {season && (
+          <span className="dl-season-mark" aria-hidden="true">
+            <Icon name={SEASON_ICON[season]} />
+          </span>
+        )}
         {/* no mark on the tile: the thumbnail says it (owner, 2026-10-30) */}
         <span className="dl-row">
           <span className="dl-name">{shortName(th.id)}</span>
@@ -558,7 +564,7 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
                       <span className="dl-name">{t("look.none")}</span>
                     </span>
                   </button>
-                  {offered.filter((th) => !outOfSeason(th.id)).map(presetTile)}
+                  {inSeasonFirst(offered.filter((th) => !outOfSeason(th.id))).map(presetTile)}
                 </div>
                 {/* a seasonal preset out of its season is folded here, still there to pick (owner,
                     2026-11-27); open by itself when the one worn now is in it */}

@@ -37,7 +37,9 @@ let errors = 0;
 try {
   for (let i = 0; i < 60 && !fs.existsSync(path.join(dir, "api-http-port")); i++) await sleep(500);
   await sleep(1500);
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
+  for (let i = 0; i < 30 && !browser; i++) {
+    try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`); } catch (e) { if (i === 29) throw e; await sleep(1000); }
+  }
   let win;
   for (let i = 0; i < 40 && !win; i++) {
     win = browser.contexts()[0]?.pages().find((p) => /tauri.localhost|localhost:1460/.test(p.url()));
@@ -68,7 +70,9 @@ try {
   await fold.locator("summary").click();
   await sleep(700);
   const inside = await fold.locator(".dl-tile .dl-name").allTextContents();
-  check("open, it shows the Halloween presets", inside.length > 0 && inside.every((n) => /hollow|hill|halloween|latarni|wzgórz/i.test(n)), inside.join(", "));
+  check("open, it shows the Halloween presets", inside.some((n) => /hollow|hill|halloween|latarni|wzgórz/i.test(n)), inside.join(", "));
+  // the season's mark on every seasonal tile (owner's "b", 2026-11-28)
+  check("every folded tile has its season's mark", (await fold.locator(".dl-tile").count()) === (await fold.locator(".dl-tile .dl-season-mark").count()));
   const title = (await fold.locator(".dl-tile").first().getAttribute("title")) ?? "";
   check("a folded tile names its season", /Sezon: |Its season: /.test(title), title);
   await win.screenshot({ path: path.join(shots, "2-deck-look-open.png") });
@@ -77,6 +81,35 @@ try {
   check("a preset picked from the folded row is the one tried", (await fold.locator(".dl-tile.is-sel").count()) === 1);
   const cut = (await clipped(win)).filter((x) => x.text);
   check("no cut text in Deck look", cut.length === 0, cut.map((x) => x.text).join(" | "));
+
+  // December 2: the Christmas and winter presets first in the plain list, each with its mark, autumn folded
+  // (owner's "b", 2026-11-28: "sezonowo pokazywac jako pierwsze", a small mark of the season)
+  await win.context().addInitScript(() => {
+    const shift = new Date(2026, 11, 2, 12).getTime() - Date.now();
+    const Real = Date;
+    // eslint-disable-next-line no-global-assign
+    Date = class extends Real { constructor(...a) { super(...(a.length ? a : [Real.now() + shift])); } static now() { return Real.now() + shift; } };
+  });
+  await win.reload();
+  await sleep(3000);
+  for (const name of [/^(Not now|Nie teraz)$/, /^(Got it|Rozumiem)$/, /^(Skip|Pomiń)/, /^(Close|Zamknij)$/]) {
+    const b = win.getByRole("button", { name }).first();
+    if (await b.isVisible().catch(() => false)) (await b.click(), await sleep(600));
+  }
+  await win.getByRole("button", { name: /^(Living deck|Żywy deck|Wygląd decku)/ }).first().click();
+  await sleep(1500);
+  const decTiles = win.locator(".dl-tiles").first().locator(".dl-tile");
+  const decNames = await decTiles.locator(".dl-name").allTextContents();
+  // the first tile is "No look", then the four in their season, each with its mark, then the rest without
+  const marks = await decTiles.evaluateAll((ts) => ts.map((t) => !!t.querySelector(".dl-season-mark")));
+  check("on Dec 2 the four new seasonal presets lead the list", !marks[0] && marks.slice(1, 5).every(Boolean) && marks.slice(5).every((m) => !m), decNames.slice(0, 6).join(", "));
+  const decFold = (await win.locator("details.dl-season .dl-tile .dl-name").allTextContents()).join(", ");
+  check("on Dec 2 autumn and Halloween are folded", /autumn|jesie/i.test(decFold) && /hollow|hill/i.test(decFold), decFold);
+  await win.screenshot({ path: path.join(shots, "4-deck-look-december.png") });
+  const box = await decTiles.first().boundingBox();
+  if (box) await win.screenshot({ path: path.join(shots, "5-december-tiles.png"), clip: { x: box.x - 8, y: box.y - 8, width: Math.min(900, box.width * 4 + 60), height: box.height + 16 } });
+  const cut2 = (await clipped(win)).filter((x) => x.text);
+  check("no cut text in Deck look in December", cut2.length === 0, cut2.map((x) => x.text).join(" | "));
 
   // Screensaver panel
   await win.getByRole("button", { name: /^(Back to the deck|Wróć do decku)/ }).first().click();
@@ -93,7 +126,8 @@ try {
     await sfold.locator("summary").click().catch(() => {});
     await sleep(700);
     const names = await sfold.locator("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("title") || b.textContent?.trim()));
-    const dec = new Date().getMonth() === 11 || new Date().getMonth() <= 1;
+    // the page's clock stands on Dec 2 since the December pass above
+    const dec = true;
     check(dec ? "in winter Snowy night is not folded" : "Snowy night is folded before winter", names.some((n) => /snow|śnie/i.test(n ?? "")) !== dec, names.join(", "));
     await win.screenshot({ path: path.join(shots, "3-screensaver-open.png") });
   } else {
@@ -106,7 +140,7 @@ try {
   await sleep(1500);
   const [clean, seen] = screenClean(dir);
   check("nothing came up on the owner's screen", clean, seen);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { await sleep(3000); fs.rmSync(dir, { recursive: true, force: true }); }
 }
 const failed = results.filter((r) => !r).length;
 console.log(failed ? `${failed} of ${results.length} FAILED` : `all ${results.length} passed`);

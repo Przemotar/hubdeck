@@ -1594,6 +1594,10 @@ fn default_tint(kind: &str) -> &'static str {
         "hollowhill" => "#ff8a2a",
         "lanternhollow" => "#ffa03a",
         "tokyorain" => "#ff3c9a",
+        "christmastree" => "#ffb85a",
+        "frostpane" => "#a8d8ff",
+        "auroraspruce" => "#5fe8a8",
+        "firststar" => "#ffcf6a",
         "fuji" => "#ff5a3a",
         "caustics" => "#7fe8ff",
         "holo" | "glass" | "frost" | "cover" | "springs" | "flip" | "relief" | "gold" | "chrome" | "crystal" => "#ffffff",
@@ -1678,6 +1682,10 @@ pub const KINDS: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "christmastree",
+    "frostpane",
+    "auroraspruce",
+    "firststar",
     "goldlight-up",
     "mist-up",
     "mushrooms-up",
@@ -1761,6 +1769,10 @@ pub const GPU_KINDS: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "christmastree",
+    "frostpane",
+    "auroraspruce",
+    "firststar",
     "goldlight-up",
     "mist-up",
     "mushrooms-up",
@@ -1991,6 +2003,10 @@ const WARM: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "christmastree",
+    "frostpane",
+    "auroraspruce",
+    "firststar",
     "goldlight",
     "mist",
     "leaves",
@@ -2210,6 +2226,15 @@ impl OnGpu {
             "lanternhollow" => ("lanternhollow", include_str!("shaders/lanternhollow.wgsl"), (1, 1)),
             // Tokyo Rain, made by the skill's agent and kept from its trial slot (owner, 2026-10-30)
             "tokyorain" => ("tokyorain", include_str!("shaders/tokyorain.wgsl"), (1, 1)),
+            // The Tree in the Room, Christmas: a context-free maker's close-up, pulled back over two passes on the owner's words (owner, 2026-11-28)
+            "christmastree" => ("christmastree", include_str!("shaders/christmastree.wgsl"), (1, 1)),
+            // Frost Pane, winter: made by Gemini 4 Neon in the open round, its first version picked blind over its second (owner, 2026-11-28)
+            "frostpane" => ("frostpane", include_str!("shaders/frostpane.wgsl"), (1, 1)),
+            // Aurora over the Spruces, winter: a context-free maker's scene after one judge+improve pass, picked blind (owner, 2026-11-28)
+            "auroraspruce" => ("auroraspruce", include_str!("shaders/auroraspruce.wgsl"), (1, 1)),
+            // First Star Window, Christmas: made by a context-free maker in the open round and picked
+            // blind (owner, 2026-11-27)
+            "firststar" => ("firststar", include_str!("shaders/firststar.wgsl"), (1, 1)),
             // a look being tried: `x-<name>.wgsl` from the shader folder, so only where one is read
             // (`HUBDECK_SHADER_DIR`, or a test build's `shader-dir.txt`; a release never)
             k if k.starts_with("x-") && shader_dir().is_some() => (Box::leak(k.to_string().into_boxed_str()), "", (W as u32, H as u32)),
@@ -2264,7 +2289,7 @@ impl OnGpu {
             // Fuji's upright copy hears presses: a press shakes petals off the branch above the key
             "fuji" if up => Cpu::Bursts { list: Vec::new() },
             "batburst" | "ghostrise" | "domino" | "firework" | "shockwave" | "magnet" | "bloom" | "koi" | "matrix" | "code" | "synthwave" | "ink" | "nebula" | "circuit" | "orbit" | "impasto"
-            | "hollowhill" | "lanternhollow" | "tokyorain" => Cpu::Bursts { list: Vec::new() },
+            | "hollowhill" | "lanternhollow" | "tokyorain" | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => Cpu::Bursts { list: Vec::new() },
             // a look being tried gets the last presses too (`aux[0..3]`), so a press's answer is
             // tried without building
             k if k.starts_with("x-") => Cpu::Bursts { list: Vec::new() },
@@ -2346,7 +2371,7 @@ impl Effect for OnGpu {
             // the lamp drifts, the stars twinkle; the finish moves only with grain
             "light" | "scene" => true,
             "aurora" | "aquarium" | "lava" | "fire" | "frames" | "holo" | "haunt" | "candle" | "carved" | "slime" | "spectral" => true,
-            "storks" | "goldlight" | "lanterns" | "ukiyo" | "woodland" | "fuji" | "hollowhill" | "lanternhollow" | "tokyorain" => true,
+            "storks" | "goldlight" | "lanterns" | "ukiyo" | "woodland" | "fuji" | "hollowhill" | "lanternhollow" | "tokyorain" | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => true,
             // fog, neon rain and the pool's light move all the time: they fell to the grain's rule
             // below and moved only above the middle amount (neon rain as a screensaver: 4.9 pictures
             // a second on the owner's deck, 2026-10-26)
@@ -2997,9 +3022,13 @@ const BACKDROP_KINDS: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "christmastree",
+    "frostpane",
+    "auroraspruce",
+    "firststar",
 ];
 /// The scenes that were made as looks being tried and keep a press for 4 s, as they did there.
-const HELD_PRESS: &[&str] = &["hollowhill", "lanternhollow", "tokyorain"];
+const HELD_PRESS: &[&str] = &["hollowhill", "lanternhollow", "tokyorain", "christmastree", "frostpane", "auroraspruce", "firststar"];
 
 /// Scenes that answer presses (their last presses in `aux[0..3]`) and move all the time.
 const ALWAYS_MOVING: &[&str] = &["matrix", "code", "synthwave", "ink", "nebula", "circuit", "orbit", "impasto"];

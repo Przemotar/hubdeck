@@ -1560,6 +1560,10 @@ export const FX_ORDER: FxKind[] = [
   "hollowhill",
   "lanternhollow",
   "tokyorain",
+  "christmastree",
+  "frostpane",
+  "auroraspruce",
+  "firststar",
   "ukiyo",
   "koi",
   "scene",
@@ -1702,6 +1706,10 @@ export const FX_COST: Record<FxKind, { ms: number; moves: boolean }> = withUprig
   hollowhill: { ms: 1.9, moves: true },
   lanternhollow: { ms: 1.9, moves: true },
   tokyorain: { ms: 1.9, moves: true },
+  christmastree: { ms: 2.6, moves: true },
+  frostpane: { ms: 3.0, moves: true },
+  auroraspruce: { ms: 2.6, moves: true },
+  firststar: { ms: 2.6, moves: true },
 });
 
 /** A key's look in a skin (with the motion it was made with) or in none (its own motion goes too). */

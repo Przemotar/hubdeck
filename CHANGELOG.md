@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.5
+
+- **Four presets for the season**, in Deck look:
+  - **Christmas: First Star Window**: Christmas Eve from inside a warm cottage, a lit tree in the
+    snowy yard and the first star over the village church. Snow settles on your icons, and a press
+    knocks it off with a shower of tinsel.
+  - **Christmas: The Tree in the Room**: a whole lit spruce in a dark room, snow past the window,
+    presents and a candle; a press sends a warm pulse along the lights and swings the baubles.
+  - **Winter: Aurora over the Spruces**: a slow green aurora over snowy spruces; a press sends a
+    surge along it.
+  - **Winter: Frost Pane**: winter twilight through frost-laced panes; a press melts the frost on
+    that key's pane and it slowly freezes back.
+- **Seasonal presets lead in their season and fold away outside it.** In their season they come
+  first in Deck look, each with its season's mark (a leaf, a ghost, a star, a snowflake). Outside
+  their dates (autumn Sep 1 - Nov 30, Halloween Oct 1 - Nov 5, Christmas Dec 1 - Jan 6, winter
+  Dec 1 - Feb 29) presets and screensavers sit in a closed "Out of season" row, still there to
+  pick; a key's "Next screensaver" skips them. Snowy night is back as a winter screensaver.
+- **NVIDIA readings can no longer end HubDeck** (#15): the graphics card's temperature and load are
+  read in a small process of its own. If the driver crashes it after the computer wakes, HubDeck
+  keeps running and starts a new reader a few seconds later.
+- **Linux, experimental, from source** (thanks zamber, #14): HubDeck builds and drives the deck on
+  Linux; `hubdeck cli doctor` checks the setup. No Linux installer yet.
+- The living deck waits a little longer for a slow graphics card instead of dropping a frame, and no
+  longer stops when a frame's read-back was left unanswered.
+
 ## 0.2.4
 
 - **An Audio device key with a second device shows both**: the device in use big and green, the

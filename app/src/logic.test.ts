@@ -2,7 +2,7 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { controlId, hasState, hubRainbow, inSeason, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
+import { controlId, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
 import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
 import type { ModuleInfo } from "./deck";
@@ -258,6 +258,18 @@ describe("seasons (owner, 2026-11-27: out of season a preset folds, it does not 
     expect(outOfSeason("snowfall", nov27)).toBe(true);
     expect(outOfSeason("snowfall", new Date(2026, 11, 2))).toBe(false);
     expect(outOfSeason("japan-tokyo-rain", nov27)).toBe(false);
+    // autumn folds in December (owner, 2026-11-28)
+    expect(outOfSeason("poland-autumn", nov27)).toBe(false);
+    expect(outOfSeason("poland-hunt-up", new Date(2026, 11, 1))).toBe(true);
+    expect(outOfSeason("poland-autumn", new Date(2027, 8, 1))).toBe(false);
+    expect(outOfSeason("christmas-first-star", new Date(2026, 11, 1))).toBe(false);
+    expect(outOfSeason("winter-aurora", nov27)).toBe(true);
+  });
+  it("puts the presets in their season first, the rest in their order (owner, 2026-11-28)", () => {
+    const list = ["japan-tokyo-rain", "matrix-rain", "christmas-first-star", "winter-aurora", "halloween-hill"].map((id) => ({ id }));
+    const dec2 = new Date(2026, 11, 2);
+    expect(inSeasonFirst(list, dec2).map((x) => x.id)).toEqual(["christmas-first-star", "winter-aurora", "japan-tokyo-rain", "matrix-rain", "halloween-hill"]);
+    expect(inSeasonFirst(list, new Date(2026, 6, 1)).map((x) => x.id)).toEqual(list.map((x) => x.id));
   });
   it("says a season's dates in the window's language", () => {
     expect(seasonDates("halloween", "en")).toBe("Oct 1 – Nov 5");

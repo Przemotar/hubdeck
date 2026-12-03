@@ -5959,6 +5959,8 @@ button.lib-foot:focus-visible span {
 .dl-el:not(.is-on) .dl-thumb img { filter: grayscale(0.6) brightness(0.55); }
 .dl-el:not(.is-on) .dl-name { color: var(--tx2); font-weight: 500; }
 .dl-thumb { display: block; width: 100%; aspect-ratio: 300 / 171; border-radius: 6px; background: #000; overflow: hidden; }
+.dl-season-mark { position: absolute; top: 10px; right: 10px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, #000 62%, transparent); color: #fff; pointer-events: none; }
+.dl-season-mark svg { width: 13px; height: 13px; }
 /* "none": plain empty keys in the deck's 5 x 3, as the thumbnails show the key windows */
 .dl-thumb.is-none { display: grid; grid-template-columns: repeat(5, 1fr); grid-template-rows: repeat(3, 1fr); gap: 7%; padding: 6% 5%; background: var(--bg1); }
 .dl-thumb.is-none { position: relative; }

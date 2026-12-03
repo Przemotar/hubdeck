@@ -35,7 +35,7 @@ const profile = settings.active;
 // the themes as the window offers them: read from engine.ts (ids and layers)
 const src = fs.readFileSync(path.join(root, "app", "src", "engine.ts"), "utf8");
 const block = src.slice(src.indexOf("export const THEMES"), src.indexOf("/** The kinds named by"));
-const themes = [...block.matchAll(/id: "([^"]+)",\s*layers: (\[[\s\S]*?\]),\n  \}/g)].map((m) => ({
+const themes = [...block.matchAll(/id: "([^"]+)",\s*(?:\/\/[^\n]*\n\s*)*layers: (\[[\s\S]*?\]),\n  \}/g)].map((m) => ({
   id: m[1],
   // the layers' literal is JS: quote its keys to read it as JSON
   layers: JSON.parse(m[2].replace(/(\w+):/g, '"$1":').replace(/,(\s*[\]}])/g, "$1")),

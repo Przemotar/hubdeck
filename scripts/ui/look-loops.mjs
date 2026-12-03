@@ -44,7 +44,10 @@ const api = (route, body) => {
 };
 let browser;
 try {
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
+  // the web view can come up seconds after the API (2026-11-28: a busy PC, the first try failed)
+  for (let i = 0; i < 30 && !browser; i++) {
+    try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`); } catch (e) { if (i === 29) throw e; await sleep(1000); }
+  }
   let win;
   for (let i = 0; i < 40 && !win; i++) {
     win = browser.contexts()[0]?.pages().find((p) => /tauri.localhost|localhost:1460/.test(p.url()));
