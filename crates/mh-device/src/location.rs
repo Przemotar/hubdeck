@@ -7,7 +7,7 @@ use std::ffi::CStr;
 const BASE_DEPTH: usize = 3;
 
 /// Port numbers from the root hub down to the device, e.g. `[6, 1, 4, 3]`; `None` when the
-/// platform does not expose it (not implemented yet on macOS and Linux).
+/// platform does not expose it.
 pub fn usb_port_path(hid_path: &CStr) -> Option<Vec<u8>> {
     platform::usb_port_path(hid_path)
 }
@@ -152,12 +152,25 @@ mod platform {
     }
 }
 
+/// hidapi's libusb path (the backend HubDeck uses on Linux): `<bus>-<port>.<port>...:<config>.<interface>`,
+/// built from `libusb_get_port_numbers` (hidapi `libusb/hid.c`, `get_path`). `5-1.1.3.4:1.0` -> `[1, 1, 3, 4]`.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+fn parse_libusb_path(s: &str) -> Vec<u8> {
+    let device = s.split_once(':').map_or(s, |(device, _)| device);
+    let Some((_bus, ports)) = device.split_once('-') else { return Vec::new() };
+    let path: Option<Vec<u8>> = ports.split('.').map(|p| p.parse().ok()).collect();
+    path.unwrap_or_default()
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     use std::ffi::CStr;
 
-    pub fn usb_port_path(_hid_path: &CStr) -> Option<Vec<u8>> {
-        None // TODO: Linux sysfs devpath
+    /// The libusb backend's path already carries the port chain (issue #17/#18 reporter's deck:
+    /// every module logged `port path None` before this).
+    pub fn usb_port_path(hid_path: &CStr) -> Option<Vec<u8>> {
+        let path = super::parse_libusb_path(hid_path.to_str().ok()?);
+        (!path.is_empty()).then_some(path)
     }
 }
 
@@ -178,6 +191,16 @@ mod tests {
         assert_eq!(parse_location_id(0x0012_3000), vec![1, 2, 3]); // keys
         assert_eq!(parse_location_id(0x0100_0000), Vec::<u8>::new());
         assert_eq!(slot_in_base(&parse_location_id(0x0011_3400), &parse_location_id(0x0011_4400)).as_deref(), Some("1-3-4")); // dial
+    }
+
+    #[test]
+    fn parses_libusb_paths() {
+        assert_eq!(parse_libusb_path("5-1.1.3.4:1.0"), vec![1, 1, 3, 4]);
+        assert_eq!(parse_libusb_path("1-2:1.0"), vec![2]);
+        assert_eq!(parse_libusb_path("/dev/hidraw3"), Vec::<u8>::new());
+        assert_eq!(parse_libusb_path("5-1.x.3:1.0"), Vec::<u8>::new());
+        // the same slots as on Windows and macOS: relative to the base, the root port drops out
+        assert_eq!(slot_in_base(&parse_libusb_path("5-1.1.3.4:1.0"), &parse_libusb_path("5-1.1.4.4:1.0")).as_deref(), Some("1-3-4"));
     }
 
     #[test]

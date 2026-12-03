@@ -60,7 +60,7 @@ impl Device {
         // SAFETY: plain open(2) with a NUL-terminated path.
         let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
         if fd < 0 {
-            return Err(format!("cannot open /dev/uinput: {} (install packaging/linux/99-masterhub.rules, which grants /dev/uinput to the user at the desk)", std::io::Error::last_os_error()));
+            return Err(format!("cannot open /dev/uinput: {} (install packaging/linux/70-masterhub.rules, which grants /dev/uinput to the user at the desk)", std::io::Error::last_os_error()));
         }
         let device = Device { fd };
         if let Err(e) = device.setup() {

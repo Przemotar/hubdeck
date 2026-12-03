@@ -130,7 +130,8 @@ System Audio Recording: HubDeck plays that app's sound at the level you set and 
 let your user open the deck's USB ids:
 
 ```sh
-sudo install -m 644 packaging/linux/99-masterhub.rules /etc/udev/rules.d/
+sudo install -m 644 packaging/linux/70-masterhub.rules /etc/udev/rules.d/
+sudo rm -f /etc/udev/rules.d/99-masterhub.rules   # the old name, which granted nothing (#17)
 sudo udevadm control --reload && sudo udevadm trigger
 ```
 
@@ -141,7 +142,8 @@ The whole deck works: keys, dial, knobs, faders, rollers and the base's light. S
 per-app volume, microphone mute, media keys and now-playing with cover art (MPRIS), the installed
 apps and their icons, idle and lock detection, and typing, hotkeys and scrolling through a virtual
 keyboard. Monitor brightness is the one integration still missing. `hubdeck cli doctor` checks
-these pieces on the machine and prints what works.
+these pieces on the machine and prints what works (run it with HubDeck closed: it takes the modules
+from the app for a moment).
 
 Close the official MasterHUB app first: two apps cannot drive the deck at once.
 
@@ -374,7 +376,7 @@ GitHub Actions, and each release lists the files' SHA-256. The source is all her
 
 **Linux?**
 Experimental, and checked on a real deck (Fedora 44 / KDE Wayland). Build it from the source below
-and install `packaging/linux/99-masterhub.rules`; the deck and its system integrations (volume,
+and install `packaging/linux/70-masterhub.rules`; the deck and its system integrations (volume,
 media, apps, idle/lock, typing) work, except monitor brightness. `hubdeck cli doctor` reports what
 the machine supports.
 
