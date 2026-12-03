@@ -26,7 +26,9 @@
   <a href="#faq">FAQ</a>
 </p>
 
-![HubDeck in 30 seconds: a key pressed on the deck gets an action picked in the window, the dial changes its face, ready decks switch with a click](docs/images/hubdeck-film.gif)
+<p align="center">
+  <a href="https://przemotar.github.io/hubdeck/media/hubdeck-film.mp4"><img src="docs/images/hubdeck-film.gif" width="640" alt="HubDeck in 30 seconds: a key pressed on the deck gets an action picked in the window, the dial changes its face, ready decks switch with a click"></a>
+</p>
 
 **Safe to try:** HubDeck never writes firmware, and you do not uninstall anything. To go back, quit
 HubDeck and start the official app; your modules are unchanged.
