@@ -175,6 +175,9 @@ sudo install -m 644 packaging/linux/99-masterhub.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger
 ```
 
+On NVIDIA under Wayland, if the window opens empty or black (a WebKitGTK issue), start HubDeck with
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` (confirmed by a user on Nobara, 2026-11).
+
 The whole deck works: keys, dial, knobs, faders, rollers and the base's light. So do system and
 per-app volume, microphone mute, media keys and now-playing with cover art (MPRIS), the installed
 apps and their icons, idle and lock detection, and typing, hotkeys and scrolling through a virtual
@@ -436,6 +439,12 @@ help of AI; it does not chat or answer by itself.
 - Anything you prefer not to post in public: przemotar+hubdeck@gmail.com
 - Code: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Support
+
+HubDeck is free and open source. If it gave your deck a second life and you want to say thanks,
+you can [leave a tip on Ko-fi](https://ko-fi.com/przemotar) (card, Apple Pay or Google Pay). A star
+on GitHub or telling other deck owners about HubDeck helps just as much.
+
 ## License
 
 HubDeck is licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
@@ -448,7 +457,7 @@ OFL): see [NOTICE.md](NOTICE.md).
 
 ## About
 
-Made by **Przemysław Tarkowski** (przemotar+hubdeck@gmail.com), from scratch: the USB protocol of
+Made by **Przemek Tarkowski** (przemotar+hubdeck@gmail.com), from scratch: the USB protocol of
 every module was worked out and checked on real hardware, then the app was written around it.
 It was built with [Claude Code](https://claude.com/claude-code) as the main tool; the story, the
 numbers and the decisions are in [docs/CASE-STUDY.md](docs/CASE-STUDY.md).

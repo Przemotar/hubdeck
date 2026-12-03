@@ -9,7 +9,7 @@
 //   4. restarts: quit through the local API and start again in the tray, --restarts times; every
 //      module that was attached must come back
 //   5. window (Windows): a test copy shows the busiest deck with the screensaver for
-//      --window-seconds (150); its page's smoothness and the WebView2 memory
+//      --window-seconds (600); its page's smoothness and the WebView2 memory
 //   6. calls: the calls to other services during the soak, by host, from the app's log (`calls in
 //      the last minute:`); fails above --calls-per-hour (720, one every 5 s) for any host (owner's
 //      pick 3a, 2026-10-22: Spotify was asked every 3 s)
@@ -22,7 +22,7 @@
 //      starts with the gate and runs beside the audits and the soak)
 //
 //   node scripts/release-gate.mjs [--profile <name or id>, default: a draft with every GIF and Mochi] [--minutes 5] [--every 5] [--restarts 3]
-//                                 [--skip audit,sizes,readme,soak,calls,restarts,window,questions,catalog] [--window-seconds 150] [--calls-per-hour 720]
+//                                 [--skip audit,sizes,readme,soak,calls,restarts,window,questions,catalog] [--window-seconds 600] [--calls-per-hour 720]
 //                                 [--motion: the soak with built-in motion on every key instead of GIFs]
 //
 // The soak only shows the profile (a try, like the assistant's Try): the user's home and active
@@ -456,7 +456,10 @@ async function collectGarbage(cdpPort) {
 
 async function windowStage() {
   if (!win) return report("window", true, "skipped: the test copy runs on Windows only");
-  const seconds = Number(opt("window-seconds", "150"));
+  const seconds = Number(opt("window-seconds", "600"));
+  // 600 s by default (2026-12-03): at 150-300 s the slope after the first minute gave 13.7, 8.1 ± 5.6
+  // and 5.4 ± 2.1 MB/min for the same code; 600 s gave -0.1 ± 0.4 (WebView2 takes ~300 MB in its
+  // first minutes and then stays flat; the page heap was flat in every run)
   // --window-show gifs | saver | both (default): what moves, to tell their costs apart
   const show = opt("window-show", "both");
   const dir = path.join(process.env.TEMP, "hubdeck-gate-window");

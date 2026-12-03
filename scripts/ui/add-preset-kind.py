@@ -91,4 +91,17 @@ kn, pn, hp = names("ja")
 s = after_line(s, '"effects.theme.japan-tokyo-rain.help":', f'"effects.kind.{k}": {json.dumps(kn, ensure_ascii=False)},\n"effects.theme.{spec["preset"]}": {json.dumps(pn, ensure_ascii=False)},\n"effects.theme.{spec["preset"]}.help": {json.dumps(hp, ensure_ascii=False)},\n')
 p.write_text(s, encoding="utf-8", newline="\n")
 json.loads(s)
-print(f"{k} added as {spec['preset']}")
+# the preset's thumbnails ship: app/public/looks/* is ignored but for the presets offered (session 49:
+# the four seasonal presets were left out and a CI release would have shown black tiles)
+p = ROOT / ".gitignore"
+s = p.read_text(encoding="utf-8")
+line = f"!app/public/looks/{spec['preset']}.*\n"
+if line not in s:
+    s = after_line(s, "!app/public/looks/halloween-hollow.*", line)
+    p.write_text(s, encoding="utf-8", newline="\n")
+# the export stops on Polish text in a comment: a trial shader's first line often names it in Polish
+shader = ROOT / "app/src-tauri/src/engine/shaders" / f"{k}.wgsl"
+first = shader.read_text(encoding="utf-8").split("\n", 1)[0]
+if any(c in first for c in "ąćęłńóśźż"):
+    print(f"{shader.name}: a Polish word in its first comment, write it in English before the export")
+print(f"{k} added as {spec['preset']}; make its thumbnails (look-loops) and commit them with .gitignore")

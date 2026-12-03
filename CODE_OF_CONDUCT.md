@@ -6,6 +6,6 @@ In short: be kind and patient, assume good intent, welcome people of every backg
 experience, and keep discussions about the work. Harassment, insults and personal attacks are not
 accepted in issues, pull requests, discussions or anywhere the project is represented.
 
-Report a problem privately to the maintainer, Przemysław Tarkowski, at
+Report a problem privately to the maintainer, Przemek Tarkowski, at
 przemotar+hubdeck@gmail.com. Reports are handled confidentially; the maintainer may remove
 comments, lock threads or block people who break these rules.

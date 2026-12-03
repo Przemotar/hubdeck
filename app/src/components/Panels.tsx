@@ -2712,7 +2712,7 @@ function About() {
       </div>
       <dl className="facts">
         <dt>{t("about.madeBy")}</dt>
-        <dd className="plain">Przemysław Tarkowski</dd>
+        <dd className="plain">Przemek Tarkowski</dd>
         <dt>{t("about.contact")}</dt>
         <dd>
           <ExternalLink href={`mailto:${CONTACT}`}>{CONTACT}</ExternalLink>

@@ -1,6 +1,6 @@
 # Case study: HubDeck, an open app for an orphaned controller
 
-*Author: Przemysław Tarkowski (przemotar+hubdeck@gmail.com). October 2026.*
+*Author: Przemek Tarkowski (przemotar+hubdeck@gmail.com). October 2026.*
 
 ## The problem
 
