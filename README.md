@@ -442,8 +442,9 @@ help of AI; it does not chat or answer by itself.
 ## Support
 
 HubDeck is free and open source. If it gave your deck a second life and you want to say thanks,
-you can [leave a tip on Ko-fi](https://ko-fi.com/przemotar) (card, Apple Pay or Google Pay). A star
-on GitHub or telling other deck owners about HubDeck helps just as much.
+you can [sponsor me on GitHub](https://github.com/sponsors/Przemotar) or [leave a tip on Ko-fi](https://ko-fi.com/przemotar)
+(card, Apple Pay or Google Pay). A star on GitHub or telling other deck owners about
+HubDeck helps just as much.
 
 ## License
 
