@@ -294,7 +294,10 @@ registration), a shared profiles gallery, more than one base.
 ## The living deck
 
 ![Deck look: the presets with the seasonal ones first, and the deck live on the right with First Star Window behind the icons](docs/images/hubdeck-living-deck.png)
-[![The twelve presets one after another as the deck shows them, with a press on key 8 in each](docs/images/hubdeck-presets.gif)](https://przemotar.github.io/hubdeck/media/hubdeck-presets.mp4)
+
+<p align="center">
+  <a href="https://przemotar.github.io/hubdeck/media/hubdeck-presets.mp4"><img src="docs/images/hubdeck-presets.gif" width="640" alt="The twelve presets one after another as the deck shows them, with a press on key 8 in each"></a>
+</p>
 
 The keys module can be one picture instead of fifteen squares. A scene is drawn live behind your
 icons and seen through the key windows, moving all the time, and a press does something in it:
