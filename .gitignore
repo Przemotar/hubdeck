@@ -23,6 +23,10 @@ app/public/looks/*
 !app/public/looks/music-spectrum.*
 !app/public/looks/halloween-hill.*
 !app/public/looks/halloween-hollow.*
+!app/public/looks/christmas-first-star.*
+!app/public/looks/christmas-tree.*
+!app/public/looks/winter-aurora.*
+!app/public/looks/winter-frost-pane.*
 !app/public/looks/S-*
 !app/public/looks/saver-*
 !app/public/looks/wn-*
