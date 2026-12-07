@@ -103,6 +103,8 @@ fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub fn catalog() -> Vec<ActionDef> {
+    #[cfg(windows)]
+    let monitor_inputs = || ParamKind::Select { options: options(&[("17", "HDMI 1 (17)"), ("18", "HDMI 2 (18)"), ("15", "DisplayPort 1 (15)"), ("16", "DisplayPort 2 (16)"), ("27", "USB-C / DP Alt (27)"), ("custom", "Custom code")]) };
     use InputKind::*;
     vec![
         ActionDef {
@@ -372,6 +374,37 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("step", "Step per detent (%)", ParamKind::Number { min: 1.0, max: 20.0, step: 1.0 }, json!(5)),
             ],
             icon: "sun",
+        },
+        #[cfg(windows)]
+        ActionDef {
+            id: "core.monitorInput",
+            name: "Monitor input",
+            group: "System",
+            description: "Switches the selected monitor's video input. Turn to cycle a list, press to select one input or toggle two. Requires DDC/CI input switching on Windows.",
+            inputs: vec![Press, Turn],
+            params: vec![
+                p("monitor", "Monitor", ParamKind::Select { options: options(&[("1", "Monitor 1"), ("2", "Monitor 2"), ("3", "Monitor 3")]) }, json!("1")),
+                p("mode", "Mode", ParamKind::Select { options: options(&[("single", "Press selects Input A"), ("cycle", "Turn cycles inputs, press selects A"), ("toggle", "Press or turn toggles A / B"), ("read", "Press shows current input code")]) }, json!("single")),
+                ParamDef { when: Some(("mode", vec!["", "single", "cycle", "toggle"])), ..p("input", "Input A", monitor_inputs(), json!("17")) },
+                ParamDef { help: Some("Use the decimal DDC/CI input code for your monitor."), when: Some(("input", vec!["custom"])), ..p("customInput", "Input code", ParamKind::Number { min: 1.0, max: 255.0, step: 1.0 }, json!(17)) },
+                ParamDef { when: Some(("mode", vec!["cycle", "toggle"])), ..p("inputB", "Input B", monitor_inputs(), json!("18")) },
+                ParamDef { when: Some(("inputB", vec!["custom"])), ..p("customInputB", "Input B code", ParamKind::Number { min: 1.0, max: 255.0, step: 1.0 }, json!(18)) },
+                ParamDef { help: Some("Enter input codes in knob order, separated by commas. For example: 17, 15, 27. Leave blank to cycle A and B."), when: Some(("mode", vec!["cycle"])), ..p("cycleInputs", "Inputs to cycle", ParamKind::Text { multiline: false }, json!("")) },
+            ],
+            icon: "monitor",
+        },
+        #[cfg(windows)]
+        ActionDef {
+            id: "core.monitorVolume",
+            name: "Monitor volume",
+            group: "Audio",
+            description: "Adjusts the monitor's own speaker volume over DDC/CI on Windows. Turn a knob, roller, or the dial to adjust it, or use a fader to set it. Requires a monitor that supports DDC/CI volume control.",
+            inputs: vec![Turn, Slide],
+            params: vec![
+                p("monitor", "Monitor", ParamKind::Select { options: options(&[("all", "All monitors"), ("1", "Monitor 1"), ("2", "Monitor 2"), ("3", "Monitor 3")]) }, json!("all")),
+                p("step", "Step per detent (%)", ParamKind::Number { min: 1.0, max: 20.0, step: 1.0 }, json!(5)),
+            ],
+            icon: "volume-2",
         },
         ActionDef {
             id: "obs.scene",

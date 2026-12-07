@@ -4605,7 +4605,12 @@ function localizeParam(actionId: string, p: ParamDef): ParamDef {
   const tr = actionTexts()?.[actionId]?.params?.[p.key];
   if (!tr) return p;
   const out = { ...p, label: tr.label ?? p.label, help: p.help && (tr.help ?? p.help) } as ParamDef;
-  if (out.type === "select" && tr.options) out.options = out.options.map(([v, l]) => [v, tr.options![v] ?? l]);
+  if (out.type === "select" && tr.options) out.options = out.options.map(([v, l]) => {
+    const label = tr.options![v];
+    const monitorPrefix = `Monitor ${v} — `;
+    if (label && p.key === "monitor" && l.startsWith(monitorPrefix)) return [v, `${label} — ${l.slice(monitorPrefix.length)}`];
+    return [v, label ?? l];
+  });
   return out;
 }
 

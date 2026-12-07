@@ -54,6 +54,10 @@ mod media;
 pub mod mhz;
 pub mod midi;
 pub mod monitor;
+#[cfg(windows)]
+mod monitor_input;
+#[cfg(windows)]
+mod monitor_volume;
 pub mod names;
 pub mod nudge;
 pub mod obs;
@@ -851,6 +855,8 @@ impl Engine {
             states::init(media_tx.clone());
             states::connect_all(s.store.settings.apps.clone());
             sound::init(media_tx.clone());
+            #[cfg(windows)]
+            monitor_input::init(media_tx.clone());
             streamlabs::start(media_tx.clone(), s.store.settings.streamlabs_url.clone().unwrap_or_else(|| streamlabs::DEFAULT_URL.into()), secrets::get("streamlabs"));
             plugins::start(data_dir, media_tx.clone());
             // the start profile's plugin controls and OBS: until now only a profile switch told them

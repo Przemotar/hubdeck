@@ -1,5 +1,5 @@
 import type { LanguagePack } from "./i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ModuleKind } from "./deck";
@@ -1680,6 +1680,7 @@ export function useEngine(): EngineView {
   const [state, setState] = useState<EngineState | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [monitors, setMonitors] = useState<{ value: string; label: string }[] | null>(null);
   const [icons, setIcons] = useState<IconDef[]>([]);
   const [error, setError] = useState<EngineView["error"]>(null);
   const errorTimer = useRef<number | undefined>(undefined);
@@ -1688,6 +1689,7 @@ export function useEngine(): EngineView {
     if (!inTauri()) return;
     api.state().then(setState);
     api.catalog().then(setCatalog);
+    void invoke<typeof monitors>("names_list", { what: "monitor.physical", arg: null }).then(setMonitors, () => {});
     api.icons().then(setIcons);
     const unlisten = [
       listen<EngineState>("engine://state", (e) => setState(e.payload)),
@@ -1712,7 +1714,24 @@ export function useEngine(): EngineView {
     else setProfile(null);
   }, [state]);
 
-  return { state, profile, catalog, icons, error, reloadProfile };
+  const namedCatalog = useMemo(() => {
+    if (!catalog || !monitors?.length) return catalog;
+    const actions = catalog.actions.map((action) => {
+      if (!["core.brightness", "core.monitorInput", "core.monitorVolume"].includes(action.id)) return action;
+      const params = action.params.map((param) => {
+        if (param.key !== "monitor" || param.type !== "select") return param;
+        const options = new Map(param.options);
+        for (const { value, label } of monitors) {
+          options.set(value, label ? `Monitor ${value} — ${label}` : `Monitor ${value}`);
+        }
+        return { ...param, options: [...options] };
+      });
+      return { ...action, params };
+    });
+    return { ...catalog, actions };
+  }, [catalog, monitors]);
+
+  return { state, profile, catalog: namedCatalog, icons, error, reloadProfile };
 }
 
 /** How long HubDeck's rainbow takes to go round (the same as `leds::RAINBOW_MS`). */
