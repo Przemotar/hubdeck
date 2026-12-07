@@ -921,10 +921,15 @@ pub fn onboarding_done(engine: State<'_, Engine>) -> Res<()> {
 /// service has not answered (not connected): the window keeps a typed field. Asking also starts a
 /// fresh read where the list comes from the network; the window asks again a moment later.
 #[tauri::command]
-pub fn names_list(what: String, arg: Option<String>) -> Option<Vec<super::names::Name>> {
+pub async fn names_list(what: String, arg: Option<String>) -> Option<Vec<super::names::Name>> {
     use super::names::{Name, get};
     let arg = arg.unwrap_or_default();
     match what.as_str() {
+        #[cfg(windows)]
+        "monitor.physical" => {
+            let models = tauri::async_runtime::spawn_blocking(super::brightness::platform::descriptions).await.ok()?;
+            Some(models.into_iter().enumerate().map(|(index, label)| Name { value: (index + 1).to_string(), label }).collect())
+        }
         w if w.starts_with("obs.") => {
             let all = super::obs::names()?;
             let kind = match &w[4..] {

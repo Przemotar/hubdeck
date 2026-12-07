@@ -67,9 +67,10 @@ pub fn set(which: Which, value: f32) {
 }
 
 #[cfg(windows)]
-mod platform {
+pub(super) mod platform {
     use windows::Win32::Devices::Display::{
-        DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR, GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR, SetMonitorBrightness,
+        CapabilitiesRequestAndCapabilitiesReply, DestroyPhysicalMonitors, GetCapabilitiesStringLength, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
+        GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR, SetMonitorBrightness,
     };
     use windows::Win32::Foundation::{LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
@@ -85,7 +86,7 @@ mod platform {
     }
 
     /// Run `f` on every physical monitor of the target with its 1-based number; handles are freed after.
-    fn with_monitors<T>(which: Which, mut f: impl FnMut(&PHYSICAL_MONITOR) -> Option<T>) -> Result<Vec<T>, String> {
+    pub(in crate::engine) fn with_monitors<T>(which: Which, mut f: impl FnMut(&PHYSICAL_MONITOR) -> Option<T>) -> Result<Vec<T>, String> {
         let mut displays: Vec<HMONITOR> = Vec::new();
         // SAFETY: the callback only pushes into `displays`, which outlives the call.
         unsafe {
@@ -114,6 +115,34 @@ mod platform {
             }
         }
         Ok(out)
+    }
+
+    pub(in crate::engine) fn descriptions() -> Vec<String> {
+        with_monitors(Which::All, |monitor| {
+            let description = monitor.szPhysicalMonitorDescription;
+            let end = description.iter().position(|&unit| unit == 0).unwrap_or(description.len());
+            let fallback = String::from_utf16_lossy(&description[..end]).trim().to_owned();
+            if !fallback.is_empty() && !fallback.to_ascii_lowercase().starts_with("generic ") {
+                return Some(fallback);
+            }
+            let mut len = 0;
+            // SAFETY: the handle is valid inside the callback, and the reply buffer is sized by DXVA2.
+            unsafe {
+                if GetCapabilitiesStringLength(monitor.hPhysicalMonitor, &mut len) != 0 && (1..=65536).contains(&len) {
+                    let mut reply = vec![0; len as usize];
+                    if CapabilitiesRequestAndCapabilitiesReply(monitor.hPhysicalMonitor, &mut reply) != 0 {
+                        let reply = String::from_utf8_lossy(&reply);
+                        if let Some((model, _)) = reply.split_once("model(").and_then(|(_, rest)| rest.split_once(')')) {
+                            let model = model.trim();
+                            if !model.is_empty() {
+                                return Some(model.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            Some(String::new())
+        }).unwrap_or_default()
     }
 
     pub fn get(which: Which) -> Result<u32, String> {
