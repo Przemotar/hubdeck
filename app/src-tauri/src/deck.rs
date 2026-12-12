@@ -274,12 +274,12 @@ impl Inner {
     }
 
     fn snapshot(&self) -> DeckSnapshot {
-        let base_path = self.modules.values().find(|m| m.kind == "base").and_then(|m| m.port_path.clone());
         let modules = self
             .modules
             .values()
             .map(|m| {
-                let slot = match (&m.port_path, &base_path) {
+                let base = base_of(m, self.modules.values());
+                let slot = match (&m.port_path, base.and_then(|b| b.port_path.as_ref())) {
                     (Some(p), Some(b)) => mh_device::location::slot_in_base(p, b),
                     _ => None,
                 };
@@ -297,6 +297,18 @@ impl Inner {
             looking_ms: self.looking_since.filter(|_| self.modules.is_empty()).map(|t| t.elapsed().as_millis() as u64),
         }
     }
+}
+
+/// The base module `m` hangs from (multi-hub): the base whose hub tree's top starts `m`'s port path;
+/// the deepest one if trees nest. A base hangs from itself.
+fn base_of<'a>(m: &ModuleInfo, modules: impl Iterator<Item = &'a ModuleInfo>) -> Option<&'a ModuleInfo> {
+    let path = m.port_path.as_deref()?;
+    modules
+        .filter(|b| b.kind == "base")
+        .filter_map(|b| Some((b, mh_device::location::base_root(b.port_path.as_deref()?)?)))
+        .filter(|(_, root)| path.starts_with(root))
+        .max_by_key(|(_, root)| root.len())
+        .map(|(b, _)| b)
 }
 
 /// Shared with Tauri commands through `State`.
@@ -735,6 +747,52 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn modules_belong_to_the_base_they_hang_from_measured_2026_12_12() {
+        // the owner's two hubs (Linux log, bus not yet in the path); hub B sits behind an extra USB hub
+        let a = module(ModuleKind::Base, "600815", &[1, 1, 4, 4]);
+        let b = module(ModuleKind::Base, "600614", &[5, 3, 1, 4, 4]);
+        let hub_a = [
+            module(ModuleKind::Keys, "KA", &[1, 1, 1, 1]),
+            module(ModuleKind::Knobs, "NA", &[1, 1, 3, 4]),
+            module(ModuleKind::Dial, "DA", &[1, 1, 4, 3]),
+            module(ModuleKind::Faders, "FA", &[1, 2, 3]),
+        ];
+        let hub_b = [module(ModuleKind::Keys, "KB", &[5, 3, 1, 1, 3]), module(ModuleKind::Faders, "FB", &[5, 3, 4, 2]), module(ModuleKind::Rollers, "RB", &[5, 3, 4, 4])];
+        let mut inner = Inner::default();
+        for m in [&a, &b].into_iter().chain(&hub_a).chain(&hub_b) {
+            inner.modules.insert(m.id.clone(), m.clone());
+        }
+        for m in std::iter::once(&a).chain(&hub_a) {
+            assert_eq!(base_of(m, inner.modules.values()).map(|b| b.id.as_str()), Some("base:600815"), "{}", m.id);
+        }
+        for m in std::iter::once(&b).chain(&hub_b) {
+            assert_eq!(base_of(m, inner.modules.values()).map(|b| b.id.as_str()), Some("base:600614"), "{}", m.id);
+        }
+        // each slot from its own base: before, hub B's base (sorting first) was used for all
+        let slots: BTreeMap<String, Option<String>> = inner.snapshot().modules.into_iter().map(|m| (m.id, m.slot)).collect();
+        let want = [
+            ("keys:KA", "1-1-1"),
+            ("knobs:NA", "1-3-4"),
+            ("dial:DA", "1-4-3"),
+            ("faders:FA", "2-3"),
+            ("keys:KB", "1-1-3"),
+            ("faders:FB", "4-2"),
+            ("rollers:RB", "4-4"),
+            ("base:600815", "1-4-4"),
+            ("base:600614", "1-4-4"),
+        ];
+        for (id, slot) in want {
+            assert_eq!(slots[id].as_deref(), Some(slot), "{id}");
+        }
+        // with the bus in front (Linux, step 0) the same ports on two buses stay apart
+        let a = module(ModuleKind::Base, "A", &[1, 1, 1, 4, 4]);
+        let b = module(ModuleKind::Base, "B", &[2, 1, 1, 4, 4]);
+        let keys = module(ModuleKind::Keys, "K", &[2, 1, 2, 3]);
+        assert_eq!(base_of(&keys, [&a, &b].into_iter()).map(|b| b.id.as_str()), Some("base:B"));
+        assert!(base_of(&module(ModuleKind::Keys, "X", &[3, 1, 2, 3]), [&a, &b].into_iter()).is_none(), "no base on that bus");
+    }
 
     #[test]
     fn base_turn_follows_the_sensor_unless_overridden() {
