@@ -1,7 +1,7 @@
 //! The music's beat for the lights (owner, 2026-10-19). Spotify gives no beat to apps like HubDeck's (its audio analysis is
 //! closed to them since 2024-11), so the sound itself is listened to: what goes to the speakers,
 //! through Windows' loopback capture (WASAPI, the documented way audio visualizers in lighting
-//! apps do it). Listening only while a light uses the effect or the living deck's music layer is
+//! apps do it), a Core Audio tap on macOS and PipeWire's monitor of the speakers on Linux. Listening only while a light uses the effect or the living deck's music layer is
 //! on (`spectrum`, session 35: "the music's spectrum behind the icons, from what plays"), on a
 //! thread of its own; nothing is recorded or sent anywhere, only a loudness, the time of the last
 //! beat and sixteen band levels are kept.
@@ -123,7 +123,9 @@ fn refresh() {
         let spawned = std::thread::Builder::new().name("beat".into()).spawn(win::listen);
         #[cfg(target_os = "macos")]
         let spawned = std::thread::Builder::new().name("beat".into()).spawn(mac::listen);
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(target_os = "linux")]
+        let spawned = std::thread::Builder::new().name("beat".into()).spawn(linux::listen);
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         let spawned: std::io::Result<()> = {
             RUNNING.store(false, Ordering::Release);
             Ok(())
@@ -746,9 +748,174 @@ mod mac {
     }
 }
 
+/// Linux: what plays, from PipeWire (Fedora, Ubuntu, KDE, GNOME and the rest use it), through
+/// `pw-record` capturing the default speakers' monitor. To a pipe it writes bare little-endian
+/// floats (PipeWire 1.0) or Sun .au (newer: big-endian floats after a header); both are read.
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    const RATE: u32 = 48_000;
+
+    /// The listening thread, as on Windows: until no light wants it, again a second after an end
+    /// (`pw-record` missing is not looked for again every second).
+    pub fn listen() {
+        while wanted() {
+            if let Err(e) = session() {
+                log::info!("music beat: {e}");
+                std::thread::sleep(Duration::from_secs(if e.contains("pipewire-utils") { 30 } else { 1 }));
+            }
+        }
+        RUNNING.store(false, Ordering::Release);
+        if wanted() {
+            super::refresh();
+        }
+    }
+
+    fn session() -> Result<(), String> {
+        let rate = RATE.to_string();
+        let mut child = Command::new("pw-record")
+            .args(["-P", "{ stream.capture.sink=true node.name=hubdeck-beat media.name=\"HubDeck music beat\" }"])
+            .args(["--format", "f32", "--rate", rate.as_str(), "--channels", "1", "--latency", "20ms", "-"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => "pw-record was not found: install pipewire-utils (Fedora) or pipewire-bin (Debian, Ubuntu)".to_string(),
+                _ => format!("pw-record would not start: {e}"),
+            })?;
+        let mut out = child.stdout.take().ok_or("pw-record gave no output")?;
+        // reads block while the speakers are idle (PipeWire then sends nothing), so they are on a
+        // thread of their own and this one still sees the want end
+        let (tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(64);
+        let reader = std::thread::Builder::new().name("beat pw-record".into()).spawn(move || {
+            let mut decoder = Decoder::default();
+            let mut buf = vec![0u8; 16 * 1024];
+            while let Ok(n @ 1..) = out.read(&mut buf) {
+                let block = decoder.push(&buf[..n]);
+                if !block.is_empty() && tx.send(block).is_err() {
+                    break;
+                }
+            }
+        });
+        if let Err(e) = reader {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("no reading thread: {e}"));
+        }
+        log::info!("music beat: listening ({RATE} Hz, 1 channel, PipeWire monitor of the default output)");
+        let mut detector = Detector::new(RATE);
+        let mut told = Instant::now();
+        let result = loop {
+            if !wanted() {
+                break Ok(());
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(block) => {
+                    let now = Instant::now();
+                    let heard = detector.feed(&block, now);
+                    let sound = block.iter().any(|v| v.abs() > 1e-4);
+                    publish(&detector, heard, now, sound);
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break Err("pw-record stopped".into()),
+            }
+            if told.elapsed() >= Duration::from_secs(10) {
+                told = Instant::now();
+                match detector.tempo() {
+                    Some(t) => log::info!("music beat: tempo {:.0} ms ({:.0} a minute, sure {:.2}, stands out {:.1})", t.period_ms, 60_000.0 / t.period_ms, t.sure, t.stands_out),
+                    None => log::info!("music beat: no sure tempo, flashes follow what is heard"),
+                }
+            }
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        result
+    }
+
+    /// `pw-record`'s output to floats: a Sun .au header (".snd" big-endian, "dns." little-endian)
+    /// is skipped to its data offset; with no header the bytes are bare little-endian floats.
+    #[derive(Default)]
+    pub struct Decoder {
+        pending: Vec<u8>,
+        /// None until the start is seen; then whether the floats are big-endian.
+        big: Option<bool>,
+        skip: usize,
+    }
+
+    impl Decoder {
+        pub fn push(&mut self, bytes: &[u8]) -> Vec<f32> {
+            self.pending.extend_from_slice(bytes);
+            if self.big.is_none() {
+                if self.pending.len() < 8 {
+                    return Vec::new();
+                }
+                let word = |b: &[u8], big: bool| {
+                    let w = [b[0], b[1], b[2], b[3]];
+                    if big { u32::from_be_bytes(w) } else { u32::from_le_bytes(w) }
+                };
+                match &self.pending[..4] {
+                    b".snd" => (self.big, self.skip) = (Some(true), word(&self.pending[4..8], true) as usize),
+                    b"dns." => (self.big, self.skip) = (Some(false), word(&self.pending[4..8], false) as usize),
+                    _ => self.big = Some(false),
+                }
+            }
+            if self.skip > 0 {
+                let n = self.skip.min(self.pending.len());
+                self.pending.drain(..n);
+                self.skip -= n;
+            }
+            let big = self.big == Some(true);
+            let whole = self.pending.len() / 4 * 4;
+            let samples = self.pending[..whole]
+                .chunks_exact(4)
+                .map(|b| {
+                    let w = [b[0], b[1], b[2], b[3]];
+                    if big { f32::from_be_bytes(w) } else { f32::from_le_bytes(w) }
+                })
+                .collect();
+            self.pending.drain(..whole);
+            samples
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `pw-record`'s .au stream, split anywhere, comes out as the floats it carries; bare
+    /// little-endian floats too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pw_record_output_is_read() {
+        let floats = [0.5f32, -0.25, 1.0, 0.0, -1.0];
+        let mut au = Vec::new();
+        au.extend_from_slice(b".snd");
+        au.extend_from_slice(&32u32.to_be_bytes()); // data offset
+        au.extend_from_slice(&u32::MAX.to_be_bytes()); // size unknown
+        au.extend_from_slice(&6u32.to_be_bytes()); // 32-bit float
+        au.extend_from_slice(&48_000u32.to_be_bytes());
+        au.extend_from_slice(&1u32.to_be_bytes());
+        au.extend_from_slice(&[0; 8]); // annotation
+        for f in floats {
+            au.extend_from_slice(&f.to_be_bytes());
+        }
+        for split in [1, 3, 7, 30, 33, au.len()] {
+            let mut d = linux::Decoder::default();
+            let mut got = d.push(&au[..split]);
+            got.extend(d.push(&au[split..]));
+            assert_eq!(got, floats, "split at {split}");
+        }
+        let raw: Vec<u8> = floats.iter().flat_map(|f| f.to_le_bytes()).collect();
+        let mut d = linux::Decoder::default();
+        let mut got = d.push(&raw[..6]);
+        got.extend(d.push(&raw[6..]));
+        assert_eq!(got, floats);
+    }
 
     /// The sixteen bands follow the pitch: a 100 Hz tone lights the low bands, a 6 kHz tone the
     /// high ones, silence none (the music layer's bars, session 35).
