@@ -67,6 +67,34 @@ pub fn set(which: Which, value: f32) {
     let _ = worker().send((which, value.round() as u32));
 }
 
+/// The monitors' names, in the order [`Which::One`] counts them, as last read; empty where the
+/// system gives none (the window then offers "Monitor 1" to "Monitor 3").
+pub fn names() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    return platform::names();
+    #[cfg(not(target_os = "linux"))]
+    Vec::new()
+}
+
+/// Read the monitors' names again, in the background: at start and each time the window asks
+/// for the actions, so the list it gets is never slowed down by asking the system.
+pub fn refresh_names() {
+    #[cfg(target_os = "linux")]
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static READING: AtomicBool = AtomicBool::new(false);
+        if !READING.swap(true, Ordering::AcqRel) {
+            let spawned = std::thread::Builder::new().name("brightness names".into()).spawn(|| {
+                let _ = platform::get(Which::All);
+                READING.store(false, Ordering::Release);
+            });
+            if spawned.is_err() {
+                READING.store(false, Ordering::Release);
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use windows::Win32::Devices::Display::{
@@ -180,11 +208,48 @@ mod platform {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
-    /// One monitor whose brightness Plasma can set: its kscreen output number and brightness.
+    /// One monitor whose brightness Plasma can set: its kscreen output number, connector (`DP-1`)
+    /// and brightness.
     #[derive(Debug, PartialEq)]
     pub struct Output {
         pub id: u32,
+        pub connector: String,
         pub brightness: u32,
+    }
+
+    /// The names of the monitors last read, for the window's list.
+    static NAMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    pub fn names() -> Vec<String> {
+        NAMES.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// "DELL U2720Q (DP-1)": the model from the monitor's EDID, else the connector alone.
+    fn label(connector: &str) -> String {
+        let edid = std::fs::read_dir("/sys/class/drm").ok().and_then(|dir| {
+            dir.flatten()
+                .find(|e| e.file_name().to_str().and_then(|n| n.strip_prefix("card")).and_then(|n| n.split_once('-')).is_some_and(|(_, c)| c == connector))
+                .and_then(|e| std::fs::read(e.path().join("edid")).ok())
+        });
+        match edid.as_deref().and_then(edid_model) {
+            Some(model) => format!("{model} ({connector})"),
+            None => connector.to_string(),
+        }
+    }
+
+    /// The monitor name descriptor (tag 0xFC) of an EDID: up to 13 characters, ended by a newline.
+    pub fn edid_model(edid: &[u8]) -> Option<String> {
+        if edid.len() < 128 {
+            return None;
+        }
+        [54, 72, 90, 108].iter().find_map(|&at| {
+            let d = &edid[at..at + 18];
+            if d[..3] != [0, 0, 0] || d[3] != 0xFC {
+                return None;
+            }
+            let text: String = d[5..].iter().take_while(|&&b| b != b'\n' && b != 0).map(|&b| b as char).collect();
+            Some(text.trim().to_string()).filter(|t| !t.is_empty())
+        })
     }
 
     const NONE: &str = "no monitor whose brightness can be set: HubDeck sets it through KDE Plasma 6.2 or newer (kscreen-doctor); other Linux desktops are not supported yet";
@@ -241,19 +306,20 @@ mod platform {
                 // "Output: 1 DP-1 enabled connected ...", on one line or one word a line
                 let mut words = block.split_whitespace();
                 let id = words.next()?.parse().ok()?;
-                let _name = words.next()?;
+                let connector = words.next()?.to_string();
                 if words.next() == Some("disabled") {
                     return None;
                 }
                 let after = block.split("Brightness control: supported, set to").nth(1)?;
                 let brightness = after.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
-                Some(Output { id, brightness })
+                Some(Output { id, connector, brightness })
             })
             .collect()
     }
 
     fn outputs(which: Which) -> Result<Vec<Output>, String> {
         let all = parse(&kscreen(&["-o"])?);
+        *NAMES.lock().unwrap_or_else(|e| e.into_inner()) = all.iter().map(|o| label(&o.connector)).collect();
         if all.is_empty() {
             return Err(NONE.into());
         }
@@ -314,8 +380,24 @@ mod tests {
             Output: 2 HDMI-A-1\n\tdisabled\n\tconnected\n\tBrightness control: supported, set to 50%\n\
             Output: 3 eDP-1 enabled connected priority 2 Panel Brightness control: unsupported\n\
             Output: 4 DP-2 enabled connected priority 3 HDR: incapable Brightness control: supported, set to 35%\n";
-        assert_eq!(platform::parse(text), vec![platform::Output { id: 1, brightness: 80 }, platform::Output { id: 4, brightness: 35 }]);
+        assert_eq!(platform::parse(text), vec![platform::Output { id: 1, connector: "DP-1".into(), brightness: 80 }, platform::Output { id: 4, connector: "DP-2".into(), brightness: 35 }]);
         assert!(platform::parse("").is_empty());
+    }
+
+    /// The model name in an EDID's descriptors, wherever it sits; none when it has no name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn edid_model_name() {
+        let mut edid = vec![0u8; 128];
+        // a serial number descriptor first, then the name, padded as EDIDs do
+        edid[72..77].copy_from_slice(&[0, 0, 0, 0xFF, 0]);
+        edid[77..83].copy_from_slice(b"ABC123");
+        edid[90..95].copy_from_slice(&[0, 0, 0, 0xFC, 0]);
+        edid[95..108].copy_from_slice(b"DELL U2720Q\n ");
+        assert_eq!(platform::edid_model(&edid).as_deref(), Some("DELL U2720Q"));
+        edid[93] = 0xFE;
+        assert_eq!(platform::edid_model(&edid), None);
+        assert_eq!(platform::edid_model(&edid[..100]), None);
     }
 
     #[test]

@@ -851,6 +851,8 @@ impl Engine {
             states::init(media_tx.clone());
             states::connect_all(s.store.settings.apps.clone());
             sound::init(media_tx.clone());
+            // the monitors' names for the brightness action's list, before the window asks
+            brightness::refresh_names();
             streamlabs::start(media_tx.clone(), s.store.settings.streamlabs_url.clone().unwrap_or_else(|| streamlabs::DEFAULT_URL.into()), secrets::get("streamlabs"));
             plugins::start(data_dir, media_tx.clone());
             // the start profile's plugin controls and OBS: until now only a profile switch told them
