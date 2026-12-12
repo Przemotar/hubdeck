@@ -67,6 +67,9 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 active-win-pos-rs = "0.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# integration secrets (engine/secrets.rs) in the Secret Service (KWallet, GNOME Keyring); without a
+# Linux backend keyring falls back to its mock store, which keeps nothing
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # the virtual keyboard (engine/uinput.rs): a /dev/uinput device, so keystrokes reach Wayland wins
 libc = "0.2"
 

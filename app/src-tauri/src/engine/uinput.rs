@@ -74,7 +74,7 @@ impl Device {
     fn setup(&self) -> Result<(), String> {
         self.ioctl(UI_SET_EVBIT, u64::from(EV_KEY))?;
         self.ioctl(UI_SET_EVBIT, u64::from(EV_REL))?;
-        for code in KEY_CODES.iter().map(|(_, code)| *code) {
+        for code in KEY_CODES.iter().map(|(_, code)| *code).chain([KEY_LEFTCTRL, SHIFT, KEY_LEFTALT, KEY_LEFTMETA]) {
             self.ioctl(UI_SET_KEYBIT, u64::from(code))?;
         }
         self.ioctl(UI_SET_RELBIT, u64::from(REL_WHEEL))?;
