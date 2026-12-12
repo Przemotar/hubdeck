@@ -1,13 +1,14 @@
 //! Monitor brightness over DDC/CI (the monitor's own setting, not a dimmed picture). Talking to a
 //! monitor takes 50-200 ms, so a worker thread does it; the engine keeps the value it asked for
-//! and shows that right away. Monitors without DDC/CI (most laptop panels, some TVs) are skipped.
+//! and shows that right away. Monitors without DDC/CI (most laptop panels, some TVs) are skipped;
+//! on Linux KDE Plasma does the talking (`kscreen-doctor`).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use crossbeam_channel::{Sender, unbounded};
 
-/// Which monitors to change: all, or the n-th one (1-based, in the order Windows lists them).
+/// Which monitors to change: all, or the n-th one (1-based, in the order the system lists them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Which {
     All,
@@ -168,7 +169,116 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+/// Linux: KDE Plasma's own brightness control through `kscreen-doctor` (Plasma 6.2 or newer). KWin
+/// drives DDC/CI for external monitors and the backlight for laptop panels, so HubDeck needs no
+/// access to the I2C buses. The outputs are read again at each call: KDE's output numbers change
+/// when monitors come and go. Other desktops are not supported yet.
+#[cfg(target_os = "linux")]
+mod platform {
+    use super::Which;
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// One monitor whose brightness Plasma can set: its kscreen output number and brightness.
+    #[derive(Debug, PartialEq)]
+    pub struct Output {
+        pub id: u32,
+        pub brightness: u32,
+    }
+
+    const NONE: &str = "no monitor whose brightness can be set: HubDeck sets it through KDE Plasma 6.2 or newer (kscreen-doctor); other Linux desktops are not supported yet";
+
+    /// `kscreen-doctor` with a time limit, its output as text.
+    fn kscreen(args: &[&str]) -> Result<String, String> {
+        let mut child = Command::new("kscreen-doctor").args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => NONE.to_string(),
+            _ => format!("kscreen-doctor would not start: {e}"),
+        })?;
+        let mut out = child.stdout.take().ok_or("kscreen-doctor gave no output")?;
+        let reader = std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = out.read_to_string(&mut text);
+            text
+        });
+        let start = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if start.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(10)),
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("kscreen-doctor did not answer in 5 s".into());
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        };
+        let text = reader.join().unwrap_or_default();
+        if status.success() { Ok(text) } else { Err(format!("kscreen-doctor failed ({status})")) }
+    }
+
+    /// The enabled outputs with brightness control in `kscreen-doctor -o`, in its order.
+    pub fn parse(text: &str) -> Vec<Output> {
+        // colors are written even into a pipe on some versions
+        let mut clean = String::with_capacity(text.len());
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else {
+                clean.push(c);
+            }
+        }
+        clean
+            .split("Output:")
+            .skip(1)
+            .filter_map(|block| {
+                // "Output: 1 DP-1 enabled connected ...", on one line or one word a line
+                let mut words = block.split_whitespace();
+                let id = words.next()?.parse().ok()?;
+                let _name = words.next()?;
+                if words.next() == Some("disabled") {
+                    return None;
+                }
+                let after = block.split("Brightness control: supported, set to").nth(1)?;
+                let brightness = after.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+                Some(Output { id, brightness })
+            })
+            .collect()
+    }
+
+    fn outputs(which: Which) -> Result<Vec<Output>, String> {
+        let all = parse(&kscreen(&["-o"])?);
+        if all.is_empty() {
+            return Err(NONE.into());
+        }
+        match which {
+            Which::All => Ok(all),
+            Which::One(n) => {
+                let count = all.len();
+                all.into_iter().nth(n - 1).map(|o| vec![o]).ok_or_else(|| format!("monitor {n} not found: KDE lists {count} whose brightness can be set"))
+            }
+        }
+    }
+
+    pub fn get(which: Which) -> Result<u32, String> {
+        Ok(outputs(which)?[0].brightness)
+    }
+
+    pub fn set(which: Which, value: u32) -> Result<(), String> {
+        for o in outputs(which)? {
+            kscreen(&[&format!("output.{}.brightness.{}", o.id, value.min(100))])?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod platform {
     use super::Which;
 
@@ -193,6 +303,19 @@ mod tests {
         for which in [Which::All, Which::One(1), Which::One(2)] {
             println!("{which:?}: {:?}", platform::get(which));
         }
+    }
+
+    /// `kscreen-doctor -o` as Plasma 6 writes it: the enabled monitors with brightness control,
+    /// colors and all; a disabled one and one without control are left out.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kscreen_outputs() {
+        let text = "\x1b[01;32mOutput: \x1b[0;0m1 DP-1\n\tenabled\n\tconnected\n\tpriority 1\n\tDisplayPort\n\tHDR: disabled\n\tBrightness control: supported, set to 80% and dimming to 100%\n\
+            Output: 2 HDMI-A-1\n\tdisabled\n\tconnected\n\tBrightness control: supported, set to 50%\n\
+            Output: 3 eDP-1 enabled connected priority 2 Panel Brightness control: unsupported\n\
+            Output: 4 DP-2 enabled connected priority 3 HDR: incapable Brightness control: supported, set to 35%\n";
+        assert_eq!(platform::parse(text), vec![platform::Output { id: 1, brightness: 80 }, platform::Output { id: 4, brightness: 35 }]);
+        assert!(platform::parse("").is_empty());
     }
 
     #[test]
