@@ -35,6 +35,9 @@ export interface DeckSnapshot {
   faders?: Record<string, number>;
   /** While no module is attached yet: ms since the hub began looking (start, resume). */
   lookingMs?: number | null;
+  /** Each hub's own base (multi-hub): how it lies and is turned, by hub number. `orientation`,
+   * `turn` and `turnOverride` above are hub 1's. */
+  hubs?: Record<number, { orientation: Orientation | null; turn: number; turnOverride: number | null }>;
 }
 
 /** Mirrors `UiEvent` in src-tauri/src/deck.rs. */
@@ -84,11 +87,12 @@ export function hubsOf(modules: ModuleInfo[]): number[] {
   return hubs.length ? hubs : [1];
 }
 
-/** The deck as one hub's: only that hub's modules (the window shows and arranges one hub at a
- * time). The same object when every module is on that hub. */
+/** The deck as one hub's: only that hub's modules, and how its own base lies and is turned (the
+ * window shows and arranges one hub at a time). The same object when every module is on hub 1. */
 export function hubView(state: LiveState, hub: number): LiveState {
   const modules = state.deck.modules.filter((m) => (m.hub ?? 1) === hub);
-  return modules.length === state.deck.modules.length ? state : { ...state, deck: { ...state.deck, modules } };
+  if (hub === 1 && modules.length === state.deck.modules.length) return state;
+  return { ...state, deck: { ...state.deck, modules, ...(state.deck.hubs?.[hub] ?? {}) } };
 }
 
 function kindOf(state: LiveState, module: string): ModuleKind {

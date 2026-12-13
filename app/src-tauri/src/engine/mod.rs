@@ -2923,7 +2923,7 @@ impl Worker {
             // the first keys module of hub 1: questions and games show there
             let hub1_first = m.hub <= 1 && first == 0;
             let key_id = |i: usize| control_id(page.as_deref(), &crate::deck::control_id(m.hub, "keys", (first + i) as u16));
-            let rotation = self.content_rotation(m.hub, m.kind, m.slot.as_deref(), snapshot.turn, &user);
+            let rotation = self.content_rotation(m.hub, m.kind, m.slot.as_deref(), snapshot.turn_of(m.hub), &user);
             let mut looks: Vec<Look> = (0..15)
                 .map(|i| {
                     let mut look = profile
@@ -4810,7 +4810,7 @@ impl Worker {
             if module.is_none() && !mirror_only() {
                 continue;
             }
-            let rotation = self.content_rotation(m.hub, m.kind, m.slot.as_deref(), snapshot.turn, &user);
+            let rotation = self.content_rotation(m.hub, m.kind, m.slot.as_deref(), snapshot.turn_of(m.hub), &user);
             let stored = profile.as_ref().and_then(|p| p.controls.get(dial_ctl.as_str()));
             // the dial's Now playing names its music app: its song shows and its player is steered
             media::prefer(stored.filter(|b| b.action == actions::NOW_PLAYING).map_or("", |b| actions::param_str(&b.params, "player")));

@@ -666,6 +666,9 @@ pub struct Settings {
     /// Clockwise degrees the base is turned, chosen by the user; None = follow the sensor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_turn: Option<i32>,
+    /// The same for the bases of other hubs (multi-hub), by hub number; `base_turn` is hub 1's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hub_turns: BTreeMap<u16, i32>,
     /// Autostart was switched on once at the first start of an installed build; never again, so
     /// turning it off sticks.
     #[serde(default)]
@@ -849,6 +852,7 @@ impl Default for Settings {
             auto_switch: true,
             panel: Default::default(),
             base_turn: None,
+            hub_turns: BTreeMap::new(),
             autostart_offered: false,
             onboarded: false,
             obs_url: None,

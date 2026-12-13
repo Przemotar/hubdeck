@@ -1672,7 +1672,8 @@ export const api = {
   deletePage: (profile: string, page: string) => invoke("page_delete", { profile, page }),
   addWayToPage: (profile: string, page: string) => invoke("page_add_way", { profile, page }),
   pauseDeck: (paused: boolean) => invoke("deck_pause", { paused }),
-  setBaseTurn: (turn: number | null) => invoke("base_turn_set", { turn }),
+  /** `hub`: whose base (multi-hub); hub 1's without it. */
+  setBaseTurn: (turn: number | null, hub = 1) => invoke("base_turn_set", { turn, hub }),
   restartModule: (kind: string) => invoke("module_restart", { kind }),
 };
 

@@ -350,7 +350,7 @@ export default function App() {
             view={view}
             keysModule={[...main.deck.modules].filter((m) => m.kind === "keys").sort((a, b) => (a.first ?? 0) - (b.first ?? 0))[0]?.id}
             keysCount={Math.max(15, ...main.deck.modules.filter((m) => m.kind === "keys").map((m) => (m.first ?? 0) + 15))}
-            keysTurn={(placeModules(main.deck.modules, saved).find((p) => p.module.kind === "keys")?.rotation ?? 0) + live.deck.turn}
+            keysTurn={(placeModules(main.deck.modules, saved).find((p) => p.module.kind === "keys")?.rotation ?? 0) + main.deck.turn}
             onClose={() => setLivingOpen(false)}
           />
         </main>
@@ -466,7 +466,7 @@ export default function App() {
               onClose={() => setCtlMenu(null)}
             />
           )}
-          {arranging && <BaseTurnPicker live={live} />}
+          {arranging && <BaseTurnPicker live={live} hub={hub} />}
           {arranging && <ShareArrangement live={live} saved={saved} />}
           </div>
           {/* while arranging the panel on the right says what to check */}

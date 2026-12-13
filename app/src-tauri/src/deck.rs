@@ -106,7 +106,8 @@ fn numbered(ui: UiEvent, first: u16) -> UiEvent {
 #[serde(rename_all = "camelCase")]
 pub struct DeckSnapshot {
     pub modules: Vec<ModuleInfo>,
-    /// "horizontal" | "vertical", from the base sensor; None until a base answers.
+    /// "horizontal" | "vertical", from the base sensor; None until a base answers. With more than
+    /// one hub this, `turn` and `turn_override` are hub 1's; every hub's are in `hubs`.
     pub orientation: Option<&'static str>,
     /// Clockwise degrees the base is turned on the desk (0, 90, 180, 270): the user's choice if
     /// set, otherwise from the sensor (horizontal = 270, vertical = 0).
@@ -124,6 +125,26 @@ pub struct DeckSnapshot {
     /// While no module is attached yet: how long ago the hub began looking (ms). A restart takes
     /// the deck back in about 6 s; until then the window says "Connecting", not "No MasterHUB".
     pub looking_ms: Option<u64>,
+    /// Each attached hub's own base: how it lies and is turned (multi-hub; two hubs need not lie
+    /// the same way on the desk), by hub number.
+    pub hubs: BTreeMap<u16, HubInfo>,
+}
+
+/// One hub's base: its sensor, the user's choice of turn and the turn that results (see
+/// [`DeckSnapshot::turn`]).
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubInfo {
+    pub orientation: Option<&'static str>,
+    pub turn: i32,
+    pub turn_override: Option<i32>,
+}
+
+impl DeckSnapshot {
+    /// Clockwise degrees hub `hub`'s base is turned on the desk.
+    pub fn turn_of(&self, hub: u16) -> i32 {
+        self.hubs.get(&hub.max(1)).map_or(self.turn, |h| h.turn)
+    }
 }
 
 /// The sensor only tells one upright position (vertical) from the rest (`PROTOCOL.md`); the rest
@@ -253,8 +274,10 @@ fn module_key(id: &ModuleId) -> String {
 #[derive(Default)]
 struct Inner {
     modules: BTreeMap<String, ModuleInfo>,
-    orientation: Option<&'static str>,
-    turn_override: Option<i32>,
+    /// What each base's sensor says, by the base's module id ("" in test mode, for a deck with no base).
+    orientations: BTreeMap<String, &'static str>,
+    /// The user's choice of turn, by hub.
+    turn_overrides: BTreeMap<u16, i32>,
     unresponsive: BTreeMap<String, ()>,
     paused: bool,
     faders: BTreeMap<String, u8>,
@@ -356,7 +379,20 @@ impl Inner {
         self.hub_of.get(id).copied().unwrap_or(1)
     }
 
+    /// How hub `hub`'s base lies, from its own sensor.
+    fn orientation_of(&self, hub: u16) -> Option<&'static str> {
+        let base = self.modules.values().find(|m| m.kind == "base" && self.hub(&m.id) == hub);
+        base.and_then(|b| self.orientations.get(&b.id)).or_else(|| self.orientations.get("").filter(|_| base.is_none() && hub == 1)).copied()
+    }
+
+    fn hub_info(&self, hub: u16) -> HubInfo {
+        let (orientation, turn_override) = (self.orientation_of(hub), self.turn_overrides.get(&hub).copied());
+        HubInfo { orientation, turn: base_turn(orientation, turn_override), turn_override }
+    }
+
     fn snapshot(&self) -> DeckSnapshot {
+        let hubs: BTreeMap<u16, HubInfo> = self.hub_of.values().chain([&1]).map(|h| (*h, self.hub_info(*h))).collect();
+        let main = hubs[&1].clone();
         let modules = self
             .modules
             .values()
@@ -371,9 +407,10 @@ impl Inner {
             .collect();
         DeckSnapshot {
             modules,
-            orientation: self.orientation,
-            turn: base_turn(self.orientation, self.turn_override),
-            turn_override: self.turn_override,
+            orientation: main.orientation,
+            turn: main.turn,
+            turn_override: main.turn_override,
+            hubs,
             unresponsive: self.unresponsive.keys().cloned().collect(),
             paused: self.paused,
             faders: self.faders.clone(),
@@ -527,9 +564,12 @@ impl Deck {
         });
     }
 
-    /// Set (or with `None`, clear) the base turn chosen by the user.
-    pub fn set_turn_override(&self, turn: Option<i32>) {
-        self.lock().turn_override = turn.map(|t| t.rem_euclid(360) / 90 * 90);
+    /// Set (or with `None`, clear) the turn of hub `hub`'s base chosen by the user.
+    pub fn set_turn_override(&self, hub: u16, turn: Option<i32>) {
+        match turn {
+            Some(t) => self.lock().turn_overrides.insert(hub.max(1), t.rem_euclid(360) / 90 * 90),
+            None => self.lock().turn_overrides.remove(&hub.max(1)),
+        };
         if let Some(app) = self.app() {
             self.publish_snapshot(&app);
         }
@@ -580,7 +620,7 @@ impl Deck {
                 inner.modules.insert(id.clone(), ModuleInfo { id, kind: kind.name(), serial, firmware: None, slot: None, port_path: Some(path), first: 0, hub: 1 });
             }
             inner.renumber();
-            inner.orientation = Some("horizontal");
+            inner.orientations.insert(String::new(), "horizontal");
         }
         log::info!("automation: {} virtual module(s)", self.lock().modules.len());
         self.publish_snapshot(&app);
@@ -693,6 +733,7 @@ impl Deck {
                     let mut inner = self.lock();
                     inner.faders.retain(|k, _| !k.starts_with(&format!("{key}#")));
                     inner.modules.remove(&key);
+                    inner.orientations.remove(&key);
                     inner.renumber();
                     drop(inner);
                     self.publish_snapshot(app);
@@ -705,8 +746,8 @@ impl Deck {
                     self.publish_snapshot(app);
                     continue;
                 }
-                Event::Orientation { orientation, .. } => {
-                    self.lock().orientation = Some(orientation_name(orientation));
+                Event::Orientation { module, orientation } => {
+                    self.lock().orientations.insert(module_key(&module), orientation_name(orientation));
                     self.publish_snapshot(app);
                     self.to_engine(EngineMsg::DeckChanged);
                     continue;
@@ -774,7 +815,7 @@ impl Deck {
         if id.kind == ModuleKind::Base
             && let Some(o) = m.query(Query::Orientation).ok().and_then(|a| report::parse_orientation(&a))
         {
-            self.lock().orientation = Some(orientation_name(o));
+            self.lock().orientations.insert(module_key(id), orientation_name(o));
         }
         crate::module_check::note(&module_key(id), "attached", firmware.as_deref().map(|f| format!("firmware {f}")).unwrap_or_else(|| "no firmware answer".into()));
         let info = ModuleInfo { id: module_key(id), kind: id.kind.name(), serial: id.serial.clone(), firmware, slot: None, port_path: m.port_path.clone(), first: 0, hub: 1 };
@@ -973,6 +1014,40 @@ mod tests {
         inner.renumber();
         assert_eq!(inner.hub("knobs:NX"), 1);
         assert!(!inner.remembered.contains_key("knobs:NX"));
+    }
+
+    #[test]
+    fn each_hub_lies_and_is_turned_on_its_own() {
+        let a = module(ModuleKind::Base, "A", &[1, 1, 1, 4, 4]);
+        let b = module(ModuleKind::Base, "B", &[2, 1, 1, 4, 4]);
+        let keys_b = module(ModuleKind::Keys, "KB", &[2, 1, 1, 1, 1]);
+        let mut inner = Inner::default();
+        for m in [&a, &b, &keys_b] {
+            inner.modules.insert(m.id.clone(), m.clone());
+        }
+        inner.renumber();
+        // hub 1 lies flat, hub 2 stands; whichever reported last, each keeps its own
+        inner.orientations.insert("base:B".into(), "vertical");
+        inner.orientations.insert("base:A".into(), "horizontal");
+        let s = inner.snapshot();
+        assert_eq!((s.turn_of(1), s.turn_of(2)), (270, 180));
+        assert_eq!((s.orientation, s.turn), (Some("horizontal"), 270), "the deck-wide fields are hub 1's");
+        assert_eq!(s.hubs[&2].orientation, Some("vertical"));
+        // the user's turn is per hub too
+        inner.turn_overrides.insert(2, 90);
+        let s = inner.snapshot();
+        assert_eq!((s.turn_of(1), s.turn_of(2), s.turn_override, s.hubs[&2].turn_override), (270, 90, None, Some(90)));
+        // hub 2's base taken off: its sensor is forgotten, hub 1 is as it was
+        inner.modules.remove("base:B");
+        inner.orientations.remove("base:B");
+        inner.renumber();
+        assert_eq!(inner.snapshot().turn_of(1), 270);
+        // test mode: no base at all, the deck lies flat
+        let mut inner = Inner::default();
+        inner.modules.insert(keys_b.id.clone(), keys_b.clone());
+        inner.orientations.insert(String::new(), "horizontal");
+        inner.renumber();
+        assert_eq!(inner.snapshot().turn, 270);
     }
 
     #[test]

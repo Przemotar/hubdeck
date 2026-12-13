@@ -22,6 +22,10 @@ describe("more than one hub", () => {
     // one hub: the very same state, nothing draws again
     const one = { deck: { modules: a } } as LiveState;
     expect(hubView(one, 1)).toBe(one);
+    // each hub's base lies and is turned on its own
+    const two = { deck: { modules: [...b, ...a], orientation: "horizontal", turn: 270, turnOverride: null, hubs: { 1: { orientation: "horizontal", turn: 270, turnOverride: null }, 2: { orientation: "vertical", turn: 90, turnOverride: 90 } } } } as unknown as LiveState;
+    expect(hubView(two, 2).deck).toMatchObject({ orientation: "vertical", turn: 90, turnOverride: 90 });
+    expect(hubView(two, 1).deck).toMatchObject({ orientation: "horizontal", turn: 270, turnOverride: null });
   });
 
   it("arranges each hub on its own", () => {

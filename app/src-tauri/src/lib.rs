@@ -37,14 +37,20 @@ fn deck_pause(app: tauri::AppHandle, deck: State<'_, Deck>, paused: bool) {
 }
 
 /// Set how the base is turned (0, 90, 180, 270 degrees clockwise), or `None` to follow the sensor.
+/// `hub`: another hub's base (multi-hub); hub 1's without it.
 #[tauri::command]
-fn base_turn_set(deck: State<'_, Deck>, engine: State<'_, Engine>, turn: Option<i32>) -> Result<(), String> {
+fn base_turn_set(deck: State<'_, Deck>, engine: State<'_, Engine>, turn: Option<i32>, hub: Option<u16>) -> Result<(), String> {
+    let hub = hub.unwrap_or(1).max(1);
     {
         let mut s = engine.lock();
-        s.store.settings.base_turn = turn;
+        match (hub, turn) {
+            (1, _) => s.store.settings.base_turn = turn,
+            (_, Some(t)) => drop(s.store.settings.hub_turns.insert(hub, t)),
+            (_, None) => drop(s.store.settings.hub_turns.remove(&hub)),
+        }
         s.store.save_settings().map_err(|e| e.to_string())?;
     }
-    deck.set_turn_override(turn);
+    deck.set_turn_override(hub, turn);
     Ok(())
 }
 
@@ -308,11 +314,14 @@ pub fn run() {
             deck.set_numbers_file(data_dir.join("module-numbers.json"));
             let engine = Engine::start(app.handle().clone(), deck.clone(), &data_dir);
             deck.set_engine(engine.sender());
-            let (turn, offer_autostart) = {
+            let (turn, hub_turns, offer_autostart) = {
                 let s = engine.lock();
-                (s.store.settings.base_turn, !s.store.settings.autostart_offered)
+                (s.store.settings.base_turn, s.store.settings.hub_turns.clone(), !s.store.settings.autostart_offered)
             };
-            deck.set_turn_override(turn);
+            deck.set_turn_override(1, turn);
+            for (hub, turn) in hub_turns {
+                deck.set_turn_override(hub, Some(turn));
+            }
             // an installed build starts with the system once by default; the tray turns it off
             if offer_autostart && !cfg!(debug_assertions) && testing.is_none() {
                 if let Err(e) = app.autolaunch().enable() {

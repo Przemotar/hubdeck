@@ -2927,7 +2927,7 @@ export function ArrangePanel({ onDone, live, saved, onPlace }: { onDone: () => v
   );
 }
 
-export function BaseTurnPicker({ live }: { live: LiveState }) {
+export function BaseTurnPicker({ live, hub = 1 }: { live: LiveState; hub?: number }) {
   useLanguage();
   const { turnOverride, orientation } = live.deck;
   const sensed = orientation === "vertical" ? t("turn.standing") : orientation === "horizontal" ? t("turn.lying") : t("turn.noSensor");
@@ -2937,7 +2937,7 @@ export function BaseTurnPicker({ live }: { live: LiveState }) {
       {TURNS.map((turn) => {
         const label = turn === null ? t("turn.auto") : `${turn}°`;
         return (
-          <button key={String(turn)} className={`tool small${turnOverride === turn ? " is-active" : ""}`} onClick={() => api.setBaseTurn(turn)} title={turn === null ? t("turn.follow", { sensed }) : t("turn.always", { turn: label })}>
+          <button key={String(turn)} className={`tool small${turnOverride === turn ? " is-active" : ""}`} onClick={() => api.setBaseTurn(turn, hub)} title={turn === null ? t("turn.follow", { sensed }) : t("turn.always", { turn: label })}>
             {label}
           </button>
         );
