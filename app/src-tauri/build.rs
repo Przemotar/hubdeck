@@ -27,5 +27,12 @@ fn main() {
     for icon in ["icons/icon.ico", "icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns"] {
         println!("cargo:rerun-if-changed={icon}");
     }
+    let git = |args: &[&str]| std::process::Command::new("git").args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    if let Some(dir) = git(&["rev-parse", "--absolute-git-dir"]) {
+        println!("cargo:rerun-if-changed={dir}/HEAD");
+        println!("cargo:rerun-if-changed={dir}/refs/heads");
+        println!("cargo:rerun-if-changed={dir}/packed-refs");
+    }
+    println!("cargo:rustc-env=HUBDECK_COMMIT={}", git(&["rev-parse", "--short", "HEAD"]).unwrap_or_default());
     tauri_build::build()
 }

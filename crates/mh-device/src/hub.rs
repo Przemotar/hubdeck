@@ -27,6 +27,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(2);
 /// at most once a minute per kind of module.
 const RESET_AFTER_FAILURES: u32 = 3;
 const RESET_AT_MOST_EVERY: Duration = Duration::from_secs(60);
+/// A scan or a module's start that takes this long is logged with where the time went.
+const SLOW: Duration = Duration::from_secs(2);
 
 /// Retry state per OS path: when to try again and how many starts failed in a row.
 type Backoff = HashMap<CString, (Instant, u32)>;
@@ -160,9 +162,13 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
     // `MH_HID_SHARED=1` already opens every module shared (scan_loop)
     #[cfg(target_os = "macos")]
     let shared_open = std::env::var_os("MH_HID_SHARED").is_some();
+    let scan = Instant::now();
     if let Err(e) = api.reset_devices().and_then(|_| api.add_devices(VENDOR_ID, 0)) {
         warn!("enumerate: {e}");
         return;
+    }
+    if scan.elapsed() >= SLOW {
+        info!("looking for modules took {:.1?}", scan.elapsed());
     }
     // Keyed by OS path: the USB serial string of a wedged keys/dial module is garbage and
     // changes between scans, so it cannot tell "already open" apart from "new".
@@ -187,7 +193,10 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
         if pictured && !shared_open {
             api.set_open_exclusive(false);
         }
+        // timed, so a slow start can be logged step by step
+        let started = Instant::now();
         let opened = api.open_path(&path);
+        let open = started.elapsed();
         #[cfg(target_os = "macos")]
         if pictured && !shared_open {
             api.set_open_exclusive(true);
@@ -221,6 +230,7 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
                 continue;
             }
         };
+        let described = started.elapsed();
         if let Err(e) = module.initialize() {
             warn!("init {}: {e}", kind.name());
             let failures = backoff.get(&path).map_or(0, |b| b.1) + 1;
@@ -240,12 +250,14 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
             }
             continue;
         }
+        let initialized = started.elapsed();
         // the serial from the module itself is reliable once it answers
         if let Ok(answer) = module.query(Query::SerialNumber)
             && let Some(serial) = report::parse_serial_number(&answer)
         {
             module.id.serial = serial;
         }
+        let asked = started.elapsed();
         module.port_path = crate::location::usb_port_path(&path);
         // macOS never sends SET_IDLE; without it the rollers stay silent (Windows sends it itself)
         if cfg!(target_os = "macos")
@@ -258,6 +270,16 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
         let module = Arc::new(module);
         let id = module.id.clone();
         info!("connected {id} (output report {} B, port path {:?})", module.output_len, module.port_path);
+        if started.elapsed() >= SLOW {
+            info!(
+                "connecting {id} took {:.1?}: open {open:.1?}, descriptor {:.1?}, software mode {:.1?}, serial {:.1?}, port path {:.1?}",
+                started.elapsed(),
+                described - open,
+                initialized - described,
+                asked - initialized,
+                started.elapsed() - asked
+            );
+        }
         lock(&shared.modules).insert(id.clone(), module.clone());
         lock(&shared.paths).insert(path.clone(), id.clone());
         let reader_shared = shared.clone();
