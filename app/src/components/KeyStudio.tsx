@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, controlId, inTauri, inWindow, usePreview, type Binding, type EngineView, type Look } from "../engine";
+import { api, controlId, inTauri, inWindow, splitHub, usePreview, type Binding, type EngineView, type Look } from "../engine";
 import { withLook } from "../editing";
 import { save as saveDialog } from "../confirm";
 import { looksLike, templateOf } from "../lookTemplates";
@@ -219,7 +219,7 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
 
   // the page's keys that do something: tick them to change them together
   const keys = profile
-    ? Array.from({ length: 15 }, (_, i) => controlId("keys", i, page))
+    ? Array.from({ length: 15 }, (_, i) => controlId("keys", i, page, "tap", splitHub(control)[0]))
         .filter((id) => profile.controls[id])
         .map((id) => ({ id, n: Number(id.split(".").pop()) + 1, look: profile.controls[id].look ?? {} }))
     : [];

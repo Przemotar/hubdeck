@@ -1,14 +1,14 @@
 import { iconPacks } from "./iconpacks";
 import { KeyStudio } from "./components/KeyStudio";
 import { ConfirmHost } from "./components/ConfirmHost";
-import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-sans/600.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "./styles.css";
 import "./theme";
-import { useDeck, type ControlRef } from "./deck";
+import { hubsOf, hubView, useDeck, type ControlRef } from "./deck";
 import type { LeftTab } from "./components/Panels";
 import { api, saverEnd, triedPresets, useEngine, useSaverShown } from "./engine";
 import { DeckView } from "./components/DeckView";
@@ -48,7 +48,14 @@ export default function App() {
   useEffect(() => {
     if ("__TAURI_INTERNALS__" in window) api.languageSet(lang).catch(() => {});
   }, [lang]);
-  const live = useDeck();
+  // every hub's modules; the window shows, edits and arranges one hub at a time (multi-hub)
+  const all = useDeck();
+  const hubs = hubsOf(all.deck.modules);
+  const [hubPicked, setHub] = useState(1);
+  const hub = hubs.includes(hubPicked) ? hubPicked : hubs[0];
+  const live = useMemo(() => hubView(all, hub), [all, hub]);
+  // hub 1: the tour, the builder and the living deck are its (their controls have no hub in front)
+  const main = useMemo(() => hubView(all, 1), [all]);
   const view = useEngine();
   const saverOn = !!useSaverShown();
   // using the window is using HubDeck: it ends a screensaver and keeps the next one from starting
@@ -150,7 +157,7 @@ export default function App() {
     if (m) setSelected({ module: m.id, kind: m.kind, index: Number(index ?? 0) } as ControlRef);
   }, [live.deck.modules, selected]);
   // module kinds the user has (attached and owned), so presets come adapted to them
-  const kinds = [...new Set([...live.deck.modules.filter((m) => m.kind !== "base").map((m) => m.kind), ...detachedKinds(live.deck.modules, saved)])];
+  const kinds = [...new Set([...all.deck.modules.filter((m) => m.kind !== "base").map((m) => m.kind), ...detachedKinds(all.deck.modules, saved)])];
 
   // "Build my deck step by step" (layout A): a page of its own
   const [builderOpen, setBuilderOpen] = useState(DEMO_PANEL === "builder");
@@ -163,8 +170,8 @@ export default function App() {
   const startGuide = () => {
     if (guideSeen()) return;
     // a key is picked so the inspector shows its editor with "What should it do?"
-    const keys = live.deck.modules.find((m) => m.kind === "keys");
-    if (keys) setSelected({ module: keys.id, kind: keys.kind, index: 0 } as ControlRef);
+    const keys = main.deck.modules.find((m) => m.kind === "keys");
+    if (keys) (setHub(1), setSelected({ module: keys.id, kind: keys.kind, index: 0 } as ControlRef));
     showInspector();
     setGuideOpen(true);
   };
@@ -234,9 +241,12 @@ export default function App() {
   // leaving arrange mode confirms every module as it is shown, touched or not
   const toggleArrange = () => {
     if (arranging) {
-      for (const p of placeModules(live.deck.modules, saved)) {
-        const key = placementKey(p.module);
-        if (key && p.source !== "user") save(key, { col: p.col, row: p.row, rotation: p.rotation });
+      // every hub's, not only the one shown: another may have been arranged before a switch
+      for (const h of hubs) {
+        for (const p of placeModules(hubView(all, h).deck.modules, saved)) {
+          const key = placementKey(p.module);
+          if (key && p.source !== "user") save(key, { col: p.col, row: p.row, rotation: p.rotation });
+        }
       }
     }
     setArranging(!arranging);
@@ -248,7 +258,7 @@ export default function App() {
   useEffect(() => {
     if (!arranging) {
       // LEDs back to the default effect; keys and dial are redrawn by the engine
-      live.deck.modules.filter((m) => m.kind === "knobs" || m.kind === "faders").forEach((m) => clearIdentify(m).catch(() => {}));
+      all.deck.modules.filter((m) => m.kind === "knobs" || m.kind === "faders").forEach((m) => clearIdentify(m).catch(() => {}));
       if ("__TAURI_INTERNALS__" in window) api.redraw().catch(() => {});
       return;
     }
@@ -263,6 +273,8 @@ export default function App() {
       // after the deck's drawing: the control's panel is heavy and the first move of a fader
       // waited for it (2026-10-15)
       startTransition(() => {
+        // a control of another hub: the window shows that hub
+        setHub(touched.hub ?? 1);
         setSelected(touched);
         setProfileOpen(false);
       });
@@ -288,7 +300,7 @@ export default function App() {
       <TopBar
         kinds={kinds}
         newRequest={newRequest}
-        live={live}
+        live={all}
         view={view}
         onOpenProfile={() => (setProfileOpen((o) => !o), setSettingsOpen(false), setGalleryOpen(false))}
         onOpenGallery={() => (setGalleryOpen(true), setSettingsOpen(false), setProfileOpen(false))}
@@ -300,7 +312,7 @@ export default function App() {
         onOpenGames={() => (setGamesOpen((o) => !o), setSettingsOpen(false))}
       />
       <Banner
-        live={live}
+        live={all}
         view={view}
         onOpenProfiles={showProfiles}
         onOpenConnections={() => (setSettingsSection("connections"), setSettingsOpen(true))}
@@ -308,7 +320,7 @@ export default function App() {
       {tourShown ? (
         <main className="workspace">
           <Tour
-            live={live}
+            live={main}
             view={view}
             saved={saved}
             onPlace={save}
@@ -321,7 +333,7 @@ export default function App() {
         </main>
       ) : builderOpen ? (
         <main className="workspace">
-          <Builder live={live} view={view} saved={saved} onPlace={save} onClose={() => setBuilderOpen(false)} />
+          <Builder live={main} view={view} saved={saved} onPlace={save} onClose={() => setBuilderOpen(false)} />
         </main>
       ) : pluginsOpen ? (
         <main className="workspace">
@@ -336,21 +348,34 @@ export default function App() {
         <main className="workspace">
           <DeckLook
             view={view}
-            keysModule={[...live.deck.modules].filter((m) => m.kind === "keys").sort((a, b) => (a.first ?? 0) - (b.first ?? 0))[0]?.id}
-            keysCount={Math.max(15, ...live.deck.modules.filter((m) => m.kind === "keys").map((m) => (m.first ?? 0) + 15))}
-            keysTurn={(placeModules(live.deck.modules, saved).find((p) => p.module.kind === "keys")?.rotation ?? 0) + live.deck.turn}
+            keysModule={[...main.deck.modules].filter((m) => m.kind === "keys").sort((a, b) => (a.first ?? 0) - (b.first ?? 0))[0]?.id}
+            keysCount={Math.max(15, ...main.deck.modules.filter((m) => m.kind === "keys").map((m) => (m.first ?? 0) + 15))}
+            keysTurn={(placeModules(main.deck.modules, saved).find((p) => p.module.kind === "keys")?.rotation ?? 0) + live.deck.turn}
             onClose={() => setLivingOpen(false)}
           />
         </main>
       ) : settingsOpen && !calibrating ? (
         <main className="workspace">
-          <SettingsPanel live={live} view={view} section={settingsSection} onSection={setSettingsSection} onClose={() => setSettingsOpen(false)} onCalibrate={() => (setCalibrating(true), setSettingsOpen(false))} onTour={() => (setTourOpen(true), setSettingsOpen(false))} onBuild={() => (setBuilderOpen(true), setSettingsOpen(false))} onBrowsePlugins={() => (setPluginsOpen(true), setSettingsOpen(false))} />
+          <SettingsPanel live={all} view={view} section={settingsSection} onSection={setSettingsSection} onClose={() => setSettingsOpen(false)} onCalibrate={() => (setCalibrating(true), setSettingsOpen(false))} onTour={() => (setTourOpen(true), setSettingsOpen(false))} onBuild={() => (setBuilderOpen(true), setSettingsOpen(false))} onBrowsePlugins={() => (setPluginsOpen(true), setSettingsOpen(false))} />
         </main>
       ) : (
       <main className={`workspace${arranging ? " is-arranging" : ""}`}>
         <LeftPanel view={view} tab={leftTab} onTab={(tab) => ((tabPicked.current = true), setLeftTab(tab))} onBuild={() => setBuilderOpen(true)} onTour={() => (setTourOpen(true), setSettingsOpen(false))} onNewProfile={() => setNewRequest((n) => n + 1)} onOpenProfile={() => (setProfileOpen(true), setSettingsOpen(false), setGalleryOpen(false), setForAppOpen(false))} />
         <section className="center">
           <div className="stage-bar">
+            {/* more than one hub: the one shown, edited and arranged */}
+            {hubs.length > 1 && (
+              <nav className="page-bar hub-bar row" aria-label={t("hubs.title")}>
+                <span className="label">{t("hubs.title")}</span>
+                <span className="seg">
+                  {hubs.map((h) => (
+                    <button key={h} className={`tab${h === hub ? " is-active" : ""}`} aria-pressed={h === hub} title={t("hubs.show", { n: h })} onClick={() => (setHub(h), setSelected(null))}>
+                      {h}
+                    </button>
+                  ))}
+                </span>
+              </nav>
+            )}
             {!arranging && live.deck.modules.some((m) => m.kind === "keys") && <PageBar view={view} />}
             <span className="spacer" />
             {/* a draft the assistant or the user put on the deck for a try: say so, and the way back */}
@@ -405,6 +430,7 @@ export default function App() {
             saved={saved}
             onPlace={save}
             arranging={arranging}
+            noShelf={hub > 1}
             onEdge={() => setEdgeOpen(true)}
             onLiving={() => (setSelected(null), setSaverOpen(false), setMusicOpen(false), setLivingOpen(true))}
             onSaver={() => (setSelected(null), setLivingOpen(false), setMusicOpen(false), setSaverOpen(true))}
@@ -472,7 +498,7 @@ export default function App() {
           ) : forAppOpen ? (
             <ForAppPanel view={view} kinds={kinds} onClose={() => setForAppOpen(false)} onMade={(id) => (setForAppOpen(false), setFresh(id), setSelected(null))} />
           ) : galleryOpen ? (
-            <GalleryPanel live={live} saved={saved} onClose={() => setGalleryOpen(false)} />
+            <GalleryPanel live={all} saved={saved} onClose={() => setGalleryOpen(false)} />
           ) : gamesOpen ? (
             <GamesPanel view={view} onClose={() => setGamesOpen(false)} />
           ) : (

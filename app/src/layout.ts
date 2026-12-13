@@ -39,7 +39,12 @@ export interface Placed extends Placement {
   known: boolean;
 }
 
-export const placementKey = (m: ModuleInfo) => (m.slot ? `${m.kind}@${m.slot}` : null);
+/** The slot table's key of a module: its kind and slot inside its base. */
+const slotKey = (m: ModuleInfo) => (m.slot ? `${m.kind}@${m.slot}` : null);
+/** The key the user's arrangement of a module is kept by. Each hub is arranged on its own: hub 1
+ * keeps the keys from before multi-hub, another hub's have it in front (`h2/keys@1-1-1`; the same
+ * key as mod.rs `content_rotation`). */
+export const placementKey = (m: ModuleInfo) => (m.slot ? `${(m.hub ?? 1) > 1 ? `h${m.hub}/` : ""}${m.kind}@${m.slot}` : null);
 
 export function rotatedSize(kind: ModuleKind, rotation: Rotation): [number, number] {
   const [c, r] = FOOTPRINT[kind];
@@ -84,7 +89,7 @@ export function placeModules(modules: ModuleInfo[], saved: Record<string, Placem
   for (const m of withUser) {
     const key = placementKey(m);
     const user = key ? saved[key] : undefined;
-    const table = key ? SLOT_TABLE[key] : undefined;
+    const table = SLOT_TABLE[slotKey(m) ?? ""];
     const p = user ?? table;
     if (!p || (!user && taken(p.col, p.row, ...rotatedSize(m.kind, p.rotation as Rotation)))) {
       pending.push(m);

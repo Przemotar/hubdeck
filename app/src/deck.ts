@@ -16,6 +16,9 @@ export interface ModuleInfo {
   /** The number of its first control: a second knobs, faders or rollers module goes on from the
    * first's (`knobs.3`); keys, the dial and the base 0. Missing in old snapshots = 0. */
   first?: number;
+  /** The hub (base) it hangs from: 1 for the first base ever seen, 2 on for the next ones (their
+   * controls are `h2/keys.4`). Missing in old snapshots = 1. */
+  hub?: number;
 }
 
 export interface DeckSnapshot {
@@ -48,6 +51,8 @@ export interface ControlRef {
   module: string;
   kind: ModuleKind;
   index: number;
+  /** The module's hub; missing = 1. */
+  hub?: number;
 }
 
 /** Live values shown in the mirror. Counters for endless controls are local, they start at 0. */
@@ -73,6 +78,19 @@ const empty: LiveState = {
 
 export const controlKey = (module: string, index: number) => `${module}#${index}`;
 
+/** The hub numbers of the attached modules, in order; `[1]` with one hub or none. */
+export function hubsOf(modules: ModuleInfo[]): number[] {
+  const hubs = [...new Set(modules.map((m) => m.hub ?? 1))].sort((a, b) => a - b);
+  return hubs.length ? hubs : [1];
+}
+
+/** The deck as one hub's: only that hub's modules (the window shows and arranges one hub at a
+ * time). The same object when every module is on that hub. */
+export function hubView(state: LiveState, hub: number): LiveState {
+  const modules = state.deck.modules.filter((m) => (m.hub ?? 1) === hub);
+  return modules.length === state.deck.modules.length ? state : { ...state, deck: { ...state.deck, modules } };
+}
+
 function kindOf(state: LiveState, module: string): ModuleKind {
   return state.deck.modules.find((m) => m.id === module)?.kind ?? (module.split(":")[0] as ModuleKind);
 }
@@ -81,7 +99,9 @@ function kindOf(state: LiveState, module: string): ModuleKind {
  * of times a second and a new object each time re-selected it in the window (2026-10-15). */
 function touched(state: LiveState, module: string, kind: ControlRef["kind"], index: number): ControlRef {
   const t = state.lastTouched;
-  return t && t.module === module && t.kind === kind && t.index === index ? t : { module, kind, index };
+  if (t && t.module === module && t.kind === kind && t.index === index) return t;
+  const hub = state.deck.modules.find((m) => m.id === module)?.hub;
+  return hub && hub > 1 ? { module, kind, index, hub } : { module, kind, index };
 }
 
 function reduce(state: LiveState, ev: DeckEvent): LiveState {

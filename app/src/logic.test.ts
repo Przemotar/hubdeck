@@ -2,12 +2,40 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { controlId, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
-import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, rotatedSize } from "./layout";
+import { controlId, splitHub, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
+import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, placementKey, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
-import type { ModuleInfo } from "./deck";
+import { hubsOf, hubView, type LiveState, type ModuleInfo } from "./deck";
 
 const mod = (kind: ModuleInfo["kind"], slot: string | null): ModuleInfo => ({ id: `${kind}:x`, kind, serial: "x", firmware: null, slot });
+
+describe("more than one hub", () => {
+  const a = [mod("base", "1-4-4"), mod("keys", "1-1-1")];
+  const b = [mod("base", "1-4-4"), mod("keys", "1-1-1"), mod("faders", "4-2")].map((m) => ({ ...m, id: `${m.id}2`, hub: 2 }));
+  const live = { deck: { modules: [...b, ...a] } } as LiveState;
+
+  it("shows one hub at a time", () => {
+    expect(hubsOf(live.deck.modules)).toEqual([1, 2]);
+    expect(hubsOf([])).toEqual([1]);
+    expect(hubView(live, 2).deck.modules).toEqual(b);
+    expect(hubView(live, 1).deck.modules).toEqual(a);
+    // one hub: the very same state, nothing draws again
+    const one = { deck: { modules: a } } as LiveState;
+    expect(hubView(one, 1)).toBe(one);
+  });
+
+  it("arranges each hub on its own", () => {
+    expect(placementKey(a[1])).toBe("keys@1-1-1");
+    expect(placementKey(b[1])).toBe("h2/keys@1-1-1");
+    // hub 1's arrangement does not move hub 2's keys; the slot table still places them
+    const saved = { "keys@1-1-1": { col: 0, row: 3, rotation: 0 as const } };
+    expect(placeModules(a, saved)[0]).toMatchObject({ row: 3, source: "user" });
+    expect(placeModules(b, saved)[0].source).toBe("table");
+    expect(placeModules(b, { "h2/keys@1-1-1": { col: 0, row: 2, rotation: 180 } })[0]).toMatchObject({ row: 2, rotation: 180, source: "user" });
+    // hub 2's entries are not hub 1's owned modules
+    expect(detachedKinds([], { "h2/faders@4-2": { col: 0, row: 0, rotation: 0 } })).toEqual([]);
+  });
+});
 
 describe("control ids (mirror profile::control_id and Gesture::suffix)", () => {
   it("adds the page only to keys and the gesture as a suffix", () => {
@@ -16,6 +44,14 @@ describe("control ids (mirror profile::control_id and Gesture::suffix)", () => {
     expect(controlId("dial", 0, "p1")).toBe("dial");
     expect(controlId("knobs", 1, "p1", "hold")).toBe("knobs.1:hold");
     expect(controlId("keys", 2, "p1", "double")).toBe("p1/keys.2:double");
+    // another hub (multi-hub): its hub in front of all the rest, as deck.rs and profile.rs make it
+    expect(controlId("keys", 4, null, "tap", 2)).toBe("h2/keys.4");
+    expect(controlId("keys", 4, "p1", "hold", 2)).toBe("h2/p1/keys.4:hold");
+    expect(controlId("dial", 0, "p1", "tap", 3)).toBe("h3/dial");
+    expect(controlId("keys", 4, null, "tap", 1)).toBe("keys.4");
+    expect(splitHub("h2/p1/keys.4")).toEqual([2, "p1/keys.4"]);
+    expect(splitHub("p1/keys.4")).toEqual([1, "p1/keys.4"]);
+    expect(splitHub("h1/keys.4")).toEqual([1, "h1/keys.4"]);
   });
 
   it("knows which controls press and which actions have a state", () => {

@@ -1382,11 +1382,21 @@ export function pageReachable(profile: { pages?: { id: string }[]; controls: Rec
   return onPage(order[at - 1], "core.nextPage") || (at + 1 < order.length && onPage(order[at + 1], "core.previousPage"));
 }
 
-export function controlId(kind: ModuleKind, index: number, page: string | null = null, gesture: Gesture = "tap") {
-  // the first dial is `dial`; a second one `dial.1` (deck.rs `dial_id`)
+/** A control's id in a profile. Hub 1 keeps the ids from before multi-hub (`keys.4`, `dial`);
+ * another hub's has its hub in front of all the rest (`h2/keys.4`, `h2/<page>/keys.4:hold`), as
+ * deck.rs `control_id` and profile.rs `control_id` make it. */
+export function controlId(kind: ModuleKind, index: number, page: string | null = null, gesture: Gesture = "tap", hub = 1) {
+  // the first dial is `dial`; a second one `dial.1`
   const base = kind === "dial" ? (index ? `dial.${index}` : "dial") : `${kind}.${index}`;
   const paged = page && kind === "keys" ? `${page}/${base}` : base;
-  return gesture === "tap" ? paged : `${paged}:${gesture}`;
+  const onHub = hub > 1 ? `h${hub}/${paged}` : paged;
+  return gesture === "tap" ? onHub : `${onHub}:${gesture}`;
+}
+
+/** The hub a control id names and the rest: `h2/keys.4` -> [2, "keys.4"], `keys.4` -> [1, "keys.4"]. */
+export function splitHub(id: string): [number, string] {
+  const m = /^h(\d+)\/(.*)$/.exec(id);
+  return m && Number(m[1]) > 1 ? [Number(m[1]), m[2]] : [1, id];
 }
 
 /** Controls that can be pressed, and so have hold and double press gestures. */

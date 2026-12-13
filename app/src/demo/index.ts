@@ -4,6 +4,7 @@
 // and the owner's modules, so the UI can be designed and screenshotted without hardware.
 // `&touch=keys.1` (or dial, knobs.0...) presses that control once after start, which selects it.
 // `&lang=pl`: the window in Polish.
+// `&hubs=2`: a second hub (keys and faders), for the hub switcher.
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { DeckSnapshot } from "../deck";
@@ -85,6 +86,13 @@ const deck: DeckSnapshot = {
           { id: "dial:DEMO-DIAL", kind: "dial" as const, serial: "MHDD01DEMO0001", firmware: "01.00.04.00", slot: "1-3-4" },
           { id: "knobs:DEMO-KNOBS", kind: "knobs" as const, serial: "MHKB03DEMO0001", firmware: "01.00.05.00", slot: "1-4-3" },
         ]),
+    ...(demoParam("hubs") === "2"
+      ? [
+          { id: "base:DEMO-BASE2", kind: "base" as const, serial: "MHBS00DEMO0002", firmware: "01.00.02.00", slot: "1-4-4", hub: 2 },
+          { id: "keys:DEMO-KEYS2", kind: "keys" as const, serial: "MHKD15DEMO0002", firmware: "02.00.01.00", slot: "1-1-3", hub: 2 },
+          { id: "faders:DEMO-FADERS2", kind: "faders" as const, serial: "MHFD05DEMO0002", firmware: "01.00.05.00", slot: "4-2", hub: 2 },
+        ]
+      : []),
   ],
   orientation: "horizontal",
   turn: 270,

@@ -73,6 +73,8 @@
 "settings.title": "設定",
 "settings.advanced": "詳細",
 "settings.calibrateHelp": "キーの画像がずれて見える場合は、キーの窓に合わせて調整します。",
+"hubs.title": "ハブ",
+"hubs.show": "ハブ {n} を表示: そのモジュール、アクション、配置。",
 "stage.editLayout": "配置を編集",
 "stage.doneLayout": "完了",
 "stage.editLayoutHelp": "図が机の上と違う場合は、モジュールを動かしたり回したりします。",
