@@ -2,7 +2,7 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { controlId, splitHub, hubsShowing, moveHub, seenFrom, shownOn, type EngineState, type Profile, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
+import { controlId, splitHub, hubsShowing, moveHub, moveOldHubIds, oldHubMoves, seenFrom, shownOn, type EngineState, type Profile, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
 import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, placementKey, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
 import { hubName, hubsOf, hubView, type LiveState, type ModuleInfo } from "./deck";
@@ -60,6 +60,32 @@ describe("more than one hub", () => {
     // nothing of that hub, or the same hub: the same profile
     expect(moveHub(p, 4, 2)).toBe(p);
     expect(moveHub(p, 2, 2)).toBe(p);
+  });
+
+  it("offers to move hub B's controls from before multi-hub to its own ids", () => {
+    const b = { action: "core.hotkey" } as Profile["controls"][string];
+    // the owner's hubs: hub B's keys were keys.15 .. keys.29, its faders faders.5 .. faders.9
+    const modules: ModuleInfo[] = [
+      { ...mod("keys", "1-1-1"), id: "keys:KA", hub: 1, first: 0 },
+      { ...mod("faders", "2-3"), id: "faders:FA", hub: 1, first: 0 },
+      { ...mod("keys", "1-1-3"), id: "keys:KB", hub: 2, first: 0, wasFirst: 15 },
+      { ...mod("faders", "4-2"), id: "faders:FB", hub: 2, first: 0, wasFirst: 5 },
+    ];
+    const controls = { "keys.3": b, "keys.15": b, "keys.29:hold": b, "keys.30": b, "tools/keys.16": b, "faders.5": b, "faders.4": b, "knobs.3": b, "dial.1": b, "h2/keys.1": { ...b, action: "kept" }, "keys.16": b };
+    const p = { id: "p", name: "p", version: 1, apps: [], controls } as Profile;
+    const moves = oldHubMoves(p, modules);
+    expect(moves).toEqual({ "keys.15": "h2/keys.0", "keys.29:hold": "h2/keys.14:hold", "tools/keys.16": "h2/tools/keys.1", "faders.5": "h2/faders.0" });
+    const moved = moveOldHubIds(p, moves);
+    // an h2/ control already there is never overwritten: keys.16 stays where it was
+    expect(moved.controls["h2/keys.1"].action).toBe("kept");
+    expect(Object.keys(moved.controls).sort()).toEqual(["dial.1", "faders.4", "h2/faders.0", "h2/keys.0", "h2/keys.1", "h2/keys.14:hold", "h2/tools/keys.1", "keys.16", "keys.3", "keys.30", "knobs.3"]);
+    // a hub-2 dial that was dial.1
+    expect(oldHubMoves(p, [{ ...mod("dial", "1-4-3"), hub: 2, first: 0, wasFirst: 1 }])).toEqual({ "dial.1": "h2/dial" });
+    // no wasFirst (hub 1 really has a second keys module, or never numbered): nothing
+    expect(oldHubMoves(p, modules.map((m) => ({ ...m, wasFirst: undefined })))).toEqual({});
+    // a profile bound to hub 1 only keeps its ids
+    expect(oldHubMoves({ ...p, hubs: [1] }, modules)).toEqual({});
+    expect(moveOldHubIds(p, {})).toBe(p);
   });
 
   it("arranges each hub on its own", () => {

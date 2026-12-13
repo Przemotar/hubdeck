@@ -2,7 +2,7 @@ import type { LanguagePack } from "./i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { ModuleKind } from "./deck";
+import type { ModuleInfo, ModuleKind } from "./deck";
 import { actionName, t, type Key } from "./i18n";
 
 /** Mirrors src-tauri/src/engine/profile.rs. */
@@ -1029,6 +1029,39 @@ export function moveHub(profile: Profile, from: number, to: number): Profile {
   return { ...profile, controls: Object.fromEntries([...kept, ...moved.map(([id, b]) => [there(id), b] as const)]) };
 }
 
+/** Controls on one module of each kind (mh-protocol `ModuleKind::control_count`). */
+const CONTROLS_ON: Partial<Record<ModuleKind, number>> = { keys: 15, faders: 5, knobs: 3, rollers: 2, dial: 1 };
+
+/** Controls a profile still holds under the ids another hub's modules had before multi-hub, when
+ * the hubs were one deck (`keys.15` .. `keys.29` for hub B's keys, `faders.5` ..), each with the
+ * id that module's control has now (`h2/keys.0` ..): old id -> new id. From `wasFirst`, which the
+ * deck sets only while no hub-1 module holds those numbers. Pages and gestures come along
+ * (`tools/keys.16:hold` -> `h2/tools/keys.1:hold`); a control already at the new id is never
+ * overwritten (that old one stays), nor are controls moved to a hub the profile is not bound to. */
+export function oldHubMoves(profile: Profile, modules: ModuleInfo[]): Record<string, string> {
+  const from = modules.filter((m) => (m.hub ?? 1) > 1 && m.wasFirst != null && CONTROLS_ON[m.kind]);
+  const moves: Record<string, string> = {};
+  if (!from.length) return moves;
+  for (const id of Object.keys(profile.controls)) {
+    if (splitHub(id)[0] !== 1) continue;
+    const c = /^(?:([^/]+)\/)?(keys|faders|knobs|rollers|dial)(?:\.(\d+))?(?::(hold|double))?$/.exec(id);
+    if (!c) continue;
+    const [, page, kind, n, gesture] = c;
+    const index = Number(n ?? 0);
+    const m = from.find((x) => x.kind === kind && index >= x.wasFirst! && index < x.wasFirst! + CONTROLS_ON[x.kind]!);
+    if (!m || (page && kind !== "keys") || (profile.hubs?.length && !profile.hubs.includes(m.hub!))) continue;
+    const to = controlId(m.kind, (m.first ?? 0) + index - m.wasFirst!, page ?? null, (gesture as Gesture) ?? "tap", m.hub);
+    if (!(to in profile.controls)) moves[id] = to;
+  }
+  return moves;
+}
+
+/** The profile with `moves` (`oldHubMoves`) made. */
+export function moveOldHubIds(profile: Profile, moves: Record<string, string>): Profile {
+  if (!Object.keys(moves).length) return profile;
+  return { ...profile, controls: Object.fromEntries(Object.entries(profile.controls).map(([id, b]) => [moves[id] ?? id, b] as const)) };
+}
+
 export interface GameSummary {
   id: string;
   name: string;
@@ -1693,7 +1726,7 @@ export const api = {
   openLink: (url: string) => invoke("open_link", { url }),
   games: () => invoke<GameSummary[]>("games_list"),
   backups: () => invoke<{ id: string; when: string; reason: string; profiles: number }[]>("backups_list"),
-  backupNow: () => invoke<string>("backup_now"),
+  backupNow: (reason?: "before hub move") => invoke<string>("backup_now", { reason: reason ?? null }),
   profilesDir: () => invoke<[string, boolean]>("profiles_dir_get"),
   setProfilesDir: (dir: string | null) => invoke("profiles_dir_set", { dir }),
   screens: () => invoke<Screens>("screens_get"),

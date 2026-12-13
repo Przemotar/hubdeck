@@ -19,6 +19,9 @@ export interface ModuleInfo {
   /** The hub (base) it hangs from: 1 for the first base ever seen, 2 on for the next ones (their
    * controls are `h2/keys.4`). Missing in old snapshots = 1. */
   hub?: number;
+  /** On hub 2 on: its first control number from before multi-hub, when its controls were hub 1's
+   * (`keys.15`); only while no hub-1 module holds those numbers (`oldHubMoves`). */
+  wasFirst?: number;
 }
 
 export interface DeckSnapshot {

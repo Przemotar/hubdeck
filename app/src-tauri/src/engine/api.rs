@@ -1067,7 +1067,7 @@ mod tests {
     #[test]
     fn the_assistant_reads_hub_names_beside_their_prefix() {
         use crate::deck::{DeckSnapshot, HubInfo, ModuleInfo};
-        let m = |kind: &'static str, hub: u16| ModuleInfo { id: format!("{kind}:{hub}"), kind, serial: hub.to_string(), firmware: None, slot: None, port_path: None, first: 0, hub };
+        let m = |kind: &'static str, hub: u16| ModuleInfo { id: format!("{kind}:{hub}"), kind, serial: hub.to_string(), firmware: None, slot: None, port_path: None, first: 0, hub, was_first: None };
         let mut snapshot = DeckSnapshot { modules: vec![m("keys", 1)], ..Default::default() };
         assert_eq!(other_hubs_text(&snapshot), "", "one hub: nothing about hubs");
         snapshot.modules.push(m("keys", 2));

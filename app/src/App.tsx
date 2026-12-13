@@ -8,9 +8,10 @@ import "@fontsource/ibm-plex-sans/600.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "./styles.css";
 import "./theme";
-import { hubName, hubsOf, hubView, useDeck, type ControlRef } from "./deck";
+import { hubName, hubsOf, hubView, useDeck, type ControlRef, type ModuleInfo } from "./deck";
 import type { LeftTab } from "./components/Panels";
-import { api, PICKED_EVENT, saverEnd, triedPresets, useEngine, useSaverShown } from "./engine";
+import { api, moveOldHubIds, oldHubMoves, PICKED_EVENT, saverEnd, splitHub, triedPresets, useEngine, useSaverShown, type ProfileSummary } from "./engine";
+import { askInWindow, told } from "./confirm";
 import { DeckView } from "./components/DeckView";
 import { Inspector } from "./components/Inspector";
 import type { SettingsSection } from "./components/Panels";
@@ -69,6 +70,7 @@ export default function App() {
     window.addEventListener(PICKED_EVENT, picked);
     return () => window.removeEventListener(PICKED_EVENT, picked);
   }, [view.state?.profiles, hubs.join(), hub]);
+  useOldHubIds(all.deck.modules, view.state?.profiles, view.hubLabel);
   const saverOn = !!useSaverShown();
   // using the window is using HubDeck: it ends a screensaver and keeps the next one from starting
   // (owner, 2026-10-30: the deck's screensaver ran on while he worked in the window, and Deck look
@@ -519,4 +521,56 @@ export default function App() {
       )}
     </div>
   );
+}
+
+/** Profiles already asked about moving hub B's controls from before multi-hub (`useOldHubIds`). */
+const OLD_IDS_ASKED = "hubdeck.oldHubIdsAsked";
+
+/** Before multi-hub, hub B's controls were hub 1's next numbers (`keys.15` ..); now they are its own
+ * (`h2/keys.0` ..), and profiles still hold them under the old ids, shown nowhere (issue #7). Each
+ * profile that does is asked about once: yes makes a backup (once), then moves them (`oldHubMoves`:
+ * never over a control the new id has, never while hub 1 really has a second module of the kind). */
+function useOldHubIds(modules: ModuleInfo[], profiles: ProfileSummary[] | undefined, label: (hub: number) => string) {
+  const busy = useRef(false);
+  const latest = useRef(modules);
+  latest.current = modules;
+  const olds = modules
+    .filter((m) => m.wasFirst != null)
+    .map((m) => `${m.id}@${m.wasFirst}`)
+    .join();
+  const ids = (profiles ?? []).filter((p) => !p.draft).map((p) => p.id);
+  useEffect(() => {
+    if (!olds || !ids.length || busy.current) return;
+    busy.current = true;
+    (async () => {
+      const asked = (): string[] => JSON.parse(localStorage.getItem(OLD_IDS_ASKED) ?? "[]");
+      const done = (id: string) => localStorage.setItem(OLD_IDS_ASKED, JSON.stringify([...asked().filter((a) => a !== id), id].slice(-200)));
+      let backedUp = false;
+      for (const id of ids) {
+        if (asked().includes(id)) continue;
+        const p = await api.profile(id).catch(() => null);
+        const moves = p ? oldHubMoves(p, latest.current) : {};
+        const pairs = Object.entries(moves);
+        if (!p || !pairs.length) continue;
+        const hubs = [...new Set(pairs.map(([, to]) => splitHub(to)[0]))].map(label).join(", ");
+        const yes = await askInWindow({
+          title: t("hubs.oldIds", { name: p.name, hubs }),
+          body: t("hubs.oldIdsBody", { count: pairs.length }),
+          details: pairs.slice(0, 6).map(([from, to]) => `${from} → ${to}`).concat(pairs.length > 6 ? ["…"] : []),
+          ok: t("hubs.oldIdsOk"),
+          cancel: t("hubs.oldIdsNo"),
+        });
+        if (yes) {
+          if (!backedUp) await api.backupNow("before hub move");
+          backedUp = true;
+          // read again: it may have changed while the question was open
+          const now = await api.profile(id);
+          await api.saveProfile(moveOldHubIds(now, oldHubMoves(now, latest.current)));
+        }
+        done(id);
+      }
+    })()
+      .catch((e) => told(t("hubs.oldIdsFailed"), String(e)))
+      .finally(() => (busy.current = false));
+  }, [olds, ids.join()]);
 }

@@ -3296,7 +3296,7 @@ function Backups() {
   useEffect(() => {
     load();
   }, []);
-  const reasons: Record<string, string> = { daily: t("backups.daily"), "before import": t("backups.beforeImport"), "before delete": t("backups.beforeDelete"), "before restore": t("backups.beforeRestore"), "by hand": t("backups.byHand") };
+  const reasons: Record<string, string> = { daily: t("backups.daily"), "before import": t("backups.beforeImport"), "before delete": t("backups.beforeDelete"), "before restore": t("backups.beforeRestore"), "by hand": t("backups.byHand"), "before hub move": t("backups.beforeHubMove") };
   return (
     <section className="sec">
       <div className="sec-head">

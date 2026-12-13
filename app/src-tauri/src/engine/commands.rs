@@ -592,9 +592,12 @@ pub fn backups_list(engine: State<'_, Engine>) -> Vec<super::backup::BackupInfo>
     super::backup::list(engine.data_dir())
 }
 
+/// Make a backup now: by hand, or `reason` "before hub move" (the window moves hub B's controls
+/// from before multi-hub to `h2/...`).
 #[tauri::command]
-pub fn backup_now(engine: State<'_, Engine>) -> Res<String> {
-    super::backup::create(engine.data_dir(), "by hand").map_err(io)
+pub fn backup_now(engine: State<'_, Engine>, reason: Option<String>) -> Res<String> {
+    let reason = if reason.as_deref() == Some("before hub move") { "before hub move" } else { "by hand" };
+    super::backup::create(engine.data_dir(), reason).map_err(io)
 }
 
 /// Put a backup back (the current state is backed up first) and reload the profiles.

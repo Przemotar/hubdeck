@@ -38,6 +38,12 @@ pub struct ModuleInfo {
     /// The hub (base) it hangs from: 1 for the first base ever seen, kept by the base's serial in
     /// `hub-numbers.json`. Modules of hub 1 keep the control ids they had before multi-hub.
     pub hub: u16,
+    /// For a module on hub 2 on: the number of its first control from before multi-hub, when hubs
+    /// were one deck and its controls were hub 1's (`keys.15` .. `keys.29`). Set only while no
+    /// hub-1 module of its kind holds those numbers; the window offers once per profile to move
+    /// those controls to the module's own ids (`h2/keys.0` ..; [`old_first`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was_first: Option<u16>,
 }
 
 /// Kinds whose second module gets controls of its own: every kind with controls (the base has none).
@@ -256,6 +262,25 @@ fn remembered_key(hub: u16, id: &str) -> String {
     on_hub(hub, id)
 }
 
+/// The first control number module `m`, now on hub `hub`, had before multi-hub (see
+/// [`ModuleInfo::was_first`]): its group remembered under its hub-1 key (`keys:SERIAL`), when
+/// `hub` is 2 or more and no hub-1 module holds that group: none attached (`hub_1`, with their
+/// first numbers) and none remembered that is not on another hub now (a remembered module with
+/// no `h<n>/` entry of its own is still hub 1's, even when it is not plugged in).
+fn old_first<'a>(m: &ModuleInfo, hub: u16, remembered: &BTreeMap<String, u16>, mut hub_1: impl Iterator<Item = (&'a ModuleInfo, u16)>) -> Option<u16> {
+    if hub < 2 || !OWN_CONTROLS.iter().any(|k| k.name() == m.kind) {
+        return None;
+    }
+    let g = *remembered.get(&m.id)?;
+    let first = first_of(m.kind, g);
+    if hub_1.any(|(o, f)| o.kind == m.kind && o.id != m.id && f == first) {
+        return None;
+    }
+    let moved = |id: &str| remembered.keys().any(|k| split_hub(k).0 > 1 && split_hub(k).1 == id);
+    let held = remembered.iter().any(|(k, og)| *og == g && k != &m.id && split_hub(k).0 == 1 && k.split_once(':').is_some_and(|(kind, _)| kind == m.kind) && !moved(k));
+    (!held).then_some(first)
+}
+
 /// UI event on hub `hub` -> (control id, engine input), e.g. ("keys.4", Press(true)).
 fn engine_input(ev: &UiEvent, hub: u16) -> Option<(String, InputEvent)> {
     let id = |kind: &str, index: &u8| control_id(hub, kind, u16::from(*index));
@@ -418,7 +443,9 @@ impl Inner {
                     (Some(p), Some(b)) => mh_device::location::slot_in_base(p, b),
                     _ => None,
                 };
-                ModuleInfo { slot, first: self.first(&m.id), hub: self.hub(&m.id), ..m.clone() }
+                let hub = self.hub(&m.id);
+                let was_first = old_first(m, hub, &self.remembered, self.modules.values().filter(|o| self.hub(&o.id) == 1).map(|o| (o, self.first(&o.id))));
+                ModuleInfo { slot, first: self.first(&m.id), hub, was_first, ..m.clone() }
             })
             .collect();
         DeckSnapshot {
@@ -646,7 +673,7 @@ impl Deck {
             for (i, (kind, path)) in modules.into_iter().enumerate() {
                 let serial = format!("VIRTUAL{i}");
                 let id = format!("{}:{serial}", kind.name());
-                inner.modules.insert(id.clone(), ModuleInfo { id, kind: kind.name(), serial, firmware: None, slot: None, port_path: Some(path), first: 0, hub: 1 });
+                inner.modules.insert(id.clone(), ModuleInfo { id, kind: kind.name(), serial, firmware: None, slot: None, port_path: Some(path), first: 0, hub: 1, was_first: None });
             }
             inner.renumber();
             inner.orientations.insert(String::new(), "horizontal");
@@ -847,7 +874,7 @@ impl Deck {
             self.lock().orientations.insert(module_key(id), orientation_name(o));
         }
         crate::module_check::note(&module_key(id), "attached", firmware.as_deref().map(|f| format!("firmware {f}")).unwrap_or_else(|| "no firmware answer".into()));
-        let info = ModuleInfo { id: module_key(id), kind: id.kind.name(), serial: id.serial.clone(), firmware, slot: None, port_path: m.port_path.clone(), first: 0, hub: 1 };
+        let info = ModuleInfo { id: module_key(id), kind: id.kind.name(), serial: id.serial.clone(), firmware, slot: None, port_path: m.port_path.clone(), first: 0, hub: 1, was_first: None };
         let mut inner = self.lock();
         inner.unresponsive.remove(id.kind.name());
         inner.modules.insert(info.id.clone(), info);
@@ -864,7 +891,7 @@ impl Deck {
 #[cfg(test)]
 mod tests {
     fn module(kind: ModuleKind, serial: &str, path: &[u8]) -> ModuleInfo {
-        ModuleInfo { id: format!("{}:{serial}", kind.name()), kind: kind.name(), serial: serial.into(), firmware: None, slot: None, port_path: Some(path.to_vec()), first: 0, hub: 1 }
+        ModuleInfo { id: format!("{}:{serial}", kind.name()), kind: kind.name(), serial: serial.into(), firmware: None, slot: None, port_path: Some(path.to_vec()), first: 0, hub: 1, was_first: None }
     }
 
     #[test]
@@ -1043,6 +1070,53 @@ mod tests {
         inner.renumber();
         assert_eq!(inner.hub("knobs:NX"), 1);
         assert!(!inner.remembered.contains_key("knobs:NX"));
+    }
+
+    #[test]
+    fn hub_2_modules_tell_their_numbers_from_before_multi_hub() {
+        // the owner's two hubs: before multi-hub, hub B's keys were keys.15 .. keys.29 and its
+        // faders faders.5 .. faders.9 (issue #7); now they are h2/keys.0 .., h2/faders.0 ..
+        let a = module(ModuleKind::Base, "600815", &[2, 1, 1, 4, 4]);
+        let b = module(ModuleKind::Base, "600614", &[1, 5, 3, 1, 4, 4]);
+        let ka = module(ModuleKind::Keys, "KA", &[2, 1, 1, 1, 1]);
+        let fa = module(ModuleKind::Faders, "FA", &[2, 1, 2, 3]);
+        let kb = module(ModuleKind::Keys, "KB", &[1, 5, 3, 1, 1, 3]);
+        let fb = module(ModuleKind::Faders, "FB", &[1, 5, 3, 4, 2]);
+        let rb = module(ModuleKind::Rollers, "RB", &[1, 5, 3, 4, 4]);
+        let old = BTreeMap::from([("keys:KA".into(), 0), ("keys:KB".into(), 1), ("faders:FA".into(), 0), ("faders:FB".into(), 1)]);
+        let mut inner = Inner { remembered: old.clone(), ..Inner::default() };
+        for m in [&a, &b, &ka, &fa, &kb, &fb, &rb] {
+            inner.modules.insert(m.id.clone(), m.clone());
+        }
+        inner.renumber();
+        let was = |inner: &Inner| -> BTreeMap<String, Option<u16>> { inner.snapshot().modules.into_iter().map(|m| (m.id, m.was_first)).collect() };
+        let w = was(&inner);
+        assert_eq!((w["keys:KB"], w["faders:FB"]), (Some(15), Some(5)));
+        // hub 1's own modules, and a module never numbered before (rollers), have none
+        assert_eq!((w["keys:KA"], w["faders:FA"], w["rollers:RB"], w["base:600614"]), (None, None, None, None));
+        // hub 1 really has a second keys module (keys.15 .. are its): nothing for hub B's keys,
+        // whether that module is attached or only remembered
+        let ka2 = module(ModuleKind::Keys, "KA2", &[2, 1, 1, 2, 3]);
+        let mut remembered = old.clone();
+        remembered.insert("keys:KA2".into(), 1);
+        remembered.insert("keys:KB".into(), 2);
+        let mut two = Inner { remembered: remembered.clone(), ..Inner::default() };
+        for m in [&a, &b, &ka, &ka2, &kb] {
+            two.modules.insert(m.id.clone(), m.clone());
+        }
+        two.renumber();
+        assert_eq!(two.first("keys:KA2"), 15);
+        assert_eq!(was(&two)["keys:KB"], Some(30), "keys.30 .. are hub B's, no hub-1 module holds them");
+        remembered.insert("keys:KB".into(), 1);
+        let mut held = Inner { remembered, ..Inner::default() };
+        for m in [&a, &b, &ka, &kb] {
+            held.modules.insert(m.id.clone(), m.clone());
+        }
+        held.renumber();
+        assert_eq!(was(&held)["keys:KB"], None, "keys.15 .. belong to KA2, unplugged");
+        // a remembered module that went to another hub itself does not hold its old numbers
+        held.remembered.insert("h3/keys:KA2".into(), 0);
+        assert_eq!(was(&held)["keys:KB"], Some(15));
     }
 
     #[test]
