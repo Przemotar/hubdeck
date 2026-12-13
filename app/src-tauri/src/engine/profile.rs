@@ -290,6 +290,31 @@ pub struct Profile {
     /// holds `h2/...` control ids.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hubs: Vec<u16>,
+    /// The base edge light of single hubs (multi-hub), by hub number: a hub listed shows its own
+    /// edge, every other hub the profile's (`edge`, `edge_effect`, `edge_speed`). See [`Profile::edge_on`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hub_edges: BTreeMap<u16, HubEdge>,
+}
+
+/// One hub's base edge light in a profile ([`Profile::hub_edges`]), as the profile's own: a color
+/// (None = the base's rainbow), an effect (None = static) and its speed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HubEdge {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_speed: Option<u8>,
+}
+
+/// The edge light a hub shows of a profile ([`Profile::edge_on`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Edge<'a> {
+    pub color: Option<&'a str>,
+    pub effect: Option<&'a str>,
+    pub speed: Option<u8>,
 }
 
 /// A profile's own screensaver (`saver.rs`).
@@ -471,6 +496,15 @@ impl Profile {
             switch_in: None,
             saver: None,
             hubs: Vec::new(),
+            hub_edges: BTreeMap::new(),
+        }
+    }
+
+    /// The base edge light hub `hub` shows of this profile: its own (`hub_edges`), else the profile's.
+    pub fn edge_on(&self, hub: u16) -> Edge<'_> {
+        match self.hub_edges.get(&hub.max(1)) {
+            Some(e) => Edge { color: e.edge.as_deref(), effect: e.edge_effect.as_deref(), speed: e.edge_speed },
+            None => Edge { color: self.edge.as_deref(), effect: self.edge_effect.as_deref(), speed: self.edge_speed },
         }
     }
 

@@ -59,7 +59,7 @@ export default function App() {
   const main = useMemo(() => hubView(all, 1), [all]);
   // the profile and page the hub in view shows (a profile bound to some hubs shows on those only)
   const engine = useEngine(hub);
-  const view = useMemo(() => ({ ...engine, hubs, hubLabel: (h: number) => hubName(all.deck, h) ?? String(h) }), [engine.state, engine.profile, engine.catalog, engine.icons, engine.error, hubs.join(), all.deck.hubs]);
+  const view = useMemo(() => ({ ...engine, hubs, hubLabel: (h: number) => hubName(all.deck, h) ?? String(h) }), [engine.state, engine.profile, engine.catalog, engine.icons, engine.error, engine.hub, hubs.join(), all.deck.hubs]);
   // a profile bound to other hubs was picked in the window: show the first hub it is on
   useEffect(() => {
     const picked = (e: Event) => {

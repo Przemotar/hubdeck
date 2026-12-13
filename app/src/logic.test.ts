@@ -2,7 +2,7 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { controlId, splitHub, hubsShowing, moveHub, moveOldHubIds, oldHubMoves, seenFrom, shownOn, type EngineState, type Profile, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
+import { controlId, splitHub, hubsShowing, moveHub, moveOldHubIds, oldHubMoves, edgeOn, withEdgeOn, seenFrom, shownOn, type EngineState, type Profile, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
 import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, placementKey, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
 import { hubName, hubsOf, hubView, type LiveState, type ModuleInfo } from "./deck";
@@ -86,6 +86,21 @@ describe("more than one hub", () => {
     // a profile bound to hub 1 only keeps its ids
     expect(oldHubMoves({ ...p, hubs: [1] }, modules)).toEqual({});
     expect(moveOldHubIds(p, {})).toBe(p);
+  });
+
+  it("gives a hub an edge of its own, the others keep the profile's", () => {
+    const p = { id: "p", name: "p", version: 1, apps: [], controls: {}, edge: "#ff0000" } as Profile;
+    expect(edgeOn(p, 2)).toEqual({ edge: "#ff0000", edgeEffect: undefined, edgeSpeed: undefined });
+    const two = withEdgeOn(p, 2, true, { edge: "#00ff00", edgeEffect: "breathing", edgeSpeed: 30 });
+    expect(edgeOn(two, 2).edge).toBe("#00ff00");
+    expect([edgeOn(two, 1).edge, edgeOn(two, 3).edge, two.edge]).toEqual(["#ff0000", "#ff0000", "#ff0000"]);
+    // the profile's own edge (hub 1, and every hub without one) changes, hub 2 keeps its own
+    const red = withEdgeOn(two, 1, false, { edge: "#0000ff" });
+    expect([red.edge, edgeOn(red, 3).edge, edgeOn(red, 2).edge]).toEqual(["#0000ff", "#0000ff", "#00ff00"]);
+    // none of its own any more: back to the profile's, and no empty hubEdges left
+    const back = withEdgeOn(red, 2, true, null);
+    expect(back.hubEdges).toBeUndefined();
+    expect(edgeOn(back, 2).edge).toBe("#0000ff");
   });
 
   it("arranges each hub on its own", () => {

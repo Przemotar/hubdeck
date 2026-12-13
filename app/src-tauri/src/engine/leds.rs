@@ -230,16 +230,18 @@ fn preset_for(profile: Option<&Profile>, part: &str) -> Option<(Rgb, Rgb)> {
     preset_colors(profile)
 }
 
-pub fn edge(profile: Option<&Profile>) -> Option<Lights> {
+/// On hub `hub` (multi-hub: a hub may have an edge of its own, `Profile::edge_on`).
+pub fn edge(profile: Option<&Profile>, hub: u16) -> Option<Lights> {
     let p = profile?;
-    let rgb = p.edge.as_deref().and_then(parse_hex);
-    let effect = p.edge_effect.as_deref().filter(|e| *e != "static");
+    let own = p.edge_on(hub);
+    let rgb = own.color.and_then(parse_hex);
+    let effect = own.effect.filter(|e| *e != "static");
     if rgb.is_none() && effect.is_none() {
         return None;
     }
     // the music's flashes take the profile's color when the edge has none of its own
     let led = if effect == Some("music") { Led::music(rgb.unwrap_or_else(|| profile_color(p))) } else { Led::new(rgb.unwrap_or([255, 255, 255]), effect_mode(effect)) };
-    Some(Lights { leds: vec![led], speed: p.edge_speed.map(|s| s.min(100)) })
+    Some(Lights { leds: vec![led], speed: own.speed.map(|s| s.min(100)) })
 }
 
 /// What is going on now that the lights react to.
@@ -335,10 +337,12 @@ pub fn lights(profile: Option<&Profile>, ids: &[String], levels: &HashMap<String
 }
 
 /// The base edge: reactions first (a session needs you, on air, a timer ran out, the mic is muted
-/// and no knob shows it), then the profile's own edge color or effect, then the style.
-pub fn edge_lights(profile: Option<&Profile>, cfg: &LightSettings, live: &Live) -> Option<Lights> {
+/// and no knob of the hub shows it), then the profile's own edge color or effect on hub `hub`,
+/// then the style. Reactions and the style are the whole deck's.
+pub fn edge_lights(profile: Option<&Profile>, hub: u16, cfg: &LightSettings, live: &Live) -> Option<Lights> {
     let react = |r: &super::profile::Reaction, mode: LedMode, speed: u8| Lights { leds: vec![Led::new(parse_hex(&r.color).unwrap_or([255, 255, 255]), mode)], speed: Some(speed) };
-    let mic_shown_on_a_knob = profile.is_some_and(|p| p.controls.iter().any(|(id, b)| (id.starts_with("knobs.") || id.starts_with("faders.")) && is_mic(b)));
+    let on_this_hub = |id: &str| Some(crate::deck::split_hub(id)).filter(|(h, _)| *h == hub.max(1)).is_some_and(|(_, c)| c.starts_with("knobs.") || c.starts_with("faders."));
+    let mic_shown_on_a_knob = profile.is_some_and(|p| p.controls.iter().any(|(id, b)| on_this_hub(id) && is_mic(b)));
     let mut out = if cfg.react.agents.on && live.agent_waiting {
         react(&cfg.react.agents, LedMode::Breathing, 85)
     } else if cfg.react.live.on && live.on_air {
@@ -352,11 +356,11 @@ pub fn edge_lights(profile: Option<&Profile>, cfg: &LightSettings, live: &Live) 
         react(&cfg.react.mic, LedMode::Static, 50)
     } else if let Some((rgb, _)) = preset_for(profile, "edge").filter(|_| cfg.style != "off") {
         // the preset's colour wins over the profile's own edge colour; the edge's effect stays
-        let p = profile.expect("a preset's colours come from a profile");
-        let effect = p.edge_effect.as_deref().filter(|e| *e != "static");
+        let own = profile.expect("a preset's colours come from a profile").edge_on(hub);
+        let effect = own.effect.filter(|e| *e != "static");
         let led = if effect == Some("music") || (effect.is_none() && cfg.style == "music") { Led::music(rgb) } else { Led::new(rgb, effect_mode(effect)) };
-        Lights { leds: vec![led], speed: p.edge_speed.map(|s| s.min(100)) }
-    } else if let Some(own) = edge(profile) {
+        Lights { leds: vec![led], speed: own.speed.map(|s| s.min(100)) }
+    } else if let Some(own) = edge(profile, hub) {
         own
     } else if cfg.style == "music" {
         Lights { leds: vec![Led::music(style_rgb(profile, cfg)?)], speed: None }
@@ -405,7 +409,7 @@ mod tests {
         p.edge_effect = Some("breathing".into());
         p.effects = Some(crate::engine::profile::Effects { lights: Some(vec!["#ff3aa8".into(), "#2ad6ff".into()]), ..Default::default() });
         let cfg = LightSettings { style: "rainbow".into(), brightness: 100, ..LightSettings::default() };
-        let edge = edge_lights(Some(&p), &cfg, &Live::default()).unwrap();
+        let edge = edge_lights(Some(&p), 1, &cfg, &Live::default()).unwrap();
         assert_eq!(edge.leds[0].rgb, [0xff, 0x3a, 0xa8]);
         assert_eq!(edge.leds[0].mode, effect_mode(Some("breathing")));
         let knobs = lights(Some(&p), &ids("knobs", 3), &HashMap::new(), &cfg, &Live::default()).unwrap();
@@ -418,7 +422,7 @@ mod tests {
         p.effects.as_mut().unwrap().lights_to = Some(vec!["edge".into()]);
         let knobs = lights(Some(&p), &ids("knobs", 3), &HashMap::new(), &cfg, &Live::default()).unwrap();
         assert_eq!(knobs.leds[0].mode, LedMode::Rainbow);
-        assert_eq!(edge_lights(Some(&p), &cfg, &Live::default()).unwrap().leds[0].rgb, [0xff, 0x3a, 0xa8]);
+        assert_eq!(edge_lights(Some(&p), 1, &cfg, &Live::default()).unwrap().leds[0].rgb, [0xff, 0x3a, 0xa8]);
         p.effects.as_mut().unwrap().lights_to = None;
         // lights off: the preset lights nothing (a knob's own colour stays its own, as before presets)
         let off = LightSettings { style: "off".into(), ..cfg.clone() };
@@ -457,7 +461,7 @@ mod tests {
         let p = Profile::new("x");
         assert_eq!(module_leds(Some(&p), &ids("faders", 5), &HashMap::new()), None);
         assert_eq!(module_leds(None, &ids("knobs", 3), &HashMap::new()), None);
-        assert_eq!(edge(Some(&p)), None);
+        assert_eq!(edge(Some(&p), 1), None);
     }
 
     #[test]
@@ -488,7 +492,7 @@ mod tests {
         q.edge_effect = Some("strobe".into());
         q.edge = Some("#00ff00".into());
         q.edge_speed = Some(70);
-        assert_eq!(edge(Some(&q)), Some(Lights { leds: vec![Led::new([0, 255, 0], LedMode::Strobe)], speed: Some(70) }));
+        assert_eq!(edge(Some(&q), 1), Some(Lights { leds: vec![Led::new([0, 255, 0], LedMode::Strobe)], speed: Some(70) }));
         assert_eq!(effect_mode(Some("blink")), LedMode::Spring);
         assert_eq!(effect_mode(Some("nonsense")), LedMode::Static);
     }
@@ -500,7 +504,7 @@ mod tests {
         let mut p = Profile::new("Desk");
         // the default style is the modules' own rainbow: nothing to send
         assert_eq!(lights(Some(&p), &ids("knobs", 3), &HashMap::new(), &cfg, &live), None);
-        assert_eq!(edge_lights(Some(&p), &cfg, &live), None);
+        assert_eq!(edge_lights(Some(&p), 1, &cfg, &live), None);
         // one color for the whole deck, levels as brightness
         let blue = LightSettings { style: "color".into(), color: "#0000ff".into(), ..LightSettings::default() };
         with_led(&mut p, "knobs.2", "#ff8000", false); // an advanced color wins
@@ -512,23 +516,51 @@ mod tests {
         // the muted mic turns its knob red; the edge stays as it is
         let muted = Live { mic_muted: true, ..Live::default() };
         assert_eq!(lights(Some(&p), &ids("knobs", 3), &levels, &blue, &muted).unwrap().leds[0].rgb, [255, 32, 32]);
-        assert_eq!(edge_lights(Some(&p), &blue, &muted).unwrap().leds[0].rgb, [0, 0, 255]);
+        assert_eq!(edge_lights(Some(&p), 1, &blue, &muted).unwrap().leds[0].rgb, [0, 0, 255]);
         // on air beats the style, a waiting agent beats on air
         let busy = Live { on_air: true, agent_waiting: true, ..Live::default() };
-        assert_eq!(edge_lights(Some(&p), &blue, &busy).unwrap().leds[0].rgb, [255, 138, 0]);
+        assert_eq!(edge_lights(Some(&p), 1, &blue, &busy).unwrap().leds[0].rgb, [255, 138, 0]);
         let air = Live { on_air: true, ..Live::default() };
-        assert_eq!(edge_lights(Some(&p), &blue, &air).unwrap().leds[0].mode, LedMode::Breathing);
+        assert_eq!(edge_lights(Some(&p), 1, &blue, &air).unwrap().leds[0].mode, LedMode::Breathing);
         // switched off, a reaction does nothing
         let mut quiet = blue.clone();
         quiet.react.live.on = false;
-        assert_eq!(edge_lights(Some(&p), &quiet, &air).unwrap().leds[0], Led::solid([0, 0, 255]));
+        assert_eq!(edge_lights(Some(&p), 1, &quiet, &air).unwrap().leds[0], Led::solid([0, 0, 255]));
         // brightness dims every LED; profile colors come from the name unless set
         let half = LightSettings { brightness: 50, ..blue.clone() };
-        assert_eq!(edge_lights(Some(&p), &half, &live).unwrap().leds[0].rgb, [0, 0, 127]);
+        assert_eq!(edge_lights(Some(&p), 1, &half, &live).unwrap().leds[0].rgb, [0, 0, 127]);
         let by_profile = LightSettings { style: "profile".into(), ..LightSettings::default() };
-        assert_eq!(edge_lights(Some(&p), &by_profile, &live).unwrap().leds[0].rgb, profile_color(&p));
+        assert_eq!(edge_lights(Some(&p), 1, &by_profile, &live).unwrap().leds[0].rgb, profile_color(&p));
         p.color = Some("#123456".into());
         assert_eq!(profile_color(&p), [0x12, 0x34, 0x56]);
+    }
+
+    #[test]
+    fn each_hub_may_have_an_edge_of_its_own() {
+        let cfg = LightSettings::default();
+        let live = Live::default();
+        let mut p = Profile::new("Desk");
+        p.edge = Some("#ff0000".into());
+        // without hubEdges every hub has the profile's edge
+        assert_eq!(edge(Some(&p), 2), edge(Some(&p), 1));
+        p.hub_edges.insert(2, super::super::profile::HubEdge { edge: Some("#00ff00".into()), edge_effect: Some("breathing".into()), edge_speed: Some(30) });
+        assert_eq!(edge_lights(Some(&p), 1, &cfg, &live).unwrap().leds[0], Led::solid([255, 0, 0]));
+        let two = edge_lights(Some(&p), 2, &cfg, &live).unwrap();
+        assert_eq!((two.leds[0].rgb, two.leds[0].mode, two.speed), ([0, 255, 0], LedMode::Breathing, Some(30)));
+        assert_eq!(edge(Some(&p), 3), edge(Some(&p), 1), "a hub not listed has the profile's edge");
+        // an own edge of none: that hub's base keeps its rainbow while the others show red
+        p.hub_edges.insert(3, super::super::profile::HubEdge::default());
+        assert_eq!(edge_lights(Some(&p), 3, &cfg, &live), None);
+        // the muted mic on a knob of hub 2: hub 2's edge leaves it to the knob, hub 1's says it
+        p.controls
+            .insert("h2/knobs.0".into(), Binding { action: "core.volume".into(), params: serde_json::json!({"target": "mic"}), look: Look::default(), accel: false, look_on: None, swap_turns: false });
+        let muted = Live { mic_muted: true, ..Live::default() };
+        assert_eq!(edge_lights(Some(&p), 2, &cfg, &muted).unwrap().leds[0].rgb, [0, 255, 0]);
+        assert_ne!(edge_lights(Some(&p), 1, &cfg, &muted).unwrap().leds[0].rgb, [255, 0, 0]);
+        // kept by hub number in the profile file, and read back
+        let back: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert!(serde_json::to_string(&p).unwrap().contains(r##""hubEdges":{"2":{"edge":"#00ff00""##));
+        assert_eq!(back.hub_edges, p.hub_edges);
     }
 
     #[test]

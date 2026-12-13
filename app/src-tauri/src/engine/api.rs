@@ -570,6 +570,17 @@ pub fn check_profile(p: &Profile) -> (Vec<String>, Vec<String>) {
     if let Some(effect) = p.edge_effect.as_deref().filter(|e| !super::leds::EFFECTS.iter().any(|(n, _)| n == e)) {
         errors.push(format!("edgeEffect {effect:?} is not a known effect"));
     }
+    for (hub, e) in &p.hub_edges {
+        if *hub == 0 {
+            errors.push("hubEdges: hubs are numbered from 1".into());
+        }
+        if let Some(v) = e.edge.as_deref().filter(|v| !is_hex(v)) {
+            errors.push(format!("hubEdges.{hub}.edge {v:?} is not a #rrggbb color"));
+        }
+        if let Some(effect) = e.edge_effect.as_deref().filter(|e| !super::leds::EFFECTS.iter().any(|(n, _)| n == e)) {
+            errors.push(format!("hubEdges.{hub}.edgeEffect {effect:?} is not a known effect"));
+        }
+    }
     if let Some(fx) = &p.effects {
         use super::canvas::{CANVASES, INHABITANTS, REACTIONS};
         for (field, value, known) in [("canvas", &fx.canvas, CANVASES), ("reaction", &fx.reaction, REACTIONS), ("inhabitant", &fx.inhabitant, INHABITANTS)] {
@@ -612,7 +623,7 @@ pub fn check_profile(p: &Profile) -> (Vec<String>, Vec<String>) {
 }
 
 /// Fields of a profile an assistant may set besides its controls.
-const PROFILE_FIELDS: [&str; 11] = ["name", "apps", "hubs", "controls", "pages", "edge", "edgeEffect", "edgeSpeed", "panel", "color", "effects"];
+const PROFILE_FIELDS: [&str; 12] = ["name", "apps", "hubs", "controls", "pages", "edge", "edgeEffect", "edgeSpeed", "hubEdges", "panel", "color", "effects"];
 
 /// Overlay `fields` of `body` on `base` (a profile as JSON) and read it back as a profile.
 fn merged(base: Value, body: &Value, fields: &[&str]) -> Result<Profile, (u16, String)> {
@@ -741,10 +752,11 @@ fn set_control(engine: &Engine, id: &str, body: &Value) -> Answer {
 }
 
 /// The profile's edge light and color, and the LEDs of knobs and faders: `{edge, edgeEffect,
-/// edgeSpeed, color, controls: {"knobs.0": {led, ledEffect, ledSpeed, ledLevel}}}`. A control
-/// without a binding gets one that only lights.
+/// edgeSpeed, hubEdges, color, controls: {"knobs.0": {led, ledEffect, ledSpeed, ledLevel}}}`. A
+/// control without a binding gets one that only lights. `hubEdges` (`{"2": {edge, edgeEffect,
+/// edgeSpeed}}`) gives single hubs an edge of their own.
 fn profile_lights(engine: &Engine, id: &str, body: &Value) -> Answer {
-    let mut p = merged(json!(stored(engine, id)?), body, &["edge", "edgeEffect", "edgeSpeed", "color"])?;
+    let mut p = merged(json!(stored(engine, id)?), body, &["edge", "edgeEffect", "edgeSpeed", "hubEdges", "color"])?;
     if let Some(controls) = body.get("controls").and_then(Value::as_object) {
         for (control, led) in controls {
             let kind = control_kind(control, &p.pages).map_err(bad)?;

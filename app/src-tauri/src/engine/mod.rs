@@ -968,6 +968,7 @@ impl Engine {
             levels: HashMap::new(),
             leds_sent: HashMap::new(),
             lighting: HashMap::new(),
+            lighting_under: BTreeMap::new(),
             shown_last: BTreeMap::new(),
             modes: HashMap::new(),
             gallery: 0,
@@ -1474,6 +1475,7 @@ fn put_version(store: &mut Store, id: &str, target: &str) -> Result<String, Stri
     p.edge = draft.edge;
     p.edge_effect = draft.edge_effect;
     p.edge_speed = draft.edge_speed;
+    p.hub_edges = draft.hub_edges;
     p.panel = draft.panel;
     p.color = draft.color.or(p.color);
     p.assistant |= draft.assistant;
@@ -2075,10 +2077,14 @@ struct Worker {
     levels: HashMap<String, f32>,
     /// What each module's LEDs were last set to (None = rainbow), so only changes are sent.
     leds_sent: HashMap<String, Option<leds::Lights>>,
-    /// Effects set by the "Lighting effect" action per module kind (`knobs`, `faders`, `base`),
-    /// until the profile changes.
-    lighting: HashMap<String, leds::Override>,
-    /// What each hub showed when the lighting effects were last cleared (`shown_changed`).
+    /// Effects set by the "Lighting effect" action per module kind (`knobs`, `faders`, `base`):
+    /// on the hub of the control that ran it (`Some(hub)`), or on every hub (`None`: a
+    /// notification, an action run from no control), until the profile shown changes.
+    lighting: HashMap<(Option<u16>, String), leds::Override>,
+    /// The profile each hub showed when it got an effect of its own (`lighting`); a hub showing
+    /// another one loses it (`shown_changed`).
+    lighting_under: BTreeMap<u16, String>,
+    /// What each hub showed when the deck-wide lighting effects were last cleared (`shown_changed`).
     shown_last: BTreeMap<u16, String>,
     /// Current mode index of each control bound to the modes action.
     modes: HashMap<String, usize>,
@@ -2366,7 +2372,7 @@ impl Worker {
                     Msg::StopTimer { profile, control } => self.stop_timer(profile, control),
                     Msg::Notify { rgb, seconds } => {
                         self.notify_until = Some(Instant::now() + Duration::from_secs(seconds.clamp(1, 120)));
-                        self.set_lighting(exec::Lighting { target: "base".into(), effect: Some(leds::Override { mode: LedMode::Breathing, rgb, speed: 85 }) });
+                        self.set_lighting(None, exec::Lighting { target: "base".into(), effect: Some(leds::Override { mode: LedMode::Breathing, rgb, speed: 85 }) });
                     }
                     Msg::Locked(locked) => {
                         if locked {
@@ -2849,7 +2855,8 @@ impl Worker {
                     }
                 }
                 if let Some(cmd) = out.lighting {
-                    self.set_lighting(cmd);
+                    // the hub of the control that ran it (owner, 2026-12-13)
+                    self.set_lighting(Some(crate::deck::split_hub(id).0), cmd);
                 }
                 if let Some(cmd) = out.timer {
                     let control = id.split(':').next().unwrap_or(id).to_string();
@@ -3120,9 +3127,19 @@ impl Worker {
     /// A hub shows another profile now: draw everything again.
     fn shown_changed(&mut self) {
         // effects from the "Lighting effect" action last until the profile changes
-        let now = self.lock().shown_by_hub();
+        // a hub's own ones while it shows the profile it got them under; the deck-wide ones
+        // until any hub shows another
+        let (now, moved) = {
+            let s = self.lock();
+            let moved: Vec<u16> = self.lighting_under.iter().filter(|(h, p)| s.profile_id_on(**h) != Some(p.as_str())).map(|(h, _)| *h).collect();
+            (s.shown_by_hub(), moved)
+        };
+        for h in moved {
+            self.lighting.retain(|(on, _), _| *on != Some(h));
+            self.lighting_under.remove(&h);
+        }
         if now != self.shown_last {
-            self.lighting.clear();
+            self.lighting.retain(|(on, _), _| on.is_some());
             self.shown_last = now;
         }
         self.gestures.clear();
@@ -4565,6 +4582,9 @@ impl Worker {
         // whole computer's, so a call alone does not make them flash)
         let playing = self.now_playing.as_ref().is_some_and(|(_, _, playing)| *playing) || beat::testing(Instant::now());
         let now_glow = Instant::now();
+        // "Lighting effect": the hub's own, then the deck's
+        let effects = self.lighting.clone();
+        let lighting = |hub: u16, kind: &str| effects.get(&(Some(hub.max(1)), kind.to_string())).or_else(|| effects.get(&(None, kind.to_string())));
         for m in &snapshot.modules {
             let count = match m.kind {
                 "knobs" => 3,
@@ -4578,13 +4598,13 @@ impl Worker {
                 (_, None) if saver_lights.is_some() => Some(leds::Lights { leds: vec![saver_lights.expect("checked"); count], speed: None }),
                 ("knobs", Some(g)) => g.knob_leds.clone().map(leds::Lights::solid),
                 ("faders", Some(g)) => g.fader_leds.clone().map(leds::Lights::solid),
-                (kind, None) if self.lighting.contains_key(kind) => self.lighting.get(kind).map(|o| o.lights(count)),
+                (kind, None) if lighting(m.hub, kind).is_some() => lighting(m.hub, kind).map(|o| o.lights(count)),
                 // a second module of the kind: its own controls, numbered on from the first's
                 ("knobs", None) => leds::lights(profile.as_ref(), &(0..3).map(|i| crate::deck::control_id(m.hub, "knobs", m.first + i)).collect::<Vec<_>>(), &self.levels, &light_cfg, &live),
                 ("faders", None) => leds::lights(profile.as_ref(), &(0..5).map(|i| crate::deck::control_id(m.hub, "faders", m.first + i)).collect::<Vec<_>>(), &self.levels, &light_cfg, &live),
                 // the metronome test: the edge follows it whatever it shows otherwise
                 ("base", _) if beat::testing(Instant::now()) => Some(leds::Lights { leds: vec![leds::Led::music(profile.as_ref().map(leds::profile_color).unwrap_or([255, 255, 255]))], speed: None }),
-                ("base", _) => leds::edge_lights(profile.as_ref(), &light_cfg, &live),
+                ("base", _) => leds::edge_lights(profile.as_ref(), m.hub, &light_cfg, &live),
                 _ => continue,
             };
             // LEDs set by plugins or the API go on top (not in games or while the screens are off)
@@ -4822,7 +4842,7 @@ impl Worker {
         }
         if self.notify_until.is_some_and(|t| now >= t) {
             self.notify_until = None;
-            self.set_lighting(exec::Lighting { target: "base".into(), effect: None });
+            self.set_lighting(None, exec::Lighting { target: "base".into(), effect: None });
         }
         let changed = {
             let mut s = self.lock();
@@ -4847,16 +4867,24 @@ impl Worker {
     }
 
     /// The "Lighting effect" action: an effect on a module kind (or all) until the profile changes;
-    /// `None` = back to the profile's own lights.
-    fn set_lighting(&mut self, cmd: exec::Lighting) {
+    /// `None` = back to the profile's own lights. On hub `hub` (that of the control that ran it),
+    /// or on every hub (None).
+    fn set_lighting(&mut self, hub: Option<u16>, cmd: exec::Lighting) {
         let kinds: Vec<&str> = match cmd.target.as_str() {
             "all" => vec!["knobs", "faders", "base"],
             k => vec![k],
         };
         for k in kinds {
             match &cmd.effect {
-                Some(o) => self.lighting.insert(k.to_string(), o.clone()),
-                None => self.lighting.remove(k),
+                Some(o) => self.lighting.insert((hub, k.to_string()), o.clone()),
+                None => self.lighting.remove(&(hub, k.to_string())),
+            };
+        }
+        if let Some(h) = hub {
+            let shown = self.lock().profile_id_on(h).map(str::to_string);
+            match shown.filter(|_| self.lighting.keys().any(|(on, _)| *on == Some(h))) {
+                Some(p) => self.lighting_under.insert(h, p),
+                None => self.lighting_under.remove(&h),
             };
         }
         self.update_leds();

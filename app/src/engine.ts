@@ -163,6 +163,9 @@ export interface Profile {
   /** Effect of the base edge light (one of `LED_EFFECTS`); absent = static. */
   edgeEffect?: string;
   edgeSpeed?: number;
+  /** Single hubs' own base edge (multi-hub), by hub number; a hub not listed has `edge`,
+   * `edgeEffect` and `edgeSpeed` (`edgeOn`). */
+  hubEdges?: Record<number, HubEdge>;
   /** Replaces the separate key faces; keys still act. */
   panel?: PanelContent;
   /** Color for the "profile color" light style; absent = one picked from the name. */
@@ -174,6 +177,27 @@ export interface Profile {
   /** The profile's own screensaver; absent = the one all profiles share (`saver.rs`). A preset
    * ("preset:<id>") carries its layers, as the engine does not know the presets. */
   saver?: { effect: string; afterMinutes?: number; layers?: FxLayer[] };
+}
+
+/** One hub's own base edge in a profile (`Profile.hubEdges`; `HubEdge` in profile.rs). */
+export interface HubEdge {
+  edge?: string;
+  edgeEffect?: string;
+  edgeSpeed?: number;
+}
+
+/** The edge light hub `hub` shows of profile `p`: its own (`hubEdges`), else the profile's. */
+export function edgeOn(p: Profile, hub: number): HubEdge {
+  return p.hubEdges?.[hub] ?? { edge: p.edge, edgeEffect: p.edgeEffect, edgeSpeed: p.edgeSpeed };
+}
+
+/** Profile `p` with hub `hub`'s edge set to `e`: its own (`own`), or the profile's (every hub
+ * without one of its own), or (`e` null) none of its own any more. */
+export function withEdgeOn(p: Profile, hub: number, own: boolean, e: HubEdge | null): Profile {
+  if (!own) return e ? { ...p, edge: e.edge, edgeEffect: e.edgeEffect, edgeSpeed: e.edgeSpeed } : p;
+  const rest = Object.fromEntries(Object.entries(p.hubEdges ?? {}).filter(([h]) => Number(h) !== hub));
+  const hubEdges = e ? { ...rest, [hub]: e } : rest;
+  return { ...p, hubEdges: Object.keys(hubEdges).length ? hubEdges : undefined };
 }
 
 /** A profile's living-deck effects; mirrors `Effects` in src-tauri/src/engine/profile.rs. */

@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type R
 import "../deck.css";
 import { controlKey, type ControlRef, type LiveState, type ModuleInfo, type ModuleKind } from "../deck";
 import { FADER_COLORS, KNOB_COLORS } from "../identify";
-import { api, themeTitle, controlId, FX_TINT, fxName, layersOf, WEBKIT_WINDOW, SAVER_SCENES, SAVER_FROM_LOOK, saverPreset, saverOf, useLightSettings, useScreens, useDialFrame, useKeysFrame, useLeds, useLiveLooks, usePreview, useSaverShown, type Binding, type LedsShown, type LedView, type Look, type Profile } from "../engine";
+import { api, themeTitle, controlId, edgeOn, FX_TINT, fxName, layersOf, WEBKIT_WINDOW, SAVER_SCENES, SAVER_FROM_LOOK, saverPreset, saverOf, useLightSettings, useScreens, useDialFrame, useKeysFrame, useLeds, useLiveLooks, usePreview, useSaverShown, type Binding, type LedsShown, type LedView, type Look, type Profile } from "../engine";
 import { localizeError, t, useLanguage, type Key } from "../i18n";
 import { clampToGrid, detachedKinds, detachedModule, FOOTPRINT, GRID_COLS, GRID_ROWS, keysOfKind, MODULE_KINDS, ownedKey, placeModules, placementKey, rotatedSize, type Placed, type Placement, type Rotation } from "../layout";
 
@@ -175,8 +175,9 @@ export function ledColors(profile: Profile | null | undefined, kind: "knobs" | "
 }
 
 /** The base edge: what the deck shows now, else the profile's color; undefined = rainbow. */
-function edgeLight(profile: Profile | null | undefined, shown: LedView[] | null | undefined): Lit | null | undefined {
-  if (shown === undefined) return profile?.edge ? { color: profile.edge, effect: "static" } : undefined;
+function edgeLight(profile: Profile | null | undefined, shown: LedView[] | null | undefined, hub: number): Lit | null | undefined {
+  const own = profile ? edgeOn(profile, hub).edge : undefined;
+  if (shown === undefined) return own ? { color: own, effect: "static" } : undefined;
   const led = shown?.[0];
   if (!led) return undefined;
   const lit = litFrom(led, RAINBOW[0]);
@@ -1047,8 +1048,9 @@ export function DeckView(props: DeckViewProps) {
   const sides = [over.t, over.r, over.b, over.l];
   const [ot, or, ob, ol] = [0, 1, 2, 3].map((i) => sides[(i - turns + 4) % 4]);
   const vb = [CX - bw / 2 - PAD - ol, CY - bh / 2 - PAD - ot, bw + 2 * PAD + ol + or, bh + 2 * PAD + ot + ob];
-  const baseId = live.deck.modules.find((m) => m.kind === "base")?.id;
-  const edgeLit = edgeLight(profile, baseId && leds ? leds[baseId] : undefined);
+  const base = live.deck.modules.find((m) => m.kind === "base");
+  const baseId = base?.id;
+  const edgeLit = edgeLight(profile, baseId && leds ? leds[baseId] : undefined, base?.hub ?? 1);
   // dark when the edge is off, the rainbow when undefined
   const edge = edgeLit === null ? "#1c1c21" : edgeLit?.color;
 
@@ -1256,7 +1258,7 @@ function LedStrip({ live, profile, leds, edge, placed, selected, onSelect, onEdg
   // every profile, or this profile's edge alone
   if (onMusic && lights) {
     const all = lights.style === "music";
-    const edgeOnly = !all && profile?.edgeEffect === "music";
+    const edgeOnly = !all && !!profile && edgeOn(profile, live.deck.modules.find((m) => m.kind === "base")?.hub ?? 1).edgeEffect === "music";
     const parts = all ? [t("music.edge"), ...(lights.musicKnobs ? [t("music.knobs")] : []), ...(lights.musicFaders ? [t("music.faders")] : [])] : [];
     chips.push(
       <button key="music" data-guide="music" className="dk-chip" onClick={onMusic} title={t("music.open")}>

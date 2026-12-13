@@ -422,8 +422,8 @@ pub fn tools() -> Vec<Value> {
         tool(
             "set_lights",
             "Set profile lights",
-            "A profile's lights: edge (base edge #rrggbb), edgeEffect, edgeSpeed, color (the profile's color), and controls: {\"knobs.0\": {led, ledEffect, ledSpeed, ledLevel}} for knob and fader LEDs. Keep meanings consistent: red = live or muted, orange = needs attention, green = ok.",
-            json!({"profile": {"type": "string"}, "edge": {"type": "string"}, "edgeEffect": {"type": "string"}, "edgeSpeed": {"type": "integer"}, "color": {"type": "string"}, "controls": {"type": "object"}}),
+            "A profile's lights: edge (base edge #rrggbb), edgeEffect, edgeSpeed, hubEdges (with several hubs: {\"2\": {edge, edgeEffect, edgeSpeed}} gives hub 2's base an edge of its own; a hub not listed has edge), color (the profile's color), and controls: {\"knobs.0\": {led, ledEffect, ledSpeed, ledLevel}} for knob and fader LEDs. Keep meanings consistent: red = live or muted, orange = needs attention, green = ok.",
+            json!({"profile": {"type": "string"}, "edge": {"type": "string"}, "edgeEffect": {"type": "string"}, "edgeSpeed": {"type": "integer"}, "hubEdges": {"type": "object"}, "color": {"type": "string"}, "controls": {"type": "object"}}),
             &["profile"],
             false,
         ),
@@ -571,7 +571,7 @@ pub fn call_tool(api: &dyn Api, name: &str, args: &Value) -> Result<Vec<Value>, 
         "delete_page" => Ok(text(&api.call("POST", &format!("/api/profiles/{}/pages/{}/delete", seg(arg(args, "profile")?)?, seg(arg(args, "page")?)?), None)?)),
         "set_lights" => {
             let id = seg(arg(args, "profile")?)?;
-            Ok(text(&api.call("POST", &format!("/api/profiles/{id}/lights"), Some(&with(&["edge", "edgeEffect", "edgeSpeed", "color", "controls"])))?))
+            Ok(text(&api.call("POST", &format!("/api/profiles/{id}/lights"), Some(&with(&["edge", "edgeEffect", "edgeSpeed", "hubEdges", "color", "controls"])))?))
         }
         "get_deck_lights" => Ok(text(&api.call("GET", "/api/lights", None)?)),
         "set_deck_lights" => Ok(text(&api.call("POST", "/api/lights", Some(&with(&["style", "color", "brightness", "react"])))?)),

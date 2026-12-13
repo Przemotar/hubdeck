@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { askInWindow, confirmed, open, save, told } from "../confirm";
 import { invoke } from "@tauri-apps/api/core";
 import { type ControlRef, type DeckSnapshot, HUB_NAME_MAX, hubName, type LiveState, type ModuleKind } from "../deck";
-import { api, hubsShowing, moveHub, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
+import { api, edgeOn, hubsShowing, moveHub, withEdgeOn, type HubEdge, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
 import { AssistantPanel, refreshNudge, useNudge, useSetUp } from "./Assistant";
@@ -1397,6 +1397,9 @@ function PanelHead({ title, crumb, icon, onClose }: { title: string; crumb?: str
  * profile's lights in Settings, so lights live in two places, not three (owner's pick 3a,
  * 2026-10-16; docs/FLOWS.md difference 6).
  */
+/** The base edge of the profile the hub in view shows. With several hubs, a hub may have an edge of
+ * its own (`hubEdges`); every other hub shows the profile's edge, which the first hub the profile
+ * switches (hub 1 for every hub) edits. */
 export function EdgePanel({ view, onClose, onAll }: { view: EngineView; onClose: () => void; onAll: () => void }) {
   useLanguage();
   const profile = view.profile;
@@ -1410,28 +1413,43 @@ export function EdgePanel({ view, onClose, onAll }: { view: EngineView; onClose:
     api.lights().then((l) => setStyle(l.style), () => setStyle(null));
   }, []);
   if (!profile || !draft) return null;
+  const hub = view.hub ?? 1;
+  const several = (view.hubs?.length ?? 0) > 1;
+  const label = view.hubLabel ?? String;
+  // the hub whose edge is the profile's own: the first it switches
+  const home = draft.hubs?.length ? Math.min(...draft.hubs) : 1;
+  const own = !!draft.hubEdges?.[hub];
+  const cur = edgeOn(draft, hub);
   const commit = (next: Profile) => {
     // his own edge colour wins: the preset's colours on the lights go off (owner's "1 a", 2026-10-30)
     // his own edge colour is the more particular setting: the preset's colour leaves the edge only
-    if (next.edge !== profile.edge && next.effects?.lights) {
+    if ((next.edge !== profile.edge || JSON.stringify(next.hubEdges ?? {}) !== JSON.stringify(profile.hubEdges ?? {})) && next.effects?.lights) {
       const to = (next.effects.lightsTo ?? ["edge", "controls"]).filter((p) => p !== "edge");
       next = { ...next, effects: { ...next.effects, lights: to.length ? next.effects.lights : undefined, lightsTo: to.length ? to : undefined } };
     }
     setDraft(next);
     api.saveProfile(next).catch((e) => setMessage(String(e)));
   };
-  const mode = !draft.edge ? "follow" : draft.edgeEffect ? "effect" : "color";
+  const set = (e: HubEdge) => commit(withEdgeOn(draft, hub, own, e));
+  const mode = !cur.edge ? "follow" : cur.edgeEffect ? "effect" : "color";
   const styleName = style === "rainbow" ? t("lights.rainbow") : style === "color" ? t("lights.oneColor") : style === "profile" ? t("lights.profileColor") : style === "off" ? t("lights.off") : "";
   const pick = (next: "follow" | "color" | "effect") => {
-    if (next === "follow") commit({ ...draft, edge: undefined, edgeEffect: undefined, edgeSpeed: undefined });
-    else if (next === "color") commit({ ...draft, edge: draft.edge ?? draft.color ?? "#8b7cf6", edgeEffect: undefined, edgeSpeed: undefined });
-    else commit({ ...draft, edge: draft.edge ?? draft.color ?? "#8b7cf6", edgeEffect: draft.edgeEffect ?? "breathing", edgeSpeed: draft.edgeSpeed ?? 50 });
+    if (next === "follow") set({});
+    else if (next === "color") set({ edge: cur.edge ?? draft.color ?? "#8b7cf6" });
+    else set({ edge: cur.edge ?? draft.color ?? "#8b7cf6", edgeEffect: cur.edgeEffect ?? "breathing", edgeSpeed: cur.edgeSpeed ?? 50 });
   };
   return (
     <aside className="inspector sectioned side-panel edge-panel">
-      <PanelHead title={t("edge.title")} crumb={draft.name} icon="sun" onClose={onClose} />
+      <PanelHead title={t("edge.title")} crumb={several ? `${draft.name} · ${t("hubs.title")} ${label(hub)}` : draft.name} icon="sun" onClose={onClose} />
       <section className="sec">
         <h3 className="sec-title">{t("profile.edgeTitle")}</h3>
+        {several && (hub !== home || own) && (
+          <label className="check">
+            <input type="checkbox" checked={own} onChange={(e) => commit(withEdgeOn(draft, hub, true, e.target.checked ? { ...cur } : null))} />
+            {t("edge.ownHub", { hub: label(hub) })}
+          </label>
+        )}
+        {several && !own && <p className="help">{hub === home ? t("edge.sharedHelp") : t("edge.followsHub", { hub: label(home) })}</p>}
         <div className="seg full edge-modes" role="radiogroup" aria-label={t("profile.edgeTitle")}>
           {(["follow", "color", "effect"] as const).map((m) => (
             <button key={m} role="radio" aria-checked={mode === m} className={`tab${mode === m ? " is-active" : ""}`} onClick={() => pick(m)}>
@@ -1452,16 +1470,16 @@ export function EdgePanel({ view, onClose, onAll }: { view: EngineView; onClose:
             )}
           </>
         )}
-        {mode !== "follow" && draft.edge && (
+        {mode !== "follow" && cur.edge && (
           <div className="row between">
             <span className="label">{t("look.color")}</span>
             <label className="color">
-              <input type="color" value={draft.edge} aria-label={t("look.color")} onChange={(e) => setDraft({ ...draft, edge: e.target.value })} onBlur={() => commit(draft)} />
-              <span className="mono">{draft.edge.toUpperCase()}</span>
+              <input type="color" value={cur.edge} aria-label={t("look.color")} onChange={(e) => setDraft(withEdgeOn(draft, hub, own, { ...cur, edge: e.target.value }))} onBlur={() => commit(draft)} />
+              <span className="mono">{cur.edge.toUpperCase()}</span>
             </label>
           </div>
         )}
-        {mode === "effect" && <EffectFields idPrefix="edge" effect={draft.edgeEffect} speed={draft.edgeSpeed} onChange={(edgeEffect, edgeSpeed) => commit({ ...draft, edgeEffect: edgeEffect ?? "breathing", edgeSpeed })} />}
+        {mode === "effect" && <EffectFields idPrefix="edge" effect={cur.edgeEffect} speed={cur.edgeSpeed} onChange={(edgeEffect, edgeSpeed) => set({ ...cur, edgeEffect: edgeEffect ?? "breathing", edgeSpeed })} />}
       </section>
       <section className="sec end">
         <button className="tool align-start" onClick={onAll}>
