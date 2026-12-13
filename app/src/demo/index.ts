@@ -123,8 +123,19 @@ for (const [id, name, exe] of [["demo-ready-firefox", "Firefox", "firefox.exe"],
   ready.set(id, false);
 }
 
+// `&hubs=2`: a profile bound to some hubs shows on those when picked, as the engine does
+// (`Shared::pick`); the other hubs keep the deck's profile
+const hubHome = new Map<number, string>();
+const shown = (): EngineState["shown"] => {
+  for (const [h, id] of hubHome) if (!profiles.get(id)?.hubs?.includes(h)) hubHome.delete(h);
+  if (!hubHome.size) return undefined;
+  const deck = { profile: active, page };
+  return { 0: deck, 1: deck, ...Object.fromEntries([...hubHome].map(([h, id]) => [h, { profile: id, page: null }])) };
+};
+
 const state = (): EngineState => ({
-  profiles: [...profiles.values()].map((p) => ({ id: p.id, name: p.name, apps: p.apps, inBar: p.inBar ?? p.apps.length === 0, ready: ready.has(p.id), switchIn: ready.get(p.id) ?? true })),
+  shown: shown(),
+  profiles: [...profiles.values()].map((p) => ({ id: p.id, name: p.name, apps: p.apps, hubs: p.hubs, inBar: p.inBar ?? p.apps.length === 0, ready: ready.has(p.id), switchIn: ready.get(p.id) ?? true })),
   active,
   fallback: fixture.profiles[0].id,
   home: fixture.profiles[0].id,
@@ -188,7 +199,9 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   ],
   profile_get: ({ id }) => profiles.get(id as string),
   profile_activate: ({ id }) => {
-    active = id as string;
+    const bound = profiles.get(id as string)?.hubs ?? [];
+    if (bound.length) bound.forEach((h) => hubHome.set(h, id as string));
+    else ((active = id as string), hubHome.clear());
     changed();
   },
   profile_delete: ({ id }) => {

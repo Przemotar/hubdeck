@@ -209,7 +209,7 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
       : b.action === "core.previousPage" ? all[(at + all.length - 1) % all.length]
       : undefined;
     if (to === undefined || to === page) return;
-    api.setPage(to).catch((err) => now.current.notify(String(err)));
+    api.setPage(to, c.hub ?? 1).catch((err) => now.current.notify(String(err)));
   };
 
   /** Is it a key that opens a page (a double click or Open page in its menu opens it)? */

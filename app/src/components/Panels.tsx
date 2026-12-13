@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { askInWindow, confirmed, open, save, told } from "../confirm";
 import { invoke } from "@tauri-apps/api/core";
 import { type ControlRef, type DeckSnapshot, HUB_NAME_MAX, hubName, type LiveState, type ModuleKind } from "../deck";
-import { api, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
+import { api, hubsShowing, moveHub, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
 import { AssistantPanel, refreshNudge, useNudge, useSetUp } from "./Assistant";
@@ -472,6 +472,8 @@ function ProfilesList({ view, onOpenProfile, onNewProfile }: { view: EngineView;
           {g.rows.map((p) => {
             const icons = p.apps.map((a) => appIcon(apps, a)).filter(Boolean).slice(0, 3) as string[];
             const active = state.active === p.id;
+            // hubs showing different profiles: each profile says where it shows
+            const onHubs = hubsShowing(state, p.id, view.hubs ?? []);
             return (
               <li key={p.id} className={`prow${active ? " is-active" : ""}`} data-profile={p.id}>
                 {renaming?.id === p.id ? (
@@ -493,7 +495,13 @@ function ProfilesList({ view, onOpenProfile, onNewProfile }: { view: EngineView;
                       <b>{p.name}</b>
                       <small>
                         {state.fallback === p.id && <span className="tag">{t("profiles.home")}</span>}
-                        {active && <span className="tag is-acc">{t("profiles.active")}</span>}
+                        {onHubs.length > 0 ? (
+                          <span className={`tag${active ? " is-acc" : ""}`} title={t("profiles.onHubHelp")}>
+                            {t("profiles.onHub", { hubs: onHubs.map((h) => view.hubLabel?.(h) ?? String(h)).join(", ") })}
+                          </span>
+                        ) : (
+                          active && <span className="tag is-acc">{t("profiles.active")}</span>
+                        )}
                         {state.autoMade?.includes(p.id) && <span className="tag is-acc">{t("auto.new")}</span>}
                         {p.apps.length > 0 && <span className="mono">{p.apps.join(", ")}</span>}
                       </small>
@@ -1970,6 +1978,38 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
   );
 }
 
+/** Which hubs a profile switches when it takes over (its app in front, picked, tried): every hub,
+ * or the ones ticked; the other hubs keep what they showed. Only with more than one hub. */
+function ProfileHubs({ draft, hubs, label, onChange }: { draft: Profile; hubs: number[]; label: (hub: number) => string; onChange: (p: Profile) => void }) {
+  const bound = draft.hubs ?? [];
+  // a hub the profile is bound to that is not attached now stays in the list
+  const all = [...new Set([...hubs, ...bound])].sort((a, b) => a - b);
+  const set = async (next: number[]) => {
+    const sorted = [...new Set(next)].sort((a, b) => a - b);
+    let p: Profile = { ...draft, hubs: sorted.length ? sorted : undefined };
+    // bound to one hub before and after: its controls can go with it (`h2/keys.4` -> `h3/keys.4`)
+    const [from, to] = [bound.length === 1 ? bound[0] : 0, sorted.length === 1 ? sorted[0] : 0];
+    if (from && to && from !== to && moveHub(p, from, to) !== p && (await confirmed(t("profile.hubsMove", { from: label(from), to: label(to) }), t("profile.hubsMoveOk")))) p = moveHub(p, from, to);
+    onChange(p);
+  };
+  return (
+    <div className="field">
+      <span className="label">{t("profile.hubs")}</span>
+      <span className="seg">
+        <button className={`tab${bound.length ? "" : " is-active"}`} aria-pressed={!bound.length} onClick={() => set([])}>
+          {t("profile.hubsAll")}
+        </button>
+        {all.map((h) => (
+          <button key={h} className={`tab${bound.includes(h) ? " is-active" : ""}`} aria-pressed={bound.includes(h)} onClick={() => set(bound.includes(h) ? bound.filter((x) => x !== h) : [...bound, h])}>
+            {label(h)}
+          </button>
+        ))}
+      </span>
+      <p className="help">{t("profile.hubsHelp")}</p>
+    </div>
+  );
+}
+
 export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () => void }) {
   useLanguage();
   const profile = view.profile;
@@ -2031,6 +2071,7 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
           <input type="checkbox" checked={isFallback} disabled={isFallback} onChange={() => api.settings({ fallback: profile.id })} />
           {t("profile.fallback")}
         </label>
+        {((view.hubs?.length ?? 1) > 1 || !!draft.hubs?.length) && <ProfileHubs draft={draft} hubs={view.hubs ?? [1]} label={view.hubLabel ?? String} onChange={commit} />}
         <p className="help">{t("profile.switchingWhere")}</p>
       </section>
       <section className="sec">
@@ -3028,7 +3069,7 @@ export function PageBar({ view }: { view: EngineView }) {
     setNaming(null);
     if (!name) return;
     if (editing.id) api.renamePage(profile.id, editing.id, name).catch((e) => console.error(e));
-    else api.createPage(profile.id, name).then((p) => api.setPage(p.id)).catch((e) => console.error(e));
+    else api.createPage(profile.id, name).then((p) => api.setPage(p.id, view.hub)).catch((e) => console.error(e));
   };
   return (
     <nav
@@ -3041,11 +3082,11 @@ export function PageBar({ view }: { view: EngineView }) {
     >
       <span className="label">{t("pages.keys")}</span>
       <span className="seg">
-        <button className={`tab${current === null ? " is-active" : ""}`} onClick={() => api.setPage(null)}>
+        <button className={`tab${current === null ? " is-active" : ""}`} onClick={() => api.setPage(null, view.hub)}>
           {t("pages.main")}
         </button>
         {pages.map((p) => (
-          <button key={p.id} className={`tab${current === p.id ? " is-active" : ""}`} onClick={() => api.setPage(p.id)}>
+          <button key={p.id} className={`tab${current === p.id ? " is-active" : ""}`} onClick={() => api.setPage(p.id, view.hub)}>
             {p.name}
           </button>
         ))}

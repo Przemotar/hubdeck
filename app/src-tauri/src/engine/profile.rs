@@ -284,6 +284,12 @@ pub struct Profile {
     /// 2026-10-26: one saver and one delay for all, a profile may have its own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saver: Option<ProfileSaver>,
+    /// The hubs this profile switches when it takes over (its app comes to the front, it is picked
+    /// or tried): the hub numbers of `deck::split_hub` (1 = the first). Empty = every hub, as
+    /// before multi-hub; the other hubs keep what they showed. A profile bound to hub 2 only
+    /// holds `h2/...` control ids.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hubs: Vec<u16>,
 }
 
 /// A profile's own screensaver (`saver.rs`).
@@ -464,7 +470,13 @@ impl Profile {
             version_of: None,
             switch_in: None,
             saver: None,
+            hubs: Vec::new(),
         }
+    }
+
+    /// Does this profile switch `hub` when it takes over? (No hubs listed = every hub.)
+    pub fn covers(&self, hub: u16) -> bool {
+        self.hubs.is_empty() || self.hubs.contains(&hub.max(1))
     }
 
     /// Shown as a tab in the top bar: as the user set it, else profiles without apps are and app

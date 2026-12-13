@@ -297,6 +297,7 @@ pub fn tools() -> Vec<Value> {
     let profile_fields = json!({
         "name": {"type": "string", "description": "Short and clear, e.g. \"Photoshop\", \"Streaming\"."},
         "apps": {"type": "array", "items": {"type": "string"}, "description": "Executable names that switch to this profile while in front (Photoshop.exe, obs64.exe); see list_apps."},
+        "hubs": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "Only with more than one hub: the hubs this profile switches when its app comes to the front or it is picked (1 = the first hub, 2 = the one whose controls are h2/...); the other hubs keep what they showed. Leave out for every hub."},
         "controls": {"type": "object", "additionalProperties": binding_schema(), "description": format!("Control id -> binding. {CONTROL_HELP}")},
         "pages": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}}, "required": ["id", "name"]}, "description": "Extra key pages {id, name}: ids are short words (\"tools\"); a core.page key with params.page = id opens one, params.page \"\" goes back."},
         "color": {"type": "string", "description": "The profile's color #rrggbb (used by the \"profile color\" light style)."},
@@ -559,7 +560,7 @@ pub fn call_tool(api: &dyn Api, name: &str, args: &Value) -> Result<Vec<Value>, 
         "create_profile" => Ok(text(&api.call("POST", "/api/profiles", Some(args))?)),
         "update_profile" => {
             let id = seg(arg(args, "id")?)?;
-            Ok(text(&api.call("POST", &format!("/api/profiles/{id}/update"), Some(&with(&["name", "apps", "color", "edge", "edgeEffect", "edgeSpeed", "panel"])))?))
+            Ok(text(&api.call("POST", &format!("/api/profiles/{id}/update"), Some(&with(&["name", "apps", "hubs", "color", "edge", "edgeEffect", "edgeSpeed", "panel"])))?))
         }
         "set_control" | "clear_control" => {
             let id = seg(arg(args, "profile")?)?;

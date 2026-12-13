@@ -1,5 +1,5 @@
 import type { LanguagePack } from "./i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ModuleKind } from "./deck";
@@ -155,6 +155,9 @@ export interface Profile {
   controls: Record<string, Binding>;
   /** Extra key pages (the main page is not listed). */
   pages?: Page[];
+  /** The hubs this profile switches when it takes over (1 = the first); absent or empty = every
+   * hub. The other hubs keep what they showed. */
+  hubs?: number[];
   /** Base edge light color while this profile is active; absent = the base's rainbow. */
   edge?: string;
   /** Effect of the base edge light (one of `LED_EFFECTS`); absent = static. */
@@ -805,6 +808,8 @@ export interface ProfileSummary {
   id: string;
   name: string;
   apps: string[];
+  /** The hubs it switches when it takes over; absent or empty = every hub. */
+  hubs?: number[];
   /** Shown as a tab in the top bar (absent in old states: profiles without apps are). */
   inBar?: boolean;
   /** A draft of the deck assistant: not in the bar, not switched to, until picked. */
@@ -978,10 +983,50 @@ export interface EngineState {
   foreground: string;
   /** Key page shown on the deck; null = the main page. */
   page: string | null;
+  /** What each hub shows, by hub number, when hubs may differ (profiles bound to some hubs):
+   * hub 1 is always listed and `0` stands for every hub not listed. */
+  shown?: Record<number, HubShows>;
   /** The first-run welcome was dismissed. */
   onboarded: boolean;
   /** The deck is in game mode. */
   playing: boolean;
+}
+
+/** Sent on the window when the user picked a profile in it: its id. */
+export const PICKED_EVENT = "hubdeck:picked";
+
+/** The profile and key page a hub shows. */
+export interface HubShows {
+  profile: string | null;
+  page: string | null;
+}
+
+/** What `hub` shows: its own profile and page when a profile bound to some hubs shows, else the deck's. */
+export function shownOn(state: EngineState, hub: number): HubShows {
+  return state.shown?.[hub] ?? state.shown?.[0] ?? { profile: state.active, page: state.page };
+}
+
+/** The state as one hub's: `active` and `page` are what that hub shows (the window shows and
+ * edits one hub at a time). The same object while every hub shows the deck's profile. */
+export function seenFrom(state: EngineState, hub: number): EngineState {
+  const { profile, page } = shownOn(state, hub);
+  return profile === state.active && page === state.page ? state : { ...state, active: profile, page };
+}
+
+/** The hubs that show profile `id` now, when the hubs do not all show the same; else none. */
+export function hubsShowing(state: EngineState, id: string, hubs: number[]): number[] {
+  const shows = hubs.map((h) => shownOn(state, h).profile);
+  return shows.every((p) => p === shows[0]) ? [] : hubs.filter((_, i) => shows[i] === id);
+}
+
+/** A profile's controls moved from one hub to another (`h2/keys.4` -> `h3/keys.4`): for a
+ * profile bound to one hub that is bound to another instead. Controls already there give way. */
+export function moveHub(profile: Profile, from: number, to: number): Profile {
+  const moved = Object.entries(profile.controls).filter(([id]) => splitHub(id)[0] === from);
+  if (from === to || !moved.length) return profile;
+  const kept = Object.entries(profile.controls).filter(([id]) => splitHub(id)[0] !== from && splitHub(id)[0] !== to);
+  const there = (id: string) => (to > 1 ? `h${to}/${splitHub(id)[1]}` : splitHub(id)[1]);
+  return { ...profile, controls: Object.fromEntries([...kept, ...moved.map(([id, b]) => [there(id), b] as const)]) };
 }
 
 export interface GameSummary {
@@ -1494,7 +1539,8 @@ export const api = {
   saveProfile: (profile: Profile) => edited(invoke("profile_save", { profile })),
   createProfile: (name: string, from?: string) => invoke<Profile>("profile_create", { name, from: from ?? null }),
   deleteProfile: (id: string) => invoke("profile_delete", { id }),
-  activate: (id: string) => invoke("profile_activate", { id }),
+  /** Pick a profile by hand; the window hears it (`PICKED_EVENT`) and shows a hub the profile is bound to. */
+  activate: (id: string) => invoke("profile_activate", { id }).then(() => void window.dispatchEvent(new CustomEvent(PICKED_EVENT, { detail: id }))),
   autoSeen: () => invoke("auto_seen"),
   crashReport: () => invoke<CrashReport | null>("crash_report"),
   crashSeen: () => invoke("crash_seen"),
@@ -1535,7 +1581,8 @@ export const api = {
   importProfile: (path: string) => invoke<Imported>("profile_import", { path }),
   /** "Adapt to my modules": what was copied where (empty: nothing had to move). */
   adaptProfile: (id: string) => invoke<Moved[]>("profile_adapt", { id }),
-  setPage: (page: string | null) => invoke("page_set", { page }),
+  /** Show a key page of the profile `hub` shows (every hub showing that profile follows). */
+  setPage: (page: string | null, hub = 1) => invoke("page_set", { hub, page }),
   importImage: (path: string) => invoke<string>("image_import", { path }),
   imageThumb: (name: string) => invoke<string | null>("image_thumb", { name }),
   petPreview: (params: Record<string, unknown>) => invoke<string[]>("pet_preview", { params }),
@@ -1686,11 +1733,17 @@ export interface EngineView {
   icons: IconDef[];
   error: { control: string; message: string } | null;
   reloadProfile: () => void;
+  /** The hub the window shows: `state.active`, `state.page` and `profile` are what it shows. */
+  hub?: number;
+  /** Every hub attached, and what to call one (its name, else its number). */
+  hubs?: number[];
+  hubLabel?: (hub: number) => string;
 }
 
-/** Engine state, the active profile, the catalog and the latest action error. */
-export function useEngine(): EngineView {
-  const [state, setState] = useState<EngineState | null>(null);
+/** Engine state, the profile the hub in view shows, the catalog and the latest action error. */
+export function useEngine(hub = 1): EngineView {
+  const [raw, setState] = useState<EngineState | null>(null);
+  const state = useMemo(() => raw && seenFrom(raw, hub), [raw, hub]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [icons, setIcons] = useState<IconDef[]>([]);
@@ -1725,7 +1778,7 @@ export function useEngine(): EngineView {
     else setProfile(null);
   }, [state]);
 
-  return { state, profile, catalog, icons, error, reloadProfile };
+  return { state, profile, catalog, icons, error, reloadProfile, hub };
 }
 
 /** How long HubDeck's rainbow takes to go round (the same as `leds::RAINBOW_MS`). */

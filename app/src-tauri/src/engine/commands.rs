@@ -164,6 +164,7 @@ pub fn profile_delete(engine: State<'_, Engine>, id: String) -> Res<()> {
         if s.home.as_deref() == Some(id.as_str()) {
             s.home = s.store.fallback_id();
         }
+        s.forget_gone();
     }
     engine.changed();
     Ok(())
@@ -981,10 +982,11 @@ pub async fn image_import(path: String) -> Res<String> {
     tauri::async_runtime::spawn_blocking(move || super::images::import(std::path::Path::new(&path))).await.map_err(io)?
 }
 
-/// Show a key page on the deck (`None` = the main page).
+/// Show a key page on the deck (`None` = the main page): a page of the profile `hub` shows
+/// (`None` = hub 1).
 #[tauri::command]
-pub fn page_set(engine: State<'_, Engine>, page: Option<String>) -> Res<()> {
-    engine.set_page(page)
+pub fn page_set(engine: State<'_, Engine>, hub: Option<u16>, page: Option<String>) -> Res<()> {
+    engine.set_page(hub, page)
 }
 
 /// Add a key page to a profile; returns it.
@@ -1083,10 +1085,14 @@ pub fn page_delete(engine: State<'_, Engine>, profile: String, page: String) -> 
         let mut p = s.store.profiles.get(&profile).cloned().ok_or_else(|| format!("no profile {profile}"))?;
         p.pages.retain(|x| x.id != page);
         let prefix = format!("{page}/");
-        p.controls.retain(|id, _| !id.starts_with(&prefix));
+        // every hub's keys of the page (`tools/keys.4`, `h2/tools/keys.4`)
+        p.controls.retain(|id, _| !crate::deck::split_hub(id).1.starts_with(&prefix));
         s.store.save_profile(p).map_err(io)?;
-        if s.page.as_deref() == Some(page.as_str()) {
+        if s.active.as_deref() == Some(profile.as_str()) && s.page.as_deref() == Some(page.as_str()) {
             s.page = None;
+        }
+        if s.hub_pages.get(&profile) == Some(&page) {
+            s.hub_pages.remove(&profile);
         }
     }
     engine.changed();

@@ -8,9 +8,9 @@ import "@fontsource/ibm-plex-sans/600.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "./styles.css";
 import "./theme";
-import { hubsOf, hubView, useDeck, type ControlRef } from "./deck";
+import { hubName, hubsOf, hubView, useDeck, type ControlRef } from "./deck";
 import type { LeftTab } from "./components/Panels";
-import { api, saverEnd, triedPresets, useEngine, useSaverShown } from "./engine";
+import { api, PICKED_EVENT, saverEnd, triedPresets, useEngine, useSaverShown } from "./engine";
 import { DeckView } from "./components/DeckView";
 import { Inspector } from "./components/Inspector";
 import type { SettingsSection } from "./components/Panels";
@@ -56,7 +56,19 @@ export default function App() {
   const live = useMemo(() => hubView(all, hub), [all, hub]);
   // hub 1: the tour, the builder and the living deck are its (their controls have no hub in front)
   const main = useMemo(() => hubView(all, 1), [all]);
-  const view = useEngine();
+  // the profile and page the hub in view shows (a profile bound to some hubs shows on those only)
+  const engine = useEngine(hub);
+  const view = useMemo(() => ({ ...engine, hubs, hubLabel: (h: number) => hubName(all.deck, h) ?? String(h) }), [engine.state, engine.profile, engine.catalog, engine.icons, engine.error, hubs.join(), all.deck.hubs]);
+  // a profile bound to other hubs was picked in the window: show the first hub it is on
+  useEffect(() => {
+    const picked = (e: Event) => {
+      const bound = view.state?.profiles.find((p) => p.id === (e as CustomEvent<string>).detail)?.hubs ?? [];
+      const on = bound.filter((h) => hubs.includes(h));
+      if (on.length && !on.includes(hub)) (setHub(on[0]), setSelected(null));
+    };
+    window.addEventListener(PICKED_EVENT, picked);
+    return () => window.removeEventListener(PICKED_EVENT, picked);
+  }, [view.state?.profiles, hubs.join(), hub]);
   const saverOn = !!useSaverShown();
   // using the window is using HubDeck: it ends a screensaver and keeps the next one from starting
   // (owner, 2026-10-30: the deck's screensaver ran on while he worked in the window, and Deck look

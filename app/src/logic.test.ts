@@ -2,7 +2,7 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { controlId, splitHub, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
+import { controlId, splitHub, hubsShowing, moveHub, seenFrom, shownOn, type EngineState, type Profile, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
 import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, placementKey, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
 import { hubName, hubsOf, hubView, type LiveState, type ModuleInfo } from "./deck";
@@ -34,6 +34,32 @@ describe("more than one hub", () => {
     expect(hubName(named, 1)).toBeNull();
     expect(hubName(named, 3)).toBeNull();
     expect(hubName({ modules: [] } as unknown as LiveState["deck"], 1)).toBeNull();
+  });
+
+  it("shows and edits the profile the hub in view shows", () => {
+    const state = { active: "desk", page: "tools", profiles: [] } as unknown as EngineState;
+    // no profile bound to a hub shows: every hub is the deck's, and the state is not copied
+    expect(shownOn(state, 2)).toEqual({ profile: "desk", page: "tools" });
+    expect(seenFrom(state, 2)).toBe(state);
+    expect(hubsShowing(state, "desk", [1, 2])).toEqual([]);
+    // Discord's profile took hub 2 over; a hub not listed shows what `0` says
+    const split = { ...state, shown: { 0: { profile: "desk", page: "tools" }, 1: { profile: "desk", page: "tools" }, 2: { profile: "discord", page: null } } };
+    expect(seenFrom(split, 1)).toBe(split);
+    expect(seenFrom(split, 2)).toMatchObject({ active: "discord", page: null });
+    expect(shownOn(split, 3)).toEqual({ profile: "desk", page: "tools" });
+    expect(hubsShowing(split, "discord", [1, 2, 3])).toEqual([2]);
+    expect(hubsShowing(split, "desk", [1, 2, 3])).toEqual([1, 3]);
+  });
+
+  it("moves a profile's controls with the hub it is bound to", () => {
+    const b = { action: "core.hotkey" } as Profile["controls"][string];
+    const p = { id: "p", name: "p", version: 1, apps: [], controls: { "h2/keys.4": b, "h2/tools/keys.0:hold": b, "h2/dial": b, "keys.1": b, "h3/keys.4": { ...b, action: "old" } } } as Profile;
+    expect(Object.keys(moveHub(p, 2, 3).controls).sort()).toEqual(["h3/dial", "h3/keys.4", "h3/tools/keys.0:hold", "keys.1"]);
+    expect(moveHub(p, 2, 3).controls["h3/keys.4"].action).toBe("core.hotkey");
+    expect(Object.keys(moveHub(p, 2, 1).controls).sort()).toEqual(["dial", "h3/keys.4", "keys.4", "tools/keys.0:hold"]);
+    // nothing of that hub, or the same hub: the same profile
+    expect(moveHub(p, 4, 2)).toBe(p);
+    expect(moveHub(p, 2, 2)).toBe(p);
   });
 
   it("arranges each hub on its own", () => {

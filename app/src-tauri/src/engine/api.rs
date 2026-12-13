@@ -325,7 +325,7 @@ fn modules(app: &AppHandle) -> Value {
             "faders": "faders.0 .. faders.4: 5 faders (absolute 0..1), each with an LED",
             "rollers": "rollers.0 .. rollers.1: 2 rollers that turn (no press, no LED)",
             "sameKind": "a second module of a kind goes on from the first's numbers (knobs.3 .. knobs.5, faders.5 .. faders.9, rollers.2 .. rollers.3, keys.15 .. keys.29, dial.1); each module keeps its numbers by its serial number; keys modules share the living deck's scene and the screensaver",
-            "hubs": "a second hub (another base with its own modules) has its controls under h2/ (h2/keys.0 .. h2/keys.14, h2/dial, h2/knobs.0; on a page h2/<page>/keys.0), a third under h3/; the first hub's have no prefix; each base keeps its hub number by its serial number; the user may name hubs (hubNames), and a name means that hub's prefix; the living deck's scene, questions and games show on the first hub",
+            "hubs": "a second hub (another base with its own modules) has its controls under h2/ (h2/keys.0 .. h2/keys.14, h2/dial, h2/knobs.0; on a page h2/<page>/keys.0), a third under h3/; the first hub's have no prefix; each base keeps its hub number by its serial number; the user may name hubs (hubNames), and a name means that hub's prefix; a profile's hubs field ([2], [1, 2]; left out = every hub) says which hubs it switches when its app comes to the front or it is picked, the other hubs keep what they showed, and a profile for hub 2 alone holds h2/... controls; the living deck's scene, questions and games show on the first hub",
         },
         "numbering": numbering(app),
         "hubNames": hub_names(app),
@@ -364,7 +364,7 @@ fn games() -> Value {
 
 fn profiles(engine: &Engine) -> Value {
     let state = serde_json::to_value(engine.lock().state()).unwrap_or_default();
-    json!({ "profiles": state["profiles"], "active": state["active"], "home": state["home"] })
+    json!({ "profiles": state["profiles"], "active": state["active"], "home": state["home"], "shown": state["shown"] })
 }
 
 fn is_hex(s: &str) -> bool {
@@ -597,6 +597,9 @@ pub fn check_profile(p: &Profile) -> (Vec<String>, Vec<String>) {
             }
         }
     }
+    if p.hubs.contains(&0) {
+        errors.push("hubs: hub numbers start at 1 (1 = the first hub, 2 = the one whose controls are h2/...); leave hubs out for every hub".to_string());
+    }
     for page in &p.pages {
         if page.id.is_empty() || page.id.contains(['/', ':', '.']) {
             errors.push(format!("page id {:?}: use a short word without / : .", page.id));
@@ -609,7 +612,7 @@ pub fn check_profile(p: &Profile) -> (Vec<String>, Vec<String>) {
 }
 
 /// Fields of a profile an assistant may set besides its controls.
-const PROFILE_FIELDS: [&str; 10] = ["name", "apps", "controls", "pages", "edge", "edgeEffect", "edgeSpeed", "panel", "color", "effects"];
+const PROFILE_FIELDS: [&str; 11] = ["name", "apps", "hubs", "controls", "pages", "edge", "edgeEffect", "edgeSpeed", "panel", "color", "effects"];
 
 /// Overlay `fields` of `body` on `base` (a profile as JSON) and read it back as a profile.
 fn merged(base: Value, body: &Value, fields: &[&str]) -> Result<Profile, (u16, String)> {
@@ -626,6 +629,8 @@ fn save_checked(engine: &Engine, mut p: Profile) -> Answer {
     if p.assistant {
         give_bare_keys_an_icon(&mut p);
     }
+    p.hubs.sort_unstable();
+    p.hubs.dedup();
     let (errors, warnings) = check_profile(&p);
     if !errors.is_empty() {
         return Err(bad(format!("nothing saved; fix these: {}", errors.join("; "))));
@@ -787,7 +792,8 @@ fn delete_page(engine: &Engine, id: &str, page: &str) -> Answer {
     }
     p.pages.retain(|pg| pg.id != page);
     let prefix = format!("{page}/");
-    p.controls.retain(|c, _| !c.starts_with(&prefix));
+    // every hub's keys of the page (`tools/keys.4`, `h2/tools/keys.4`)
+    p.controls.retain(|c, _| !crate::deck::split_hub(c).1.starts_with(&prefix));
     engine.lock().store.save_profile(p).map_err(|e| (500, e.to_string()))?;
     engine.changed();
     Ok(json!({ "ok": true }))
@@ -848,16 +854,20 @@ fn ask_answer(engine: &Engine, id: &str) -> Answer {
     })
 }
 
-/// What the controls are set to now: the active profile and page, the values the faders, knobs
-/// and the dial last set (0-100).
+/// What the controls are set to now: the profile and page the first hub shows (`hubs`: each hub's,
+/// when they may differ; `0` = every hub not listed), the values the faders, knobs and the dial
+/// last set (0-100).
 fn controls(engine: &Engine) -> Value {
     let s = engine.lock();
-    let profile = s.active.as_ref().and_then(|id| s.store.profiles.get(id));
+    let profile = s.profile_on(1);
+    let hubs: std::collections::BTreeMap<u16, Value> =
+        s.state().shown.into_iter().map(|(hub, shows)| (hub, json!({"profile": shows.profile.as_ref().and_then(|id| s.store.profiles.get(id)).map(|p| p.name.clone()), "page": shows.page}))).collect();
     let mut values: Vec<(String, f32)> = s.levels.iter().map(|(k, v)| (k.clone(), (v * 100.0).round())).collect();
     values.sort_by(|a, b| a.0.cmp(&b.0));
     json!({
         "profile": profile.map(|p| p.name.clone()),
-        "page": s.page.clone(),
+        "page": s.page_on(1),
+        "hubs": hubs,
         "values": values.into_iter().map(|(k, v)| json!({"control": k, "value": v})).collect::<Vec<_>>(),
     })
 }
