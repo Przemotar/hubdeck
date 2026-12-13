@@ -253,13 +253,13 @@ pub fn same_kind_text(app: &AppHandle) -> String {
     let snapshot = deck.snapshot();
     let mut parts = Vec::new();
     for (kind, count) in [("knobs", 3u16), ("faders", 5), ("rollers", 2), ("keys", 15), ("dial", 1)] {
-        let mut firsts: Vec<u16> = snapshot.modules.iter().filter(|m| m.kind == kind).map(|m| m.first).collect();
+        let mut firsts: Vec<u16> = snapshot.modules.iter().filter(|m| m.kind == kind && m.hub <= 1).map(|m| m.first).collect();
         if firsts.len() < 2 {
             continue;
         }
         firsts.sort_unstable();
         parts.push(match kind {
-            "dial" => format!("{} dials ({})", firsts.len(), firsts.iter().map(|f| crate::deck::dial_id(*f as u8)).collect::<Vec<_>>().join(", ")),
+            "dial" => format!("{} dials ({})", firsts.len(), firsts.iter().map(|f| crate::deck::control_id(1, "dial", *f)).collect::<Vec<_>>().join(", ")),
             _ => format!("{} {kind} modules ({})", firsts.len(), firsts.iter().map(|f| format!("{kind}.{f} .. {kind}.{}", f + count - 1)).collect::<Vec<_>>().join(", ")),
         });
     }
@@ -270,7 +270,7 @@ pub fn same_kind_text(app: &AppHandle) -> String {
 fn numbering(app: &AppHandle) -> Value {
     let mut out = serde_json::Map::new();
     if let Some(deck) = app.try_state::<Deck>() {
-        for m in deck.snapshot().modules.iter().filter(|m| m.kind != "base") {
+        for m in deck.snapshot().modules.iter().filter(|m| m.kind != "base" && m.hub <= 1) {
             if let Some(list) = out.entry(m.kind).or_insert_with(|| json!([])).as_array_mut() {
                 list.push(json!(m.first));
             }

@@ -35,6 +35,9 @@ pub struct ModuleInfo {
     /// (remembered by serial number in `module-numbers.json`), so taking one off never hands its
     /// actions to another (owner, 2026-11-01); every kind works this way since 2026-11-02 (owner).
     pub first: u16,
+    /// The hub (base) it hangs from: 1 for the first base ever seen, kept by the base's serial in
+    /// `hub-numbers.json`. Modules of hub 1 keep the control ids they had before multi-hub.
+    pub hub: u16,
 }
 
 /// Kinds whose second module gets controls of its own: every kind with controls (the base has none).
@@ -190,25 +193,42 @@ pub enum UiEvent {
     },
 }
 
-/// The control id of dial `index`: the first is `dial` (every profile made before a second dial
-/// was possible names it so), a second `dial.1`.
-pub fn dial_id(index: u8) -> String {
-    if index == 0 { "dial".into() } else { format!("dial.{index}") }
+/// The one place a control id is made (multi-hub; owner, 2026-12-12): control `index` of `kind`
+/// on hub `hub`. Hub 1 (and 0, no hub known) keeps the ids profiles have always used (`keys.4`,
+/// `dial`, `dial.1`, `base`); hub 2 on gets a prefix (`h2/keys.4`, `h2/dial`, `h2/base`).
+pub fn control_id(hub: u16, kind: &str, index: u16) -> String {
+    let control = match (kind, index) {
+        ("dial", 0) | ("base", _) => kind.to_string(),
+        _ => format!("{kind}.{index}"),
+    };
+    if hub > 1 { format!("h{hub}/{control}") } else { control }
 }
 
-/// UI event -> (control id, engine input), e.g. ("keys.4", Press(true)).
-fn engine_input(ev: &UiEvent) -> Option<(String, InputEvent)> {
+/// The hub of a control id and the rest: `h2/keys.4` -> (2, `keys.4`), `keys.4` -> (1, `keys.4`).
+pub fn split_hub(id: &str) -> (u16, &str) {
+    id.strip_prefix('h').and_then(|r| r.split_once('/')).and_then(|(n, rest)| Some((n.parse::<u16>().ok().filter(|n| *n > 1)?, rest))).unwrap_or((1, id))
+}
+
+/// The key a module's group is remembered by in `module-numbers.json`: its id on hub 1 (as before
+/// multi-hub), with the hub in front on another (`h2/keys:SERIAL`), so it numbers anew there.
+fn remembered_key(hub: u16, id: &str) -> String {
+    if hub > 1 { format!("h{hub}/{id}") } else { id.to_string() }
+}
+
+/// UI event on hub `hub` -> (control id, engine input), e.g. ("keys.4", Press(true)).
+fn engine_input(ev: &UiEvent, hub: u16) -> Option<(String, InputEvent)> {
+    let id = |kind: &str, index: &u8| control_id(hub, kind, u16::from(*index));
     Some(match ev {
-        UiEvent::KeyDown { index, .. } => (format!("keys.{index}"), InputEvent::Press(true)),
-        UiEvent::KeyUp { index, .. } => (format!("keys.{index}"), InputEvent::Press(false)),
-        UiEvent::Fader { index, value, .. } => (format!("faders.{index}"), InputEvent::Slide(*value)),
-        UiEvent::Knob { index, delta, .. } => (format!("knobs.{index}"), InputEvent::Turn(*delta)),
-        UiEvent::KnobDown { index, .. } => (format!("knobs.{index}"), InputEvent::Press(true)),
-        UiEvent::KnobUp { index, .. } => (format!("knobs.{index}"), InputEvent::Press(false)),
-        UiEvent::Roller { index, delta, .. } => (format!("rollers.{index}"), InputEvent::Turn(*delta)),
-        UiEvent::Dial { index, delta, .. } => (dial_id(*index), InputEvent::Turn(*delta)),
-        UiEvent::DialDown { index, .. } => (dial_id(*index), InputEvent::Press(true)),
-        UiEvent::DialUp { index, .. } => (dial_id(*index), InputEvent::Press(false)),
+        UiEvent::KeyDown { index, .. } => (id("keys", index), InputEvent::Press(true)),
+        UiEvent::KeyUp { index, .. } => (id("keys", index), InputEvent::Press(false)),
+        UiEvent::Fader { index, value, .. } => (id("faders", index), InputEvent::Slide(*value)),
+        UiEvent::Knob { index, delta, .. } => (id("knobs", index), InputEvent::Turn(*delta)),
+        UiEvent::KnobDown { index, .. } => (id("knobs", index), InputEvent::Press(true)),
+        UiEvent::KnobUp { index, .. } => (id("knobs", index), InputEvent::Press(false)),
+        UiEvent::Roller { index, delta, .. } => (id("rollers", index), InputEvent::Turn(*delta)),
+        UiEvent::Dial { index, delta, .. } => (id("dial", index), InputEvent::Turn(*delta)),
+        UiEvent::DialDown { index, .. } => (id("dial", index), InputEvent::Press(true)),
+        UiEvent::DialUp { index, .. } => (id("dial", index), InputEvent::Press(false)),
         UiEvent::Snapshot { .. } => return None,
     })
 }
@@ -236,31 +256,83 @@ struct Inner {
     looking_since: Option<Instant>,
     /// Each attached module's group (see [`assign_groups`]), by id.
     groups: BTreeMap<String, u16>,
-    /// Every module's group as last given, attached or not (`module-numbers.json`).
+    /// Every module's group as last given, attached or not (`module-numbers.json`), by
+    /// [`remembered_key`].
     remembered: BTreeMap<String, u16>,
     numbers_file: Option<std::path::PathBuf>,
+    /// Each attached module's hub, by id (see [`ModuleInfo::hub`]).
+    hub_of: BTreeMap<String, u16>,
+    /// Every base's hub number, by the base's serial, attached or not (`hub-numbers.json`).
+    hub_numbers: BTreeMap<String, u16>,
+    hubs_file: Option<std::path::PathBuf>,
+}
+
+fn save_json<T: Serialize>(path: Option<&std::path::Path>, what: &str, value: &T) {
+    let Some(path) = path else { return };
+    match serde_json::to_string_pretty(value) {
+        Ok(text) => {
+            if let Err(e) = std::fs::write(path, text) {
+                log::warn!("{what} not saved: {e}");
+            }
+        }
+        Err(e) => log::warn!("{what} not saved: {e}"),
+    }
+}
+
+/// Hub numbers for bases that have none yet: the lowest number no base was ever given, so a base
+/// taken off keeps its number. Several new at once: the one holding most of hub 1's remembered
+/// first modules (the deck from before multi-hub) first, then by port path.
+fn number_new_hubs(bases: &[&ModuleInfo], modules: &[&ModuleInfo], numbers: &mut BTreeMap<String, u16>, remembered: &BTreeMap<String, u16>) -> bool {
+    let mut new: Vec<&ModuleInfo> = bases.iter().copied().filter(|b| !numbers.contains_key(&b.serial)).collect();
+    if new.is_empty() {
+        return false;
+    }
+    let firsts = |b: &ModuleInfo| modules.iter().filter(|m| remembered.get(&m.id) == Some(&0) && base_of(m, bases.iter().copied()).is_some_and(|o| o.id == b.id)).count();
+    new.sort_by_key(|b| (std::cmp::Reverse(firsts(b)), b.port_path.clone(), b.serial.clone()));
+    for b in new {
+        let n = (1u16..).find(|n| !numbers.values().any(|v| v == n)).unwrap_or(1);
+        log::info!("{} is hub {n}", b.id);
+        numbers.insert(b.serial.clone(), n);
+    }
+    true
 }
 
 impl Inner {
     /// Give the attached modules their groups after one came or went; new ones are remembered.
+    /// Hubs are numbered first (new bases get a number), then each hub's modules on their own.
     fn renumber(&mut self) {
-        self.groups = assign_groups(self.modules.values(), &self.remembered);
+        let all: Vec<&ModuleInfo> = self.modules.values().collect();
+        let bases: Vec<&ModuleInfo> = all.iter().copied().filter(|m| m.kind == "base").collect();
+        if number_new_hubs(&bases, &all, &mut self.hub_numbers, &self.remembered) {
+            save_json(self.hubs_file.as_deref(), "hub numbers", &self.hub_numbers);
+        }
+        // a module with no base found (none attached, or its own not yet there) counts as hub 1;
+        // with bases attached its group is not remembered until its base is known
+        let mut by_hub: BTreeMap<u16, Vec<&ModuleInfo>> = BTreeMap::new();
+        let mut known = BTreeMap::new();
+        for m in &all {
+            let base = base_of(m, bases.iter().copied());
+            let hub = base.and_then(|b| self.hub_numbers.get(&b.serial).copied()).unwrap_or(1);
+            known.insert(m.id.clone(), base.is_some() || bases.is_empty());
+            by_hub.entry(hub).or_default().push(m);
+        }
+        self.groups.clear();
+        self.hub_of.clear();
         let mut changed = false;
-        for (id, g) in &self.groups {
-            if self.modules.get(id).is_some_and(|m| OWN_CONTROLS.iter().any(|k| k.name() == m.kind)) && self.remembered.get(id) != Some(g) {
-                self.remembered.insert(id.clone(), *g);
-                changed = true;
+        for (hub, ms) in by_hub {
+            let remembered: BTreeMap<String, u16> = ms.iter().filter_map(|m| Some((m.id.clone(), *self.remembered.get(&remembered_key(hub, &m.id))?))).collect();
+            for (id, g) in assign_groups(ms.into_iter(), &remembered) {
+                self.hub_of.insert(id.clone(), hub);
+                let own = self.modules.get(&id).is_some_and(|m| OWN_CONTROLS.iter().any(|k| k.name() == m.kind));
+                if own && known[&id] && remembered.get(&id) != Some(&g) {
+                    self.remembered.insert(remembered_key(hub, &id), g);
+                    changed = true;
+                }
+                self.groups.insert(id, g);
             }
         }
-        if changed && let Some(path) = &self.numbers_file {
-            match serde_json::to_string_pretty(&self.remembered) {
-                Ok(text) => {
-                    if let Err(e) = std::fs::write(path, text) {
-                        log::warn!("module numbers not saved: {e}");
-                    }
-                }
-                Err(e) => log::warn!("module numbers not saved: {e}"),
-            }
+        if changed {
+            save_json(self.numbers_file.as_deref(), "module numbers", &self.remembered);
         }
         let second: Vec<String> = self.groups.iter().filter(|(_, g)| **g > 0).map(|(id, g)| format!("{id} -> {}", self.modules.get(id).map_or(0, |m| first_of(m.kind, *g)))).collect();
         if !second.is_empty() {
@@ -273,6 +345,11 @@ impl Inner {
         self.modules.get(id).map_or(0, |m| first_of(m.kind, self.groups.get(id).copied().unwrap_or(0)))
     }
 
+    /// The hub of attached module `id` (1 if not known).
+    fn hub(&self, id: &str) -> u16 {
+        self.hub_of.get(id).copied().unwrap_or(1)
+    }
+
     fn snapshot(&self) -> DeckSnapshot {
         let modules = self
             .modules
@@ -283,7 +360,7 @@ impl Inner {
                     (Some(p), Some(b)) => mh_device::location::slot_in_base(p, b),
                     _ => None,
                 };
-                ModuleInfo { slot, first: self.first(&m.id), ..m.clone() }
+                ModuleInfo { slot, first: self.first(&m.id), hub: self.hub(&m.id), ..m.clone() }
             })
             .collect();
         DeckSnapshot {
@@ -371,11 +448,17 @@ impl Deck {
 
     /// Where input and deck changes go besides the window. Set before [`Deck::spawn`].
     /// Where each module's control numbers are kept (`module-numbers.json`), read now.
+    /// The hub numbers (`hub-numbers.json`) are kept beside it.
     pub fn set_numbers_file(&self, path: std::path::PathBuf) {
-        let remembered = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        fn read<T: serde::de::DeserializeOwned + Default>(path: &std::path::Path) -> T {
+            std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        }
+        let hubs = path.with_file_name("hub-numbers.json");
         let mut inner = self.lock();
-        inner.remembered = remembered;
+        inner.remembered = read(&path);
+        inner.hub_numbers = read(&hubs);
         inner.numbers_file = Some(path);
+        inner.hubs_file = Some(hubs);
         inner.renumber();
     }
 
@@ -488,7 +571,7 @@ impl Deck {
             for (i, (kind, path)) in modules.into_iter().enumerate() {
                 let serial = format!("VIRTUAL{i}");
                 let id = format!("{}:{serial}", kind.name());
-                inner.modules.insert(id.clone(), ModuleInfo { id, kind: kind.name(), serial, firmware: None, slot: None, port_path: Some(path), first: 0 });
+                inner.modules.insert(id.clone(), ModuleInfo { id, kind: kind.name(), serial, firmware: None, slot: None, port_path: Some(path), first: 0, hub: 1 });
             }
             inner.renumber();
             inner.orientation = Some("horizontal");
@@ -501,15 +584,17 @@ impl Deck {
     /// Test mode: a control of a virtual module used as if by hand (`keys` 4 `press`, `dial` `turn`
     /// -1, `faders` 2 `slide` 60, `knobs` 4 `turn` 1 on a second knobs module); the window and the
     /// engine get what the hardware would send.
+    /// `kind` may name a hub (`h2/keys`).
     pub fn virtual_input(&self, kind: &str, index: u8, gesture: &str, value: i64) -> Result<(), String> {
         let app = self.app.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or("not started")?;
+        let (hub, kind) = split_hub(kind);
         // the module whose numbers hold `index` (the last one starting at or below it)
         let (module, first) = {
             let inner = self.lock();
             inner
                 .modules
                 .values()
-                .filter(|m| m.kind == kind)
+                .filter(|m| m.kind == kind && inner.hub(&m.id) == hub)
                 .map(|m| (m.id.clone(), inner.first(&m.id)))
                 .filter(|(_, f)| *f <= u16::from(index))
                 .max_by_key(|(_, f)| *f)
@@ -528,7 +613,7 @@ impl Deck {
             _ => return Err(format!("{kind} cannot {gesture}")),
         };
         for ui in events.into_iter().map(|ui| numbered(ui, first)) {
-            if let Some((control, input)) = engine_input(&ui) {
+            if let Some((control, input)) = engine_input(&ui, hub) {
                 self.to_engine(EngineMsg::Input { control, event: input });
             }
             let _ = app.emit(DECK_EVENT, ui);
@@ -577,9 +662,11 @@ impl Deck {
 
     /// Forward hub events until the app stops or the deck is paused or suspended.
     fn serve(&self, app: &AppHandle, hub: &Hub) {
+        // all in before numbering: a module seen before its base would be numbered on hub 1
         for m in hub.modules() {
-            self.on_connected(hub, &m.id);
+            self.on_connected(hub, &m.id, false);
         }
+        self.lock().renumber();
         self.publish_snapshot(app);
         self.to_engine(EngineMsg::DeckChanged);
         let mut fader_seen = std::collections::HashSet::<String>::new();
@@ -588,7 +675,7 @@ impl Deck {
             let Ok(event) = hub.events().recv_timeout(Duration::from_millis(50)) else { continue };
             let ui = match event {
                 Event::Connected(id) => {
-                    self.on_connected(hub, &id);
+                    self.on_connected(hub, &id, true);
                     self.publish_snapshot(app);
                     self.to_engine(EngineMsg::DeckChanged);
                     continue;
@@ -630,7 +717,7 @@ impl Deck {
                 Event::DialUp { module } => UiEvent::DialUp { module: module_key(&module), index: 0 },
             };
             // a second module of a kind: its controls numbered after the first's
-            let ui = {
+            let (ui, hub_n) = {
                 let inner = self.lock();
                 let module = match &ui {
                     UiEvent::Fader { module, .. }
@@ -645,8 +732,9 @@ impl Deck {
                     | UiEvent::DialUp { module, .. } => Some(module.clone()),
                     UiEvent::Snapshot { .. } => None,
                 };
-                let first = module.map_or(0, |m| inner.first(&m));
-                numbered(ui, first)
+                let first = module.as_deref().map_or(0, |m| inner.first(m));
+                let hub = module.as_deref().map_or(1, |m| inner.hub(m));
+                (numbered(ui, first), hub)
             };
             // a fader reports its position once when attached; that only feeds the drawing,
             // actions run when it is moved (otherwise starting the app would set volumes)
@@ -658,9 +746,9 @@ impl Deck {
                 _ => false,
             };
             match (baseline, &ui) {
-                (true, UiEvent::Fader { index, value, .. }) => self.to_engine(EngineMsg::Level { control: format!("faders.{index}"), value: *value }),
+                (true, UiEvent::Fader { index, value, .. }) => self.to_engine(EngineMsg::Level { control: control_id(hub_n, "faders", u16::from(*index)), value: *value }),
                 (false, _) => {
-                    if let Some((control, input)) = engine_input(&ui) {
+                    if let Some((control, input)) = engine_input(&ui, hub_n) {
                         self.to_engine(EngineMsg::Input { control, event: input });
                     }
                 }
@@ -674,7 +762,7 @@ impl Deck {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn on_connected(&self, hub: &Hub, id: &ModuleId) {
+    fn on_connected(&self, hub: &Hub, id: &ModuleId, renumber: bool) {
         let Some(m) = hub.module(id) else { return };
         let firmware = m.firmware().ok().flatten();
         if id.kind == ModuleKind::Base
@@ -683,11 +771,13 @@ impl Deck {
             self.lock().orientation = Some(orientation_name(o));
         }
         crate::module_check::note(&module_key(id), "attached", firmware.as_deref().map(|f| format!("firmware {f}")).unwrap_or_else(|| "no firmware answer".into()));
-        let info = ModuleInfo { id: module_key(id), kind: id.kind.name(), serial: id.serial.clone(), firmware, slot: None, port_path: m.port_path.clone(), first: 0 };
+        let info = ModuleInfo { id: module_key(id), kind: id.kind.name(), serial: id.serial.clone(), firmware, slot: None, port_path: m.port_path.clone(), first: 0, hub: 1 };
         let mut inner = self.lock();
         inner.unresponsive.remove(id.kind.name());
         inner.modules.insert(info.id.clone(), info);
-        inner.renumber();
+        if renumber {
+            inner.renumber();
+        }
     }
 
     fn publish_snapshot(&self, app: &AppHandle) {
@@ -698,7 +788,7 @@ impl Deck {
 #[cfg(test)]
 mod tests {
     fn module(kind: ModuleKind, serial: &str, path: &[u8]) -> ModuleInfo {
-        ModuleInfo { id: format!("{}:{serial}", kind.name()), kind: kind.name(), serial: serial.into(), firmware: None, slot: None, port_path: Some(path.to_vec()), first: 0 }
+        ModuleInfo { id: format!("{}:{serial}", kind.name()), kind: kind.name(), serial: serial.into(), firmware: None, slot: None, port_path: Some(path.to_vec()), first: 0, hub: 1 }
     }
 
     #[test]
@@ -737,13 +827,13 @@ mod tests {
     #[test]
     fn events_of_a_second_module_go_on_from_the_firsts_numbers() {
         let ui = numbered(UiEvent::Knob { module: "knobs:B".into(), index: 1, delta: 1 }, 3);
-        assert_eq!(engine_input(&ui).map(|(c, _)| c).as_deref(), Some("knobs.4"));
+        assert_eq!(engine_input(&ui, 1).map(|(c, _)| c).as_deref(), Some("knobs.4"));
         let ui = numbered(UiEvent::KeyDown { module: "keys:K2".into(), index: 4 }, 15);
-        assert_eq!(engine_input(&ui).map(|(c, _)| c).as_deref(), Some("keys.19"), "a second keys module's keys go on from 15");
+        assert_eq!(engine_input(&ui, 1).map(|(c, _)| c).as_deref(), Some("keys.19"), "a second keys module's keys go on from 15");
         let ui = numbered(UiEvent::Dial { module: "dial:D2".into(), index: 0, delta: 1 }, 1);
-        assert_eq!(engine_input(&ui).map(|(c, _)| c).as_deref(), Some("dial.1"));
+        assert_eq!(engine_input(&ui, 1).map(|(c, _)| c).as_deref(), Some("dial.1"));
         let ui = numbered(UiEvent::DialDown { module: "dial:D1".into(), index: 0 }, 0);
-        assert_eq!(engine_input(&ui).map(|(c, _)| c).as_deref(), Some("dial"), "the first dial keeps its old name");
+        assert_eq!(engine_input(&ui, 1).map(|(c, _)| c).as_deref(), Some("dial"), "the first dial keeps its old name");
     }
 
     use super::*;
@@ -792,6 +882,91 @@ mod tests {
         let keys = module(ModuleKind::Keys, "K", &[2, 1, 2, 3]);
         assert_eq!(base_of(&keys, [&a, &b].into_iter()).map(|b| b.id.as_str()), Some("base:B"));
         assert!(base_of(&module(ModuleKind::Keys, "X", &[3, 1, 2, 3]), [&a, &b].into_iter()).is_none(), "no base on that bus");
+    }
+
+    #[test]
+    fn control_ids_name_the_hub_from_hub_2_on() {
+        assert_eq!(control_id(1, "keys", 4), "keys.4");
+        assert_eq!(control_id(0, "dial", 0), "dial");
+        assert_eq!(control_id(1, "dial", 1), "dial.1");
+        assert_eq!(control_id(1, "base", 0), "base");
+        assert_eq!(control_id(2, "keys", 4), "h2/keys.4");
+        assert_eq!(control_id(2, "dial", 0), "h2/dial");
+        assert_eq!(control_id(5, "base", 0), "h5/base");
+        for id in ["keys.4", "h2/keys.4", "h2/dial", "h12/faders.3", "dial.1"] {
+            let (hub, rest) = split_hub(id);
+            let (kind, n) = rest.split_once('.').map_or((rest, 0), |(k, n)| (k, n.parse().unwrap()));
+            assert_eq!(control_id(hub, kind, n), id);
+        }
+        // a page's key (`tools/keys.4`) and `h1/..` are not another hub
+        assert_eq!(split_hub("tools/keys.4"), (1, "tools/keys.4"));
+        assert_eq!(split_hub("h1/keys.4"), (1, "h1/keys.4"));
+        let ui = UiEvent::DialDown { module: "dial:D2".into(), index: 0 };
+        assert_eq!(engine_input(&ui, 2).map(|(c, _)| c).as_deref(), Some("h2/dial"));
+    }
+
+    #[test]
+    fn hubs_keep_their_numbers_and_number_their_modules_on_their_own() {
+        // the owner's two hubs (MULTI-HUB.md) with the bus in front; hub B's base sorts first
+        let a = module(ModuleKind::Base, "600815", &[2, 1, 1, 4, 4]);
+        let b = module(ModuleKind::Base, "600614", &[1, 5, 3, 1, 4, 4]);
+        let hub_a = [
+            module(ModuleKind::Keys, "KA", &[2, 1, 1, 1, 1]),
+            module(ModuleKind::Knobs, "NA", &[2, 1, 1, 3, 4]),
+            module(ModuleKind::Dial, "DA", &[2, 1, 1, 4, 3]),
+            module(ModuleKind::Faders, "FA", &[2, 1, 2, 3]),
+        ];
+        let hub_b = [module(ModuleKind::Keys, "KB", &[1, 5, 3, 1, 1, 3]), module(ModuleKind::Faders, "FB", &[1, 5, 3, 4, 2]), module(ModuleKind::Rollers, "RB", &[1, 5, 3, 4, 4])];
+        // numbers from before multi-hub: one deck, hub B's keys and faders after hub A's
+        let mut inner =
+            Inner { remembered: BTreeMap::from([("keys:KA".into(), 0), ("keys:KB".into(), 1), ("faders:FA".into(), 0), ("faders:FB".into(), 1), ("knobs:NA".into(), 0)]), ..Inner::default() };
+        // as the hub reports them: hub B's modules before any base
+        for m in hub_b.iter().chain(&hub_a).chain([&b, &a]) {
+            inner.modules.insert(m.id.clone(), m.clone());
+        }
+        inner.renumber();
+        // the hub with the deck's first modules is hub 1 though its base sorts second
+        assert_eq!(inner.hub_numbers, BTreeMap::from([("600815".into(), 1), ("600614".into(), 2)]));
+        let ids: BTreeMap<String, (u16, u16)> = inner.snapshot().modules.into_iter().map(|m| (m.id, (m.hub, m.first))).collect();
+        // hub 1 keeps today's ids (keys.0, knobs.0, dial, faders.0)
+        for id in ["keys:KA", "knobs:NA", "dial:DA", "faders:FA", "base:600815"] {
+            assert_eq!(ids[id], (1, 0), "{id}");
+        }
+        // hub 2 numbers from 0 again: h2/keys.0, h2/faders.0
+        for id in ["keys:KB", "faders:FB", "rollers:RB", "base:600614"] {
+            assert_eq!(ids[id], (2, 0), "{id}");
+        }
+        assert_eq!(control_id(ids["keys:KB"].0, "keys", ids["keys:KB"].1 + 4), "h2/keys.4");
+        // remembered per hub; hub 1's entries untouched
+        assert_eq!(inner.remembered.get("h2/keys:KB"), Some(&0));
+        assert_eq!(inner.remembered.get("keys:KA"), Some(&0));
+        // a second keys module on hub 2 goes on from h2/keys.15, and keeps it when the first goes
+        let kb2 = module(ModuleKind::Keys, "KB2", &[1, 5, 3, 1, 2, 3]);
+        inner.modules.insert(kb2.id.clone(), kb2.clone());
+        inner.renumber();
+        assert_eq!((inner.hub("keys:KB2"), inner.first("keys:KB2")), (2, 15));
+        inner.modules.remove("keys:KB");
+        inner.renumber();
+        assert_eq!(inner.first("keys:KB2"), 15);
+        // hub A taken off and put back keeps 1; a new hub C is 3, never 1
+        for m in std::iter::once(&a).chain(&hub_a) {
+            inner.modules.remove(&m.id);
+        }
+        inner.renumber();
+        let c = module(ModuleKind::Base, "C", &[3, 1, 4, 4]);
+        let kc = module(ModuleKind::Keys, "KC", &[3, 1, 1, 1]);
+        for m in [&c, &kc].into_iter().chain([&a]).chain(&hub_a) {
+            inner.modules.insert(m.id.clone(), m.clone());
+        }
+        inner.renumber();
+        assert_eq!((inner.hub("base:600815"), inner.hub("keys:KA"), inner.first("keys:KA")), (1, 1, 0));
+        assert_eq!((inner.hub("keys:KC"), inner.first("keys:KC")), (3, 0));
+        // a module whose base is not attached yet: not remembered (it would be numbered on hub 1)
+        let stray = module(ModuleKind::Knobs, "NX", &[4, 1, 3, 4]);
+        inner.modules.insert(stray.id.clone(), stray);
+        inner.renumber();
+        assert_eq!(inner.hub("knobs:NX"), 1);
+        assert!(!inner.remembered.contains_key("knobs:NX"));
     }
 
     #[test]

@@ -2290,7 +2290,7 @@ impl Worker {
         if let (Some(index), InputEvent::Press(true)) = (control.strip_prefix("keys.").and_then(|i| i.parse::<usize>().ok()), event) {
             self.press_flash = Some((index, Instant::now()));
             // the scene is on the main keys module only: a second module's key does not reach it
-            let main_first = self.deck.snapshot().modules.iter().filter(|m| m.kind == "keys").map(|m| usize::from(m.first)).min().unwrap_or(0);
+            let main_first = self.deck.snapshot().modules.iter().filter(|m| m.kind == "keys" && m.hub <= 1).map(|m| usize::from(m.first)).min().unwrap_or(0);
             if let (Some(c), Some(key)) = (&mut self.canvas, index.checked_sub(main_first).filter(|k| *k < 15)) {
                 c.press(key);
             }
@@ -2901,8 +2901,9 @@ impl Worker {
         // the keys module with the lowest numbers is the main one: the living deck's preset and the
         // screensaver show there, and the window mirrors it live; a second keys module shows its own
         // keys without the scene, and goes dark while the screensaver runs (owner, 2026-11-02)
-        let mirror_first = snapshot.modules.iter().filter(|m| m.kind == "keys").map(|m| usize::from(m.first)).min().unwrap_or(0);
-        for m in snapshot.modules.iter().filter(|m| m.kind == "keys") {
+        // (multi-hub: the main one is hub 1's; another hub's keys show their own keys for now)
+        let mirror_first = snapshot.modules.iter().filter(|m| m.kind == "keys" && m.hub <= 1).map(|m| usize::from(m.first)).min().unwrap_or(0);
+        for (ordinal, m) in snapshot.modules.iter().filter(|m| m.kind == "keys").enumerate() {
             // a test copy's virtual keys have no module: their picture is drawn for the window only
             let module = self.deck.module(&m.id);
             if module.is_none() && !mirror_only() {
@@ -2911,16 +2912,20 @@ impl Worker {
             // a second keys module shows keys.15 .. keys.29 (owner, 2026-11-02); its pictures go
             // through a sender of its own
             let first = usize::from(m.first);
-            let keys_group = first / 15;
-            let main_keys = first == mirror_first;
+            // its own picture sender: on another hub a keys module's numbers start at 0 again
+            let keys_group = ordinal;
+            let main_keys = m.hub <= 1 && first == mirror_first;
+            // the first keys module of hub 1: questions and games show there
+            let hub1_first = m.hub <= 1 && first == 0;
+            let key_id = |i: usize| control_id(page.as_deref(), &crate::deck::control_id(m.hub, "keys", (first + i) as u16));
             let rotation = self.content_rotation(m.kind, m.slot.as_deref(), snapshot.turn, &user);
             let mut looks: Vec<Look> = (0..15)
                 .map(|i| {
                     let mut look = profile
                         .as_ref()
-                        .and_then(|p| p.controls.get(&control_id(page.as_deref(), &format!("keys.{}", first + i))))
+                        .and_then(|p| p.controls.get(&key_id(i)))
                         .map(|b| {
-                            let id = control_id(page.as_deref(), &format!("keys.{}", first + i));
+                            let id = key_id(i);
                             let state = self
                                 .plugin_looks
                                 .get(&id)
@@ -2987,7 +2992,7 @@ impl Worker {
                 })
                 .collect();
             // a question: its options on the first keys, the other keys dark (on the first keys module)
-            if let Some(prompt) = self.lock().prompt.clone().filter(|p| first == 0 && p.waiting()) {
+            if let Some(prompt) = self.lock().prompt.clone().filter(|p| hub1_first && p.waiting()) {
                 looks = (0..15)
                     .map(|i| match prompt.options.get(i) {
                         Some(option) => Look { label: Some(option.clone()), bg: Some("#2b2540".into()), fg: Some("#ffffff".into()), ..Look::default() },
@@ -3009,15 +3014,19 @@ impl Worker {
                 look.pressed = true;
             }
             for (i, look) in looks.iter_mut().enumerate() {
-                let place = format!("{}|{}", profile.as_ref().map_or("", |p| p.id.as_str()), control_id(page.as_deref(), &format!("keys.{}", first + i)));
+                let place = format!("{}|{}", profile.as_ref().map_or("", |p| p.id.as_str()), key_id(i));
                 look.failed = self.failed_keys.contains_key(&place);
             }
             // the tour points at a key: it turns white (the label and icon stay readable)
-            if let Some(look) = self.lit_highlight().and_then(|c| c.strip_prefix("keys.")?.parse::<usize>().ok()?.checked_sub(first)).and_then(|i| looks.get_mut(i)) {
+            if let Some(look) = self
+                .lit_highlight()
+                .and_then(|c| Some(crate::deck::split_hub(c)).filter(|(h, _)| *h == m.hub.max(1))?.1.strip_prefix("keys.")?.parse::<usize>().ok()?.checked_sub(first))
+                .and_then(|i| looks.get_mut(i))
+            {
                 *look = Look { bg: Some(HIGHLIGHT.into()), fg: Some("#111018".into()), icon_color: None, style: None, image: None, ..look.clone() };
             }
             // a game plays on the first keys module; a second one keeps its keys
-            let game_screen = self.arcade.as_ref().filter(|_| first == 0).map(|a| a.screen(Instant::now()));
+            let game_screen = self.arcade.as_ref().filter(|_| hub1_first).map(|a| a.screen(Instant::now()));
             // the screensaver: the living deck's layers of its scene on black keys
             let saver_effect = if self.saver_on && game_screen.is_none() { Some(self.saver_pick().0) } else { None };
             let saver_scene = saver_effect.as_deref().and_then(|e| self.lock().saver_effects(e));
@@ -3169,7 +3178,7 @@ impl Worker {
                                 }
                                 // the window's mirror needs the whole picture, only while it is open;
                                 // its JPEG is made when it goes to the window
-                                if window && first == mirror_first {
+                                if window && main_keys {
                                     self.mirror_keys_pixmap(profile.as_ref().map(|p| p.id.as_str()), page.as_deref(), &m.id, &pixmap, &geometry);
                                 }
                                 Ok(None)
@@ -3188,7 +3197,7 @@ impl Worker {
                         match result {
                             Ok(jpeg) => {
                                 self.sent.insert(m.id.clone(), svg);
-                                if let Some(jpeg) = jpeg.filter(|_| first == mirror_first) {
+                                if let Some(jpeg) = jpeg.filter(|_| main_keys) {
                                     self.mirror_keys(profile.as_ref().map(|p| p.id.as_str()), page.as_deref(), &m.id, &jpeg, &geometry);
                                 }
                             }
@@ -3211,7 +3220,7 @@ impl Worker {
                     }
                     self.sent.insert(m.id.clone(), svg);
                     // the window mirrors one keys module (the lowest numbers); another shows its keys' looks there
-                    if first == mirror_first {
+                    if main_keys {
                         self.mirror_keys(profile.as_ref().map(|p| p.id.as_str()), page.as_deref(), &m.id, &jpeg, &geometry);
                     }
                 }
@@ -4306,8 +4315,8 @@ impl Worker {
                 ("faders", Some(g)) => g.fader_leds.clone().map(leds::Lights::solid),
                 (kind, None) if self.lighting.contains_key(kind) => self.lighting.get(kind).map(|o| o.lights(count)),
                 // a second module of the kind: its own controls, numbered on from the first's
-                ("knobs", None) => leds::lights(profile.as_ref(), "knobs", usize::from(m.first), 3, &self.levels, &light_cfg, &live),
-                ("faders", None) => leds::lights(profile.as_ref(), "faders", usize::from(m.first), 5, &self.levels, &light_cfg, &live),
+                ("knobs", None) => leds::lights(profile.as_ref(), &(0..3).map(|i| crate::deck::control_id(m.hub, "knobs", m.first + i)).collect::<Vec<_>>(), &self.levels, &light_cfg, &live),
+                ("faders", None) => leds::lights(profile.as_ref(), &(0..5).map(|i| crate::deck::control_id(m.hub, "faders", m.first + i)).collect::<Vec<_>>(), &self.levels, &light_cfg, &live),
                 // the metronome test: the edge follows it whatever it shows otherwise
                 ("base", _) if beat::testing(Instant::now()) => Some(leds::Lights { leds: vec![leds::Led::music(profile.as_ref().map(leds::profile_color).unwrap_or([255, 255, 255]))], speed: None }),
                 ("base", _) => leds::edge_lights(profile.as_ref(), &light_cfg, &live),
@@ -4315,7 +4324,8 @@ impl Worker {
             };
             // LEDs set by plugins or the API go on top (not in games or while the screens are off)
             let wanted = if game.is_none() && !blanked {
-                let ids: Vec<String> = if m.kind == "base" { vec!["base".into()] } else { (0..count).map(|i| format!("{}.{}", m.kind, usize::from(m.first) + i)).collect() };
+                let ids: Vec<String> =
+                    if m.kind == "base" { vec![crate::deck::control_id(m.hub, "base", 0)] } else { (0..count).map(|i| crate::deck::control_id(m.hub, m.kind, m.first + i as u16)).collect() };
                 if ids.iter().any(|id| self.plugin_leds.contains_key(id)) {
                     let mut lights = wanted.clone().unwrap_or_else(|| leds::Lights::solid(vec![[0, 0, 0]; count]));
                     for (i, id) in ids.iter().enumerate() {
@@ -4331,12 +4341,9 @@ impl Worker {
                 wanted
             };
             // the tour points at a knob or fader: its LED blinks white
-            let wanted = match self
-                .highlight_shown
-                .as_ref()
-                .filter(|_| game.is_none() && !blanked)
-                .and_then(|(c, lit)| Some((c.strip_prefix(m.kind)?.strip_prefix('.')?.parse::<usize>().ok()?.checked_sub(usize::from(m.first))?, *lit)))
-            {
+            let wanted = match self.highlight_shown.as_ref().filter(|_| game.is_none() && !blanked).and_then(|(c, lit)| {
+                Some((Some(crate::deck::split_hub(c)).filter(|(h, _)| *h == m.hub.max(1))?.1.strip_prefix(m.kind)?.strip_prefix('.')?.parse::<usize>().ok()?.checked_sub(usize::from(m.first))?, *lit))
+            }) {
                 Some((i, lit)) if i < count => {
                     let mut lights = wanted.unwrap_or_else(|| leds::Lights::solid(vec![[0, 0, 0]; count]));
                     if let Some(led) = lights.leds.get_mut(i) {
@@ -4763,7 +4770,7 @@ impl Worker {
 
     /// The control ids of the attached dials (`dial`, `dial.1`); `dial` alone without one.
     fn dial_ids(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.deck.snapshot().modules.iter().filter(|m| m.kind == "dial").map(|m| crate::deck::dial_id(u8::try_from(m.first).unwrap_or(0))).collect();
+        let mut ids: Vec<String> = self.deck.snapshot().modules.iter().filter(|m| m.kind == "dial").map(|m| crate::deck::control_id(m.hub, "dial", m.first)).collect();
         if !ids.iter().any(|d| d == "dial") {
             ids.insert(0, "dial".into());
         }
@@ -4776,9 +4783,10 @@ impl Worker {
         let snapshot = self.deck.snapshot();
         let user = self.app.state::<Placements>().all();
         let profile = self.lock().active_profile().cloned();
-        for m in snapshot.modules.iter().filter(|m| m.kind == "dial") {
-            // a second dial shows its own control, `dial.1` (owner, 2026-11-02); the first stays `dial`
-            let dial_ctl = crate::deck::dial_id(u8::try_from(m.first).unwrap_or(0));
+        for (ordinal, m) in snapshot.modules.iter().filter(|m| m.kind == "dial").enumerate() {
+            // a second dial shows its own control, `dial.1` (owner, 2026-11-02); the first stays
+            // `dial`; another hub's dial is `h2/dial` (multi-hub)
+            let dial_ctl = crate::deck::control_id(m.hub, "dial", m.first);
             let module = self.deck.module(&m.id);
             if module.is_none() && !mirror_only() {
                 continue;
@@ -4961,7 +4969,7 @@ impl Worker {
             match jpeg {
                 Ok(jpeg) => {
                     if let Some(module) = &module {
-                        picture_sender(Screen::Dial, usize::from(m.first)).send(m.id.clone(), module.clone(), report::dial_image(&jpeg, module.output_len));
+                        picture_sender(Screen::Dial, ordinal).send(m.id.clone(), module.clone(), report::dial_image(&jpeg, module.output_len));
                     }
                     self.sent.insert(m.id.clone(), svg);
                     self.mirror_dial(profile.as_ref().map(|p| p.id.as_str()), &m.id, &jpeg);
