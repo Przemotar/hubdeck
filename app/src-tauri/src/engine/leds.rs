@@ -337,12 +337,13 @@ pub fn lights(profile: Option<&Profile>, ids: &[String], levels: &HashMap<String
 }
 
 /// The base edge: reactions first (a session needs you, on air, a timer ran out, the mic is muted
-/// and no knob of the hub shows it), then the profile's own edge color or effect on hub `hub`,
+/// and no knob or fader on any hub shows it), then the profile's own edge color or effect on hub `hub`,
 /// then the style. Reactions and the style are the whole deck's.
 pub fn edge_lights(profile: Option<&Profile>, hub: u16, cfg: &LightSettings, live: &Live) -> Option<Lights> {
     let react = |r: &super::profile::Reaction, mode: LedMode, speed: u8| Lights { leds: vec![Led::new(parse_hex(&r.color).unwrap_or([255, 255, 255]), mode)], speed: Some(speed) };
-    let on_this_hub = |id: &str| Some(crate::deck::split_hub(id)).filter(|(h, _)| *h == hub.max(1)).is_some_and(|(_, c)| c.starts_with("knobs.") || c.starts_with("faders."));
-    let mic_shown_on_a_knob = profile.is_some_and(|p| p.controls.iter().any(|(id, b)| on_this_hub(id) && is_mic(b)));
+    // a knob or fader on any hub showing the mic is enough: the mute is the whole deck's
+    let knob_or_fader = |id: &str| matches!(crate::deck::split_hub(id).1.split_once('.'), Some(("knobs" | "faders", _)));
+    let mic_shown_on_a_knob = profile.is_some_and(|p| p.controls.iter().any(|(id, b)| knob_or_fader(id) && is_mic(b)));
     let mut out = if cfg.react.agents.on && live.agent_waiting {
         react(&cfg.react.agents, LedMode::Breathing, 85)
     } else if cfg.react.live.on && live.on_air {
@@ -551,12 +552,17 @@ mod tests {
         // an own edge of none: that hub's base keeps its rainbow while the others show red
         p.hub_edges.insert(3, super::super::profile::HubEdge::default());
         assert_eq!(edge_lights(Some(&p), 3, &cfg, &live), None);
-        // the muted mic on a knob of hub 2: hub 2's edge leaves it to the knob, hub 1's says it
-        p.controls
-            .insert("h2/knobs.0".into(), Binding { action: "core.volume".into(), params: serde_json::json!({"target": "mic"}), look: Look::default(), accel: false, look_on: None, swap_turns: false });
+        // the muted mic shown on a knob of one hub: neither edge covers its own color with the
+        // mic reaction (hardware, 2026-12-13: hub B's own color stayed hidden under it)
         let muted = Live { mic_muted: true, ..Live::default() };
+        assert_ne!(edge_lights(Some(&p), 2, &cfg, &muted).unwrap().leds[0].rgb, [0, 255, 0], "no mic knob: the edge says it");
+        let mic = || Binding { action: "core.volume".into(), params: serde_json::json!({"target": "mic"}), look: Look::default(), accel: false, look_on: None, swap_turns: false };
+        p.controls.insert("knobs.0".into(), mic());
         assert_eq!(edge_lights(Some(&p), 2, &cfg, &muted).unwrap().leds[0].rgb, [0, 255, 0]);
-        assert_ne!(edge_lights(Some(&p), 1, &cfg, &muted).unwrap().leds[0].rgb, [255, 0, 0]);
+        assert_eq!(edge_lights(Some(&p), 1, &cfg, &muted).unwrap().leds[0].rgb, [255, 0, 0]);
+        p.controls.remove("knobs.0");
+        p.controls.insert("h2/faders.1".into(), mic());
+        assert_eq!(edge_lights(Some(&p), 1, &cfg, &muted).unwrap().leds[0].rgb, [255, 0, 0]);
         // kept by hub number in the profile file, and read back
         let back: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert!(serde_json::to_string(&p).unwrap().contains(r##""hubEdges":{"2":{"edge":"#00ff00""##));
