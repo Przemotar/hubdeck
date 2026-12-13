@@ -2308,6 +2308,8 @@ impl Worker {
                         // the base resent it and the keys timed out)
                         let present: HashSet<String> = self.deck.snapshot().modules.iter().map(|m| m.id.clone()).collect();
                         self.backlight_sent.retain(|id, _| present.contains(id));
+                        // another hub's keys or dial may have come: their live values too
+                        self.watch_live();
                         self.redraw_keys();
                         self.update_leds();
                         self.dial_dirty = true;
@@ -3940,15 +3942,16 @@ impl Worker {
         self.watch_live();
     }
 
-    /// Fetch the live values on screen: the shown page's keys and the dial (a worker starts the
-    /// first time one is shown). A page opened from the deck needs it too, or its values stay "…"
-    /// (8bitcanvascode, Discussions #3, 2026-10-19).
+    /// Fetch the live values on screen: every hub's keys on the page that hub shows, and every
+    /// dial (a worker starts the first time one is shown). A page opened from the deck needs it
+    /// too, or its values stay "…" (8bitcanvascode, Discussions #3, 2026-10-19).
     fn watch_live(&self) {
         let ((profile, at), ha_url) = {
             let s = self.lock();
             (s.shown_parts(), s.store.settings.ha_url.clone().unwrap_or_default())
         };
-        live::show(profile.as_ref(), at.page_on(1), &ha_url);
+        let controls: Vec<String> = self.key_ids().into_iter().chain(self.dial_ids()).map(|c| at.id(&c)).collect();
+        live::show(profile.as_ref(), &controls, &ha_url);
     }
 
     /// A step's condition, checked when the step is due (unknown conditions hold).

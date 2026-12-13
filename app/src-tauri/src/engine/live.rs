@@ -985,21 +985,17 @@ pub fn value_key(params: &Value) -> Option<String> {
     source(params, &HA_BASE.lock().unwrap_or_else(|e| e.into_inner())).map(|s| s.key())
 }
 
-/// The engine shows `profile` at `page`: fetch its live values (nothing when it has none).
-pub fn show(profile: Option<&super::profile::Profile>, page: Option<&str>, ha_base: &str) {
+/// The engine shows `profile` (every hub's controls): fetch the live values of `controls`, the
+/// ids their bindings are stored under on the page each hub shows (nothing when it has none).
+pub fn show(profile: Option<&super::profile::Profile>, controls: &[String], ha_base: &str) {
     *HA_BASE.lock().unwrap_or_else(|e| e.into_inner()) = ha_base.to_string();
-    watch(profile.map(|p| shown_sources(p, page, ha_base)).unwrap_or_default());
+    watch(profile.map(|p| shown_sources(p, controls, ha_base)).unwrap_or_default());
 }
 
-/// The sources of the live controls on screen: the keys of `page` and the dial.
-pub fn shown_sources(profile: &super::profile::Profile, page: Option<&str>, ha_base: &str) -> Vec<Source> {
-    (0..15)
-        .map(|i| super::profile::control_id(page, &format!("keys.{i}")))
-        .chain(std::iter::once("dial".to_string()))
-        .filter_map(|c| profile.controls.get(&c))
-        .filter(|b| b.action == ACTION)
-        .filter_map(|b| source(&b.params, ha_base))
-        .collect()
+/// The sources of the live controls on screen: of `controls` (every hub's keys on the page it
+/// shows and every dial: `keys.4`, `tools/keys.4`, `h2/keys.4`, `h2/tools/keys.4`, `dial`, `h2/dial`).
+pub fn shown_sources(profile: &super::profile::Profile, controls: &[String], ha_base: &str) -> Vec<Source> {
+    controls.iter().filter_map(|c| profile.controls.get(c)).filter(|b| b.action == ACTION).filter_map(|b| source(&b.params, ha_base)).collect()
 }
 
 #[cfg(test)]
@@ -1068,7 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn shown_sources_are_the_page_keys_and_the_dial() {
+    fn shown_sources_are_the_page_keys_and_the_dials_of_every_hub() {
         let mut p = super::super::profile::Profile::new("Board");
         let live =
             |url: &str| super::super::profile::Binding { action: ACTION.into(), params: json!({"source": "url", "url": url}), look: Look::default(), accel: false, look_on: None, swap_turns: false };
@@ -1076,10 +1072,17 @@ mod tests {
         p.controls.insert("dial".into(), live("https://b.example"));
         p.controls.insert("pg/keys.1".into(), live("https://c.example"));
         p.controls.insert("knobs.0".into(), live("https://d.example"));
-        let main: Vec<String> = shown_sources(&p, None, "").iter().map(|s| format!("{:?}", s.kind)).collect();
-        assert_eq!(main.len(), 2);
-        assert!(main[0].contains("a.example") && main[1].contains("b.example"));
-        assert!(format!("{:?}", shown_sources(&p, Some("pg"), "")).contains("c.example"));
+        p.controls.insert("h2/keys.3".into(), live("https://e.example"));
+        p.controls.insert("h2/dial".into(), live("https://f.example"));
+        p.controls.insert("h2/pg/keys.2".into(), live("https://g.example"));
+        let ids = |page: Option<&str>| -> Vec<String> { ["keys.0", "keys.1", "h2/keys.2", "h2/keys.3", "dial", "h2/dial"].iter().map(|c| super::super::profile::control_id(page, c)).collect() };
+        let main: Vec<String> = shown_sources(&p, &ids(None), "").iter().map(|s| format!("{:?}", s.kind)).collect();
+        assert_eq!(main.len(), 4);
+        for (i, host) in ["a.example", "e.example", "b.example", "f.example"].iter().enumerate() {
+            assert!(main[i].contains(host), "{i}: {}", main[i]);
+        }
+        let paged = format!("{:?}", shown_sources(&p, &ids(Some("pg")), ""));
+        assert!(paged.contains("c.example") && paged.contains("g.example") && !paged.contains("a.example"));
     }
 
     #[test]
