@@ -1975,7 +1975,7 @@ struct Worker {
     /// The tour's highlight as last drawn: the control and whether it is lit now.
     highlight_shown: Option<(String, bool)>,
     /// A key just pressed (index, since when): its frame shows the press arrived.
-    press_flash: Option<(usize, Instant)>,
+    press_flash: Option<(String, Instant)>,
     /// The living deck's effects of the profile on screen (`canvas.rs`), kept between frames.
     canvas: Option<canvas::Canvas>,
     /// Pictures the canvas drew (each one is new, so it always goes out).
@@ -2287,11 +2287,13 @@ impl Worker {
             }
         }
         // a key shows at once that its press arrived (owner's pick 1a, 2026-10-16)
-        if let (Some(index), InputEvent::Press(true)) = (control.strip_prefix("keys.").and_then(|i| i.parse::<usize>().ok()), event) {
-            self.press_flash = Some((index, Instant::now()));
-            // the scene is on the main keys module only: a second module's key does not reach it
+        let (control_hub, plain) = crate::deck::split_hub(control);
+        if let (Some(index), InputEvent::Press(true)) = (plain.strip_prefix("keys.").and_then(|i| i.parse::<usize>().ok()), event) {
+            self.press_flash = Some((control.to_string(), Instant::now()));
+            // the scene is on the main keys module only: a second module's key, or another hub's,
+            // does not reach it
             let main_first = self.deck.snapshot().modules.iter().filter(|m| m.kind == "keys" && m.hub <= 1).map(|m| usize::from(m.first)).min().unwrap_or(0);
-            if let (Some(c), Some(key)) = (&mut self.canvas, index.checked_sub(main_first).filter(|k| *k < 15)) {
+            if let (Some(c), Some(key)) = (&mut self.canvas, index.checked_sub(main_first).filter(|k| *k < 15 && control_hub == 1)) {
                 c.press(key);
             }
             self.redraw_keys();
@@ -2870,8 +2872,11 @@ impl Worker {
 
     /// Clockwise degrees to turn a module's image so it reads upright on the desk: undo the
     /// module's own rotation and the base's turn (the same rule the settings window uses).
-    fn content_rotation(&self, kind: &str, slot: Option<&str>, base_turn: i32, user: &BTreeMap<String, crate::placements::Placement>) -> i32 {
-        let rotation = slot.map(|s| format!("{kind}@{s}")).and_then(|key| user.get(&key).map(|p| p.rotation as i32).or_else(|| self.slot_table.get(&key).copied())).unwrap_or(0);
+    /// Each hub is arranged on its own: hub 1's placements are kept as before multi-hub
+    /// (`keys@1-1-1`), another hub's with it in front (`h2/keys@1-1-1`, layout.ts `placementKey`).
+    fn content_rotation(&self, hub: u16, kind: &str, slot: Option<&str>, base_turn: i32, user: &BTreeMap<String, crate::placements::Placement>) -> i32 {
+        let rotation =
+            slot.map(|s| format!("{kind}@{s}")).and_then(|key| user.get(&crate::deck::on_hub(hub, &key)).map(|p| p.rotation as i32).or_else(|| self.slot_table.get(&key).copied())).unwrap_or(0);
         (-(rotation + base_turn)).rem_euclid(360)
     }
 
@@ -2918,7 +2923,7 @@ impl Worker {
             // the first keys module of hub 1: questions and games show there
             let hub1_first = m.hub <= 1 && first == 0;
             let key_id = |i: usize| control_id(page.as_deref(), &crate::deck::control_id(m.hub, "keys", (first + i) as u16));
-            let rotation = self.content_rotation(m.kind, m.slot.as_deref(), snapshot.turn, &user);
+            let rotation = self.content_rotation(m.hub, m.kind, m.slot.as_deref(), snapshot.turn, &user);
             let mut looks: Vec<Look> = (0..15)
                 .map(|i| {
                     let mut look = profile
@@ -3008,8 +3013,11 @@ impl Worker {
                 }
             }
             // a press just arrived, and the keys whose last press failed
-            if let Some((i, _)) = self.press_flash
-                && let Some(look) = i.checked_sub(first).and_then(|i| looks.get_mut(i))
+            if let Some(look) = self
+                .press_flash
+                .as_ref()
+                .and_then(|(c, _)| Some(crate::deck::split_hub(c)).filter(|(h, _)| *h == m.hub.max(1))?.1.strip_prefix("keys.")?.parse::<usize>().ok()?.checked_sub(first))
+                .and_then(|i| looks.get_mut(i))
             {
                 look.pressed = true;
             }
@@ -3258,8 +3266,8 @@ impl Worker {
             let s = self.lock();
             let page = s.page.clone();
             s.active_profile().is_some_and(|p| {
-                p.controls.get("dial").is_some_and(|b| b.action == actions::NOW_PLAYING)
-                    || (0..self.keys_on_deck()).any(|i| p.controls.get(&control_id(page.as_deref(), &format!("keys.{i}"))).is_some_and(|b| b.action == actions::NOW_PLAYING))
+                self.dial_ids().iter().any(|d| p.controls.get(d).is_some_and(|b| b.action == actions::NOW_PLAYING))
+                    || self.key_ids().iter().any(|k| p.controls.get(&control_id(page.as_deref(), k)).is_some_and(|b| b.action == actions::NOW_PLAYING))
             })
         };
         if shown {
@@ -3316,8 +3324,8 @@ impl Worker {
             match s.active_profile() {
                 Some(p) => (
                     matches!(p.panel, Some(profile::PanelContent::Graph { .. }))
-                        || (0..self.keys_on_deck()).any(|i| p.controls.get(&control_id(page.as_deref(), &format!("keys.{i}"))).is_some_and(|b| b.action == actions::MONITOR)),
-                    p.controls.get("dial").is_some_and(|b| b.action == actions::MONITOR),
+                        || self.key_ids().iter().any(|k| p.controls.get(&control_id(page.as_deref(), k)).is_some_and(|b| b.action == actions::MONITOR)),
+                    self.dial_ids().iter().any(|d| p.controls.get(d).is_some_and(|b| b.action == actions::MONITOR)),
                 ),
                 None => (false, false),
             }
@@ -3593,9 +3601,11 @@ impl Worker {
         if let Some(p) = profile {
             for (id, b) in &p.controls {
                 let base = id.split(':').next().unwrap_or(id);
-                let on_page = match base.split_once('/') {
+                // another hub's keys turn pages with the rest (`h2/<page>/keys.4`)
+                let plain = crate::deck::split_hub(base).1;
+                let on_page = match plain.split_once('/') {
                     Some((pg, _)) => page.as_deref() == Some(pg),
-                    None => !(base.starts_with("keys.") && page.is_some()),
+                    None => !(plain.starts_with("keys.") && page.is_some()),
                 };
                 if let (true, Some((plugin, action))) = (on_page, b.action.split_once('/')) {
                     now.insert(id.clone(), (plugin.to_string(), action.to_string(), b.params.clone()));
@@ -3738,8 +3748,10 @@ impl Worker {
         let Some(profile) = profile else { return false };
         // a toggle's first steps too: their state tells which side the toggle is on
         let dials = self.dial_ids();
-        let mut wanted: Vec<String> = (0..self.keys_on_deck())
-            .filter_map(|i| profile.controls.get(&control_id(page.as_deref(), &format!("keys.{i}"))))
+        let keys = self.key_ids();
+        let mut wanted: Vec<String> = keys
+            .iter()
+            .filter_map(|k| profile.controls.get(&control_id(page.as_deref(), k)))
             .chain(dials.iter().filter_map(|d| profile.controls.get(d)))
             .flat_map(|b| std::iter::once(b.clone()).chain(if b.action == actions::TOGGLE { toggle_first(b) } else { Vec::new() }))
             .filter_map(|b| Self::state_key(&b))
@@ -4005,10 +4017,10 @@ impl Worker {
         let mut names: Vec<String> = match &profile.panel {
             Some(profile::PanelContent::Picture { image }) => vec![image.clone()],
             Some(profile::PanelContent::Clock | profile::PanelContent::Graph { .. }) => Vec::new(),
-            None => (0..self.keys_on_deck()).filter_map(|i| profile.controls.get(&control_id(page.as_deref(), &format!("keys.{i}")))?.look.image.clone()).collect(),
+            None => self.key_ids().iter().filter_map(|k| profile.controls.get(&control_id(page.as_deref(), k))?.look.image.clone()).collect(),
         };
-        let dial_image = profile.controls.get("dial").and_then(|b| b.look.image.clone());
-        names.extend(dial_image.clone());
+        let dial_images: Vec<String> = self.dial_ids().iter().filter_map(|d| profile.controls.get(d)?.look.image.clone()).collect();
+        names.extend(dial_images.iter().cloned());
         self.frames.retain(|n, _| names.contains(n));
         let (mut keys_due, mut dial_due) = (false, false);
         for name in names {
@@ -4016,7 +4028,7 @@ impl Worker {
             let entry = self.frames.entry(name.clone()).or_insert((0, now + delays[0]));
             if now >= entry.1 {
                 *entry = next_frame(&delays, *entry, now);
-                if dial_image.as_deref() == Some(name.as_str()) {
+                if dial_images.contains(&name) {
                     dial_due = true;
                 }
                 keys_due = true;
@@ -4024,8 +4036,7 @@ impl Worker {
         }
         // keys with built-in motion on this page: a new picture at the moving keys' pace
         if profile.panel.is_none()
-            && (0..self.keys_on_deck())
-                .any(|i| profile.controls.get(&control_id(page.as_deref(), &format!("keys.{i}"))).is_some_and(|b| b.look.motion.is_some() || b.look_on.as_ref().is_some_and(|l| l.motion.is_some())))
+            && self.key_ids().iter().any(|k| profile.controls.get(&control_id(page.as_deref(), k)).is_some_and(|b| b.look.motion.is_some() || b.look_on.as_ref().is_some_and(|l| l.motion.is_some())))
         {
             keys_due = true;
         }
@@ -4101,7 +4112,7 @@ impl Worker {
         let mut dial_live = false;
         let mut finished: Vec<(String, String)> = Vec::new();
         let ruled = self.rules_now();
-        for (i, control) in (0..self.keys_on_deck()).map(|i| (Some(i), control_id(page.as_deref(), &format!("keys.{i}")))).chain(self.dial_ids().into_iter().map(|d| (None, d))) {
+        for (i, control) in self.key_ids().iter().map(|k| (Some(()), control_id(page.as_deref(), k))).chain(self.dial_ids().into_iter().map(|d| (None, d))) {
             let Some(b) = profile.controls.get(&control) else { continue };
             if i.is_some() && (!b.look.rules.is_empty() || b.look.label.as_deref().is_some_and(|l| l.contains('{'))) {
                 let (sample, track, mic_muted, foreground) = &ruled;
@@ -4195,7 +4206,7 @@ impl Worker {
                         profile_name: p.name.clone(),
                         control: control.clone(),
                         label: b.look.label.clone().filter(|l| !l.trim().is_empty()),
-                        page: control.split_once('/').map(|(page, _)| page.to_string()),
+                        page: crate::deck::split_hub(control).1.split_once('/').map(|(page, _)| page.to_string()),
                     })
                 })
                 .collect()
@@ -4279,8 +4290,9 @@ impl Worker {
                     let s = self.lock();
                     (s.active.clone().unwrap_or_default(), s.page.clone())
                 };
-                let keys_n = self.keys_on_deck();
-                let seen = |(p, c): &(String, String)| *p == active && (c == "dial" || c.starts_with("dial.") || (0..keys_n).any(|i| control_id(page.as_deref(), &format!("keys.{i}")) == *c));
+                let keys = self.key_ids();
+                let dial = |c: &str| matches!(crate::deck::split_hub(c).1, d if d == "dial" || d.starts_with("dial."));
+                let seen = |(p, c): &(String, String)| *p == active && (dial(c) || keys.iter().any(|k| control_id(page.as_deref(), k) == *c));
                 self.timers.iter().any(|(k, t)| t.running() && t.finished(Instant::now()) && !seen(k))
             },
             in_call: self.in_call.is_some(),
@@ -4538,19 +4550,20 @@ impl Worker {
         }
         let touched: Vec<String> = [&want, &self.highlight_shown].into_iter().flatten().map(|(c, _)| c.clone()).collect();
         self.highlight_shown = want;
+        let touched: Vec<&str> = touched.iter().map(|c| crate::deck::split_hub(c).1).collect();
         if touched.iter().any(|c| c.starts_with("keys.")) {
             self.redraw_keys();
         }
         if touched.iter().any(|c| c.starts_with("knobs.") || c.starts_with("faders.")) {
             self.update_leds();
         }
-        if touched.iter().any(|c| c == "dial") {
+        if touched.iter().any(|c| *c == "dial" || c.starts_with("dial.")) {
             self.dial_dirty = true;
         }
     }
 
     fn expire_deck_ui(&mut self, now: Instant) {
-        if self.press_flash.is_some_and(|(_, at)| now.duration_since(at) >= PRESS_FLASH) {
+        if self.press_flash.as_ref().is_some_and(|(_, at)| now.duration_since(*at) >= PRESS_FLASH) {
             self.press_flash = None;
             self.redraw_keys();
         }
@@ -4762,10 +4775,16 @@ impl Worker {
         }
     }
 
-    /// How many keys the attached keys modules show: 15 a module (`keys.15` .. `keys.29` on a second
-    /// one); 15 without a keys module, so a profile's keys still count.
-    fn keys_on_deck(&self) -> usize {
-        self.deck.snapshot().modules.iter().filter(|m| m.kind == "keys").map(|m| usize::from(m.first) + 15).max().unwrap_or(15).max(15)
+    /// Every key the attached keys modules show, as control ids without a page: 15 a module
+    /// (`keys.15` .. `keys.29` on a second one), `h2/keys.0` .. on another hub; hub 1's first 15
+    /// without a keys module too, so a profile's keys still count.
+    fn key_ids(&self) -> Vec<String> {
+        let mut upto: BTreeMap<u16, u16> = BTreeMap::from([(1, 15)]);
+        for m in self.deck.snapshot().modules.iter().filter(|m| m.kind == "keys") {
+            let n = upto.entry(m.hub.max(1)).or_insert(0);
+            *n = (*n).max(m.first + 15);
+        }
+        upto.into_iter().flat_map(|(hub, n)| (0..n).map(move |i| crate::deck::control_id(hub, "keys", i))).collect()
     }
 
     /// The control ids of the attached dials (`dial`, `dial.1`); `dial` alone without one.
@@ -4791,7 +4810,7 @@ impl Worker {
             if module.is_none() && !mirror_only() {
                 continue;
             }
-            let rotation = self.content_rotation(m.kind, m.slot.as_deref(), snapshot.turn, &user);
+            let rotation = self.content_rotation(m.hub, m.kind, m.slot.as_deref(), snapshot.turn, &user);
             let stored = profile.as_ref().and_then(|p| p.controls.get(dial_ctl.as_str()));
             // the dial's Now playing names its music app: its song shows and its player is steered
             media::prefer(stored.filter(|b| b.action == actions::NOW_PLAYING).map_or("", |b| actions::param_str(&b.params, "player")));
@@ -5197,6 +5216,12 @@ mod tests {
         assert_eq!(control_id(Some("p1"), "dial"), "dial");
         assert_eq!(control_id(Some("p1"), "knobs.0"), "knobs.0");
         assert_eq!(control_id(None, "keys.3"), "keys.3");
+        // another hub's keys turn pages too; its hub stays in front
+        assert_eq!(control_id(Some("p1"), "h2/keys.3"), "h2/p1/keys.3");
+        assert_eq!(control_id(None, "h2/keys.3"), "h2/keys.3");
+        assert_eq!(control_id(Some("p1"), "h2/dial"), "h2/dial");
+        assert_eq!(crate::deck::split_hub("h2/p1/keys.3"), (2, "p1/keys.3"));
+        assert!(profile::page_id_is_a_hub("h2") && !profile::page_id_is_a_hub("h1") && !profile::page_id_is_a_hub("home"));
     }
 
     #[test]

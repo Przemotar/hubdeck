@@ -424,12 +424,19 @@ pub struct Page {
 }
 
 /// The id under which a control's binding is stored on `page` (None = main page). Only keys
-/// belong to pages; knobs, faders, rollers and the dial are the same on every page.
+/// belong to pages; knobs, faders, rollers and the dial are the same on every page. Another hub's
+/// keys turn pages with the rest; their hub stays in front (`h2/keys.4` -> `h2/tools/keys.4`).
 pub fn control_id(page: Option<&str>, control: &str) -> String {
+    let (hub, rest) = crate::deck::split_hub(control);
     match page {
-        Some(p) if control.starts_with("keys.") => format!("{p}/{control}"),
+        Some(p) if rest.starts_with("keys.") => crate::deck::on_hub(hub, &format!("{p}/{rest}")),
         _ => control.to_string(),
     }
+}
+
+/// A page id that would read as a hub (`h2`): `h2/keys.4` is hub 2's key, so no page may be called so.
+pub fn page_id_is_a_hub(id: &str) -> bool {
+    crate::deck::split_hub(&format!("{id}/")).0 > 1
 }
 
 fn default_version() -> u32 {

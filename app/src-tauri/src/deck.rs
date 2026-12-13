@@ -201,7 +201,13 @@ pub fn control_id(hub: u16, kind: &str, index: u16) -> String {
         ("dial", 0) | ("base", _) => kind.to_string(),
         _ => format!("{kind}.{index}"),
     };
-    if hub > 1 { format!("h{hub}/{control}") } else { control }
+    on_hub(hub, &control)
+}
+
+/// `id` (a control, maybe with its page: `keys.4`, `tools/keys.4`) as hub `hub` names it: the hub
+/// goes in front of everything else (`h2/keys.4`, `h2/tools/keys.4`); hub 1 has no prefix.
+pub fn on_hub(hub: u16, id: &str) -> String {
+    if hub > 1 { format!("h{hub}/{id}") } else { id.to_string() }
 }
 
 /// The hub of a control id and the rest: `h2/keys.4` -> (2, `keys.4`), `keys.4` -> (1, `keys.4`).
@@ -212,7 +218,7 @@ pub fn split_hub(id: &str) -> (u16, &str) {
 /// The key a module's group is remembered by in `module-numbers.json`: its id on hub 1 (as before
 /// multi-hub), with the hub in front on another (`h2/keys:SERIAL`), so it numbers anew there.
 fn remembered_key(hub: u16, id: &str) -> String {
-    if hub > 1 { format!("h{hub}/{id}") } else { id.to_string() }
+    on_hub(hub, id)
 }
 
 /// UI event on hub `hub` -> (control id, engine input), e.g. ("keys.4", Press(true)).

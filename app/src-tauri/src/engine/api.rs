@@ -263,15 +263,35 @@ pub fn same_kind_text(app: &AppHandle) -> String {
             _ => format!("{} {kind} modules ({})", firsts.len(), firsts.iter().map(|f| format!("{kind}.{f} .. {kind}.{}", f + count - 1)).collect::<Vec<_>>().join(", ")),
         });
     }
-    if parts.is_empty() { String::new() } else { format!("\n- More than one module of a kind (each has its own controls; a sketch lists them on in the same list): {}", parts.join("; ")) }
+    let mut text =
+        if parts.is_empty() { String::new() } else { format!("\n- More than one module of a kind (each has its own controls; a sketch lists them on in the same list): {}", parts.join("; ")) };
+    text.push_str(&other_hubs_text(&snapshot.modules));
+    text
 }
 
-/// Each attached module's first control number (see `sameKind`), e.g. `{"knobs": [0, 3]}`.
+/// For the assistant: the modules of every hub after the first, with their control ids ("" with one hub).
+fn other_hubs_text(modules: &[crate::deck::ModuleInfo]) -> String {
+    let mut hubs: std::collections::BTreeMap<u16, Vec<String>> = std::collections::BTreeMap::new();
+    for (kind, count) in [("keys", 15u16), ("dial", 1), ("knobs", 3), ("faders", 5), ("rollers", 2)] {
+        for m in modules.iter().filter(|m| m.kind == kind && m.hub > 1) {
+            let id = |i: u16| crate::deck::control_id(m.hub, kind, m.first + i);
+            hubs.entry(m.hub).or_default().push(if count == 1 { id(0) } else { format!("{} .. {}", id(0), id(count - 1)) });
+        }
+    }
+    if hubs.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = hubs.into_iter().map(|(hub, ids)| format!("hub {hub}: {}", ids.join(", "))).collect();
+    format!("\n- More than one hub (another base with its own modules; its controls have the hub in front, on a page `h2/<page>/keys.0`): {}", list.join("; "))
+}
+
+/// Each attached module's first control number (see `sameKind`), e.g. `{"knobs": [0, 3]}`;
+/// another hub's modules under its prefix (see `hubs`), e.g. `{"h2/keys": [0]}`.
 fn numbering(app: &AppHandle) -> Value {
     let mut out = serde_json::Map::new();
     if let Some(deck) = app.try_state::<Deck>() {
-        for m in deck.snapshot().modules.iter().filter(|m| m.kind != "base" && m.hub <= 1) {
-            if let Some(list) = out.entry(m.kind).or_insert_with(|| json!([])).as_array_mut() {
+        for m in deck.snapshot().modules.iter().filter(|m| m.kind != "base") {
+            if let Some(list) = out.entry(crate::deck::on_hub(m.hub, m.kind)).or_insert_with(|| json!([])).as_array_mut() {
                 list.push(json!(m.first));
             }
         }
@@ -291,6 +311,7 @@ fn modules(app: &AppHandle) -> Value {
             "faders": "faders.0 .. faders.4: 5 faders (absolute 0..1), each with an LED",
             "rollers": "rollers.0 .. rollers.1: 2 rollers that turn (no press, no LED)",
             "sameKind": "a second module of a kind goes on from the first's numbers (knobs.3 .. knobs.5, faders.5 .. faders.9, rollers.2 .. rollers.3, keys.15 .. keys.29, dial.1); each module keeps its numbers by its serial number; keys modules share the living deck's scene and the screensaver",
+            "hubs": "a second hub (another base with its own modules) has its controls under h2/ (h2/keys.0 .. h2/keys.14, h2/dial, h2/knobs.0; on a page h2/<page>/keys.0), a third under h3/; the first hub's have no prefix; each base keeps its hub number by its serial number; the living deck's scene, questions and games show on the first hub",
         },
         "numbering": numbering(app),
     })
@@ -346,11 +367,13 @@ fn inputs_of(kind: &str) -> &'static [InputKind] {
     }
 }
 
-/// Check a control id (`keys.3`, `dial`, `knobs.0:hold`, `<page>/keys.2:double`); returns its kind.
+/// Check a control id (`keys.3`, `dial`, `knobs.0:hold`, `<page>/keys.2:double`; on another hub
+/// `h2/keys.3`, `h2/<page>/keys.2`); returns its kind.
 pub fn control_kind(id: &str, pages: &[super::profile::Page]) -> Result<&'static str, String> {
-    let (page, rest) = match id.split_once('/') {
+    // another hub's control has its hub in front of all the rest (`h2/keys.3`, `h2/<page>/keys.2`)
+    let (page, rest) = match crate::deck::split_hub(id).1.split_once('/') {
         Some((page, rest)) => (Some(page), rest),
-        None => (None, id),
+        None => (None, crate::deck::split_hub(id).1),
     };
     let (base, gesture) = match rest.split_once(':') {
         Some((base, g)) => (base, Some(g)),
@@ -727,6 +750,7 @@ fn add_page(engine: &Engine, id: &str, body: &Value) -> Answer {
     let mut p = stored(engine, id)?;
     let page_id = match body.get("id").and_then(Value::as_str).filter(|i| !i.is_empty()) {
         Some(i) if i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && i.len() <= 32 => i.to_string(),
+        Some(i) if super::profile::page_id_is_a_hub(i) => return Err(bad(format!("page id {i:?} names a hub (h2/keys.0 is hub 2's first key); pick another"))),
         Some(i) => return Err(bad(format!("page id {i:?}: letters, digits, - and _ only"))),
         None => format!("p{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
     };
@@ -1073,6 +1097,12 @@ mod tests {
             "tools/keys.29",
             "dial.1",
             "dial.3:hold",
+            // another hub (multi-hub): its hub in front of all the rest
+            "h2/keys.0",
+            "h2/dial",
+            "h2/knobs.2:hold",
+            "h3/tools/keys.2:double",
+            "h2/dial.1",
         ] {
             assert!(control_kind(ok, &pages).is_ok(), "{ok}");
         }
@@ -1094,6 +1124,11 @@ mod tests {
             "tools/dial",
             "base",
             "keys.1.2",
+            "h2/other/keys.1",
+            "h2/tools/dial",
+            "h2/keys.60",
+            "h1/keys.1",
+            "h2/h3/keys.1",
         ] {
             assert!(control_kind(bad, &pages).is_err(), "{bad}");
         }
