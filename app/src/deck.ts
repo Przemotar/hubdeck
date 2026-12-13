@@ -37,7 +37,7 @@ export interface DeckSnapshot {
   lookingMs?: number | null;
   /** Each hub's own base (multi-hub): how it lies and is turned, by hub number. `orientation`,
    * `turn` and `turnOverride` above are hub 1's. */
-  hubs?: Record<number, { orientation: Orientation | null; turn: number; turnOverride: number | null }>;
+  hubs?: Record<number, { orientation: Orientation | null; turn: number; turnOverride: number | null; name?: string | null }>;
 }
 
 /** Mirrors `UiEvent` in src-tauri/src/deck.rs. */
@@ -86,6 +86,12 @@ export function hubsOf(modules: ModuleInfo[]): number[] {
   const hubs = [...new Set(modules.map((m) => m.hub ?? 1))].sort((a, b) => a - b);
   return hubs.length ? hubs : [1];
 }
+
+/** The name the user gave hub `hub`, or null (it then shows as its number). */
+export const hubName = (deck: DeckSnapshot, hub: number): string | null => deck.hubs?.[hub]?.name ?? null;
+
+/** The longest hub name kept (`HUB_NAME_MAX` in src-tauri/src/deck.rs). */
+export const HUB_NAME_MAX = 24;
 
 /** The deck as one hub's: only that hub's modules, and how its own base lies and is turned (the
  * window shows and arranges one hub at a time). The same object when every module is on hub 1. */

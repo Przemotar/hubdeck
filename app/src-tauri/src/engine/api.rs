@@ -265,12 +265,18 @@ pub fn same_kind_text(app: &AppHandle) -> String {
     }
     let mut text =
         if parts.is_empty() { String::new() } else { format!("\n- More than one module of a kind (each has its own controls; a sketch lists them on in the same list): {}", parts.join("; ")) };
-    text.push_str(&other_hubs_text(&snapshot.modules));
+    text.push_str(&other_hubs_text(&snapshot));
     text
 }
 
-/// For the assistant: the modules of every hub after the first, with their control ids ("" with one hub).
-fn other_hubs_text(modules: &[crate::deck::ModuleInfo]) -> String {
+/// For the assistant: the modules of every hub after the first, with their control ids, and the
+/// names the user gave hubs ("" with one hub).
+fn other_hubs_text(snapshot: &crate::deck::DeckSnapshot) -> String {
+    let modules = &snapshot.modules;
+    let named = |hub: u16| match snapshot.hubs.get(&hub).and_then(|h| h.name.as_deref()) {
+        Some(name) => format!("hub {hub} \"{name}\""),
+        None => format!("hub {hub}"),
+    };
     let mut hubs: std::collections::BTreeMap<u16, Vec<String>> = std::collections::BTreeMap::new();
     for (kind, count) in [("keys", 15u16), ("dial", 1), ("knobs", 3), ("faders", 5), ("rollers", 2)] {
         for m in modules.iter().filter(|m| m.kind == kind && m.hub > 1) {
@@ -281,8 +287,8 @@ fn other_hubs_text(modules: &[crate::deck::ModuleInfo]) -> String {
     if hubs.is_empty() {
         return String::new();
     }
-    let list: Vec<String> = hubs.into_iter().map(|(hub, ids)| format!("hub {hub}: {}", ids.join(", "))).collect();
-    format!("\n- More than one hub (another base with its own modules; its controls have the hub in front, on a page `h2/<page>/keys.0`): {}", list.join("; "))
+    let list: Vec<String> = hubs.into_iter().map(|(hub, ids)| format!("{}: {}", named(hub), ids.join(", "))).collect();
+    format!("\n- More than one hub (another base with its own modules; its controls have the hub in front, on a page `h2/<page>/keys.0`; the first, {}, has none): {}", named(1), list.join("; "))
 }
 
 /// Each attached module's first control number (see `sameKind`), e.g. `{"knobs": [0, 3]}`;
@@ -299,6 +305,14 @@ fn numbering(app: &AppHandle) -> Value {
     Value::Object(out)
 }
 
+/// The names the user gave attached hubs, by hub number, e.g. `{"1": "Desk", "2": "Stream"}`; a
+/// hub with none shows in the window as its number.
+fn hub_names(app: &AppHandle) -> Value {
+    let Some(deck) = app.try_state::<Deck>() else { return json!({}) };
+    let names: serde_json::Map<String, Value> = deck.snapshot().hubs.into_iter().filter_map(|(hub, h)| Some((hub.to_string(), json!(h.name?)))).collect();
+    Value::Object(names)
+}
+
 fn modules(app: &AppHandle) -> Value {
     let kinds = module_kinds(app);
     json!({
@@ -311,9 +325,10 @@ fn modules(app: &AppHandle) -> Value {
             "faders": "faders.0 .. faders.4: 5 faders (absolute 0..1), each with an LED",
             "rollers": "rollers.0 .. rollers.1: 2 rollers that turn (no press, no LED)",
             "sameKind": "a second module of a kind goes on from the first's numbers (knobs.3 .. knobs.5, faders.5 .. faders.9, rollers.2 .. rollers.3, keys.15 .. keys.29, dial.1); each module keeps its numbers by its serial number; keys modules share the living deck's scene and the screensaver",
-            "hubs": "a second hub (another base with its own modules) has its controls under h2/ (h2/keys.0 .. h2/keys.14, h2/dial, h2/knobs.0; on a page h2/<page>/keys.0), a third under h3/; the first hub's have no prefix; each base keeps its hub number by its serial number; the living deck's scene, questions and games show on the first hub",
+            "hubs": "a second hub (another base with its own modules) has its controls under h2/ (h2/keys.0 .. h2/keys.14, h2/dial, h2/knobs.0; on a page h2/<page>/keys.0), a third under h3/; the first hub's have no prefix; each base keeps its hub number by its serial number; the user may name hubs (hubNames), and a name means that hub's prefix; the living deck's scene, questions and games show on the first hub",
         },
         "numbering": numbering(app),
+        "hubNames": hub_names(app),
     })
 }
 
@@ -1038,6 +1053,20 @@ fn preview(engine: &Engine, body: &Value) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_assistant_reads_hub_names_beside_their_prefix() {
+        use crate::deck::{DeckSnapshot, HubInfo, ModuleInfo};
+        let m = |kind: &'static str, hub: u16| ModuleInfo { id: format!("{kind}:{hub}"), kind, serial: hub.to_string(), firmware: None, slot: None, port_path: None, first: 0, hub };
+        let mut snapshot = DeckSnapshot { modules: vec![m("keys", 1)], ..Default::default() };
+        assert_eq!(other_hubs_text(&snapshot), "", "one hub: nothing about hubs");
+        snapshot.modules.push(m("keys", 2));
+        snapshot.hubs.insert(1, HubInfo::default());
+        snapshot.hubs.insert(2, HubInfo { name: Some("Stream".into()), ..Default::default() });
+        let text = other_hubs_text(&snapshot);
+        assert!(text.contains("the first, hub 1, has none"), "{text}");
+        assert!(text.contains("hub 2 \"Stream\": h2/keys.0 .. h2/keys.14"), "{text}");
+    }
 
     #[test]
     fn an_assistants_app_key_without_a_picture_gets_an_icon() {

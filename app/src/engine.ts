@@ -1674,6 +1674,8 @@ export const api = {
   pauseDeck: (paused: boolean) => invoke("deck_pause", { paused }),
   /** `hub`: whose base (multi-hub); hub 1's without it. */
   setBaseTurn: (turn: number | null, hub = 1) => invoke("base_turn_set", { turn, hub }),
+  /** Name a hub (multi-hub); empty goes back to its number. Resolves to the name kept. */
+  setHubName: (hub: number, name: string) => invoke<string | null>("hub_name_set", { hub, name }),
   restartModule: (kind: string) => invoke("module_restart", { kind }),
 };
 

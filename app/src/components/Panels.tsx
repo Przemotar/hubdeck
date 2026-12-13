@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { askInWindow, confirmed, open, save, told } from "../confirm";
 import { invoke } from "@tauri-apps/api/core";
-import type { ControlRef, LiveState, ModuleKind } from "../deck";
+import { type ControlRef, type DeckSnapshot, HUB_NAME_MAX, hubName, type LiveState, type ModuleKind } from "../deck";
 import { api, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
@@ -2962,6 +2962,53 @@ export function ShareArrangement({ live, saved }: { live: LiveState; saved: Reco
       <Icon name="globe" />
       {t("arrange.share")}
     </button>
+  );
+}
+
+/** More than one hub: the one shown, edited and arranged, and its name (a hub with none shows as
+ * its number). An empty name goes back to the number; Escape keeps the name as it was. */
+export function HubBar({ deck, hubs, hub, onHub }: { deck: DeckSnapshot; hubs: number[]; hub: number; onHub: (hub: number) => void }) {
+  useLanguage();
+  const [naming, setNaming] = useState<{ hub: number; name: string } | null>(null);
+  const label = (h: number) => hubName(deck, h) ?? String(h);
+  const submit = () => {
+    if (!naming) return;
+    const editing = naming;
+    setNaming(null);
+    if (editing.name.trim() !== (hubName(deck, editing.hub) ?? "")) api.setHubName(editing.hub, editing.name).catch((e) => told(t("hubs.renameFailed"), localizeError(String(e))));
+  };
+  return (
+    <nav className="page-bar hub-bar row" aria-label={t("hubs.title")}>
+      <span className="label">{t("hubs.title")}</span>
+      <span className="seg">
+        {hubs.map((h) => (
+          <button key={h} className={`tab${h === hub ? " is-active" : ""}`} aria-pressed={h === hub} title={t("hubs.show", { n: label(h) })} onClick={() => onHub(h)} onDoubleClick={() => setNaming({ hub: h, name: hubName(deck, h) ?? "" })}>
+            {label(h)}
+          </button>
+        ))}
+      </span>
+      {naming ? (
+        <form onSubmit={(e) => (e.preventDefault(), submit())}>
+          <input
+            className="input tab-input"
+            autoFocus
+            maxLength={HUB_NAME_MAX}
+            placeholder={t("hubs.name", { n: naming.hub })}
+            aria-label={t("hubs.nameOf", { n: naming.hub })}
+            value={naming.name}
+            onChange={(e) => setNaming({ ...naming, name: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), setNaming(null));
+            }}
+            onBlur={submit}
+          />
+        </form>
+      ) : (
+        <button className="tool ghost small" title={t("hubs.renameHelp")} onClick={() => setNaming({ hub, name: hubName(deck, hub) ?? "" })}>
+          {t("hubs.rename")}
+        </button>
+      )}
+    </nav>
   );
 }
 

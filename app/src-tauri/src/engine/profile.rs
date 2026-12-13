@@ -669,6 +669,10 @@ pub struct Settings {
     /// The same for the bases of other hubs (multi-hub), by hub number; `base_turn` is hub 1's.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub hub_turns: BTreeMap<u16, i32>,
+    /// The names the user gave hubs (multi-hub), by hub number; hub 1's included. A hub with none
+    /// shows as its number.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hub_names: BTreeMap<u16, String>,
     /// Autostart was switched on once at the first start of an installed build; never again, so
     /// turning it off sticks.
     #[serde(default)]
@@ -853,6 +857,7 @@ impl Default for Settings {
             panel: Default::default(),
             base_turn: None,
             hub_turns: BTreeMap::new(),
+            hub_names: BTreeMap::new(),
             autostart_offered: false,
             onboarded: false,
             obs_url: None,

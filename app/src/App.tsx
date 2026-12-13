@@ -17,7 +17,7 @@ import type { SettingsSection } from "./components/Panels";
 import { PluginsTab } from "./components/PluginsTab";
 import { DeckLook } from "./components/DeckLook";
 import { WhatsNew } from "./components/WhatsNew";
-import { ArrangePanel, Banner, ControlMenu, BaseTurnPicker, EdgePanel, SaverPanel, MusicPanel, ShareArrangement, ForAppPanel, GalleryPanel, GamesPanel, LeftPanel, PageBar, PluginFileSheet, ProfilePanel, SettingsPanel, Sheet, TopBar } from "./components/Panels";
+import { ArrangePanel, Banner, ControlMenu, BaseTurnPicker, EdgePanel, HubBar, SaverPanel, MusicPanel, ShareArrangement, ForAppPanel, GalleryPanel, GamesPanel, LeftPanel, PageBar, PluginFileSheet, ProfilePanel, SettingsPanel, Sheet, TopBar } from "./components/Panels";
 import { listen } from "@tauri-apps/api/event";
 import { Builder } from "./components/Builder";
 import { Tour } from "./components/Tour";
@@ -364,18 +364,7 @@ export default function App() {
         <section className="center">
           <div className="stage-bar">
             {/* more than one hub: the one shown, edited and arranged */}
-            {hubs.length > 1 && (
-              <nav className="page-bar hub-bar row" aria-label={t("hubs.title")}>
-                <span className="label">{t("hubs.title")}</span>
-                <span className="seg">
-                  {hubs.map((h) => (
-                    <button key={h} className={`tab${h === hub ? " is-active" : ""}`} aria-pressed={h === hub} title={t("hubs.show", { n: h })} onClick={() => (setHub(h), setSelected(null))}>
-                      {h}
-                    </button>
-                  ))}
-                </span>
-              </nav>
-            )}
+            {hubs.length > 1 && <HubBar deck={all.deck} hubs={hubs} hub={hub} onHub={(h) => (setHub(h), setSelected(null))} />}
             {!arranging && live.deck.modules.some((m) => m.kind === "keys") && <PageBar view={view} />}
             <span className="spacer" />
             {/* a draft the assistant or the user put on the deck for a try: say so, and the way back */}

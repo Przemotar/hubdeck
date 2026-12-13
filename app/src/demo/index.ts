@@ -7,7 +7,7 @@
 // `&hubs=2`: a second hub (keys and faders), for the hub switcher.
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { DeckSnapshot } from "../deck";
+import { type DeckSnapshot, HUB_NAME_MAX } from "../deck";
 import type { Binding, EngineState, Profile } from "../engine";
 import fixture from "./fixture.json";
 import { setLanguage } from "../i18n";
@@ -153,6 +153,15 @@ let demoTemplates: { name: string; look: Record<string, unknown> }[] = [];
 const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   engine_state: () => state(),
   deck_snapshot: () => deck,
+  // `&hubs=2`: naming a hub as the app keeps it (one line, trimmed, HUB_NAME_MAX characters)
+  hub_name_set: ({ hub, name }) => {
+    const kept = String(name ?? "").split(/\s+/).filter(Boolean).join(" ").slice(0, HUB_NAME_MAX).trimEnd() || null;
+    const h = Number(hub) || 1;
+    const info = deck.hubs?.[h] ?? { orientation: deck.orientation, turn: deck.turn, turnOverride: deck.turnOverride };
+    deck.hubs = { ...deck.hubs, [h]: { ...info, name: kept } };
+    void emit("deck://event", { type: "snapshot", deck: { ...deck } });
+    return kept;
+  },
   // Settings > Diagnostics: reads as the owner's modules answered them (session 44)
   diag_read: ({ module }) => DIAG_READS[String(module).split(":")[0]] ?? [],
   diag_hold: () => null,

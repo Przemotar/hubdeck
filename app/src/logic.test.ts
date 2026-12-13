@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { controlId, splitHub, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
 import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, placementKey, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
-import { hubsOf, hubView, type LiveState, type ModuleInfo } from "./deck";
+import { hubName, hubsOf, hubView, type LiveState, type ModuleInfo } from "./deck";
 
 const mod = (kind: ModuleInfo["kind"], slot: string | null): ModuleInfo => ({ id: `${kind}:x`, kind, serial: "x", firmware: null, slot });
 
@@ -26,6 +26,14 @@ describe("more than one hub", () => {
     const two = { deck: { modules: [...b, ...a], orientation: "horizontal", turn: 270, turnOverride: null, hubs: { 1: { orientation: "horizontal", turn: 270, turnOverride: null }, 2: { orientation: "vertical", turn: 90, turnOverride: 90 } } } } as unknown as LiveState;
     expect(hubView(two, 2).deck).toMatchObject({ orientation: "vertical", turn: 90, turnOverride: 90 });
     expect(hubView(two, 1).deck).toMatchObject({ orientation: "horizontal", turn: 270, turnOverride: null });
+  });
+
+  it("names hubs the user named, and only those", () => {
+    const named = { modules: [], hubs: { 1: { orientation: null, turn: 0, turnOverride: null }, 2: { orientation: null, turn: 0, turnOverride: null, name: "Stream" } } } as unknown as LiveState["deck"];
+    expect(hubName(named, 2)).toBe("Stream");
+    expect(hubName(named, 1)).toBeNull();
+    expect(hubName(named, 3)).toBeNull();
+    expect(hubName({ modules: [] } as unknown as LiveState["deck"], 1)).toBeNull();
   });
 
   it("arranges each hub on its own", () => {

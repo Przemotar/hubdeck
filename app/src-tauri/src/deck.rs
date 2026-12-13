@@ -138,6 +138,8 @@ pub struct HubInfo {
     pub orientation: Option<&'static str>,
     pub turn: i32,
     pub turn_override: Option<i32>,
+    /// The name the user gave this hub; None = shown as its number.
+    pub name: Option<String>,
 }
 
 impl DeckSnapshot {
@@ -145,6 +147,18 @@ impl DeckSnapshot {
     pub fn turn_of(&self, hub: u16) -> i32 {
         self.hubs.get(&hub.max(1)).map_or(self.turn, |h| h.turn)
     }
+}
+
+/// Longest hub name kept, in characters: it shows on a tab of the hub switcher.
+pub const HUB_NAME_MAX: usize = 24;
+
+/// A hub name as kept: on one line, spaces trimmed, at most [`HUB_NAME_MAX`] characters; None
+/// when nothing is left (the hub then shows as its number).
+pub fn hub_name(name: &str) -> Option<String> {
+    let one_line: String = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let kept: String = one_line.chars().take(HUB_NAME_MAX).collect();
+    let kept = kept.trim_end();
+    (!kept.is_empty()).then(|| kept.to_string())
 }
 
 /// The sensor only tells one upright position (vertical) from the rest (`PROTOCOL.md`); the rest
@@ -278,6 +292,8 @@ struct Inner {
     orientations: BTreeMap<String, &'static str>,
     /// The user's choice of turn, by hub.
     turn_overrides: BTreeMap<u16, i32>,
+    /// The names the user gave hubs, by hub number (settings `hub_names`).
+    hub_names: BTreeMap<u16, String>,
     unresponsive: BTreeMap<String, ()>,
     paused: bool,
     faders: BTreeMap<String, u8>,
@@ -387,7 +403,7 @@ impl Inner {
 
     fn hub_info(&self, hub: u16) -> HubInfo {
         let (orientation, turn_override) = (self.orientation_of(hub), self.turn_overrides.get(&hub).copied());
-        HubInfo { orientation, turn: base_turn(orientation, turn_override), turn_override }
+        HubInfo { orientation, turn: base_turn(orientation, turn_override), turn_override, name: self.hub_names.get(&hub).cloned() }
     }
 
     fn snapshot(&self) -> DeckSnapshot {
@@ -574,6 +590,19 @@ impl Deck {
             self.publish_snapshot(&app);
         }
         self.to_engine(EngineMsg::DeckChanged);
+    }
+
+    /// Name hub `hub` (or with `None`, forget its name); returns the name kept (see [`hub_name`]).
+    pub fn set_hub_name(&self, hub: u16, name: Option<&str>) -> Option<String> {
+        let name = name.and_then(hub_name);
+        match &name {
+            Some(n) => self.lock().hub_names.insert(hub.max(1), n.clone()),
+            None => self.lock().hub_names.remove(&hub.max(1)),
+        };
+        if let Some(app) = self.app() {
+            self.publish_snapshot(&app);
+        }
+        name
     }
 
     fn held(&self) -> bool {
@@ -1048,6 +1077,26 @@ mod tests {
         inner.orientations.insert(String::new(), "horizontal");
         inner.renumber();
         assert_eq!(inner.snapshot().turn, 270);
+    }
+
+    #[test]
+    fn hub_names_are_kept_on_one_line_and_shown_per_hub() {
+        assert_eq!(hub_name("  Stream   desk \n"), Some("Stream desk".into()));
+        assert_eq!(hub_name(" \t "), None, "nothing left: the hub shows as its number");
+        assert_eq!(hub_name(&"x".repeat(40)).map(|n| n.chars().count()), Some(HUB_NAME_MAX));
+        assert_eq!(hub_name("Ćma żółta ąęśź ółżź ńćąę x").map(|n| n.chars().count()), Some(HUB_NAME_MAX), "cut by characters, not bytes");
+        assert_eq!(hub_name(&format!("{} y", "a".repeat(HUB_NAME_MAX - 1))), Some("a".repeat(HUB_NAME_MAX - 1)), "no space left at the end of a cut");
+
+        let a = module(ModuleKind::Base, "A", &[1, 1, 1, 4, 4]);
+        let b = module(ModuleKind::Base, "B", &[2, 1, 1, 4, 4]);
+        let mut inner = Inner::default();
+        for m in [&a, &b] {
+            inner.modules.insert(m.id.clone(), m.clone());
+        }
+        inner.renumber();
+        inner.hub_names.insert(2, "Stream".into());
+        let s = inner.snapshot();
+        assert_eq!((s.hubs[&1].name.as_deref(), s.hubs[&2].name.as_deref()), (None, Some("Stream")));
     }
 
     #[test]

@@ -54,6 +54,23 @@ fn base_turn_set(deck: State<'_, Deck>, engine: State<'_, Engine>, turn: Option<
     Ok(())
 }
 
+/// Name a hub (multi-hub), or with an empty or missing `name`, go back to its number. Returns the
+/// name kept (one line, trimmed, at most `deck::HUB_NAME_MAX` characters).
+#[tauri::command]
+fn hub_name_set(deck: State<'_, Deck>, engine: State<'_, Engine>, hub: u16, name: Option<String>) -> Result<Option<String>, String> {
+    let hub = hub.max(1);
+    let name = name.as_deref().and_then(deck::hub_name);
+    {
+        let mut s = engine.lock();
+        match &name {
+            Some(n) => drop(s.store.settings.hub_names.insert(hub, n.clone())),
+            None => drop(s.store.settings.hub_names.remove(&hub)),
+        }
+        s.store.save_settings().map_err(|e| e.to_string())?;
+    }
+    Ok(deck.set_hub_name(hub, name.as_deref()))
+}
+
 /// Restart a module that stopped responding (Windows asks for administrator rights).
 #[tauri::command]
 async fn module_restart(kind: String) -> Result<(), String> {
@@ -314,13 +331,16 @@ pub fn run() {
             deck.set_numbers_file(data_dir.join("module-numbers.json"));
             let engine = Engine::start(app.handle().clone(), deck.clone(), &data_dir);
             deck.set_engine(engine.sender());
-            let (turn, hub_turns, offer_autostart) = {
+            let (turn, hub_turns, hub_names, offer_autostart) = {
                 let s = engine.lock();
-                (s.store.settings.base_turn, s.store.settings.hub_turns.clone(), !s.store.settings.autostart_offered)
+                (s.store.settings.base_turn, s.store.settings.hub_turns.clone(), s.store.settings.hub_names.clone(), !s.store.settings.autostart_offered)
             };
             deck.set_turn_override(1, turn);
             for (hub, turn) in hub_turns {
                 deck.set_turn_override(hub, Some(turn));
+            }
+            for (hub, name) in hub_names {
+                deck.set_hub_name(hub, Some(&name));
             }
             // an installed build starts with the system once by default; the tray turns it off
             if offer_autostart && !cfg!(debug_assertions) && testing.is_none() {
@@ -386,6 +406,7 @@ pub fn run() {
             deck_snapshot,
             deck_pause,
             base_turn_set,
+            hub_name_set,
             module_restart,
             placements_get,
             placement_set,
