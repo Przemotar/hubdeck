@@ -28,10 +28,15 @@ fn main() {
         println!("cargo:rerun-if-changed={icon}");
     }
     let git = |args: &[&str]| std::process::Command::new("git").args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    if let Some(dir) = git(&["rev-parse", "--absolute-git-dir"]) {
-        println!("cargo:rerun-if-changed={dir}/HEAD");
-        println!("cargo:rerun-if-changed={dir}/refs/heads");
-        println!("cargo:rerun-if-changed={dir}/packed-refs");
+    // HEAD belongs to the checkout; the branches and packed-refs are in the common directory, which
+    // in a git worktree is another folder. Cargo takes a watched path that does not exist for a
+    // changed one and built this crate again every time, so only the paths that exist are named
+    // (there is no packed-refs until git packs the refs).
+    let head = git(&["rev-parse", "--absolute-git-dir"]).map(|dir| format!("{dir}/HEAD"));
+    let common = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    let refs = common.iter().flat_map(|dir| [format!("{dir}/refs/heads"), format!("{dir}/packed-refs")]);
+    for path in head.into_iter().chain(refs).filter(|path| std::path::Path::new(path).exists()) {
+        println!("cargo:rerun-if-changed={path}");
     }
     println!("cargo:rustc-env=HUBDECK_COMMIT={}", git(&["rev-parse", "--short", "HEAD"]).unwrap_or_default());
     tauri_build::build()
