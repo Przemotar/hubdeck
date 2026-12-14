@@ -303,11 +303,13 @@ mod platform {
             .split("Output:")
             .skip(1)
             .filter_map(|block| {
-                // "Output: 1 DP-1 enabled connected ...", on one line or one word a line
+                // "Output: 1 DP-1 enabled connected ...", on one line or one word a line. Plasma 6.4 and
+                // newer write the output's UUID after the connector, so `disabled` is not always the
+                // third word. Only the words before `connected` count: "HDR: disabled" comes later.
                 let mut words = block.split_whitespace();
                 let id = words.next()?.parse().ok()?;
                 let connector = words.next()?.to_string();
-                if words.next() == Some("disabled") {
+                if words.take_while(|w| !matches!(*w, "connected" | "disconnected")).any(|w| w == "disabled") {
                     return None;
                 }
                 let after = block.split("Brightness control: supported, set to").nth(1)?;
@@ -382,6 +384,17 @@ mod tests {
             Output: 4 DP-2 enabled connected priority 3 HDR: incapable Brightness control: supported, set to 35%\n";
         assert_eq!(platform::parse(text), vec![platform::Output { id: 1, connector: "DP-1".into(), brightness: 80 }, platform::Output { id: 4, connector: "DP-2".into(), brightness: 35 }]);
         assert!(platform::parse("").is_empty());
+    }
+
+    /// Plasma 6.4 and newer write `Output: <id> <name> <uuid>`: a disabled monitor is still left
+    /// out, and "HDR: disabled" does not leave an enabled one out.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kscreen_outputs_with_a_uuid_leave_the_disabled_one_out() {
+        let text = "Output: 1 DP-1 11111111-aaaa-bbbb-cccc-000000000001\n\tenabled\n\tconnected\n\tpriority 1\n\tDisplayPort\n\tHDR: disabled\n\tBrightness control: supported, set to 80% and dimming to 100%\n\
+            Output: 2 HDMI-A-1 11111111-aaaa-bbbb-cccc-000000000002\n\tdisabled\n\tconnected\n\tpriority 0\n\tBrightness control: supported, set to 50% and dimming to 100%\n";
+        let got = platform::parse(text);
+        assert_eq!(got, vec![platform::Output { id: 1, connector: "DP-1".into(), brightness: 80 }], "a disabled output must be left out");
     }
 
     /// The model name in an EDID's descriptors, wherever it sits; none when it has no name.
