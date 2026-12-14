@@ -252,8 +252,11 @@ pub fn on_hub(hub: u16, id: &str) -> String {
 }
 
 /// The hub of a control id and the rest: `h2/keys.4` -> (2, `keys.4`), `keys.4` -> (1, `keys.4`).
+/// Only the spelling `on_hub` writes names a hub: `parse` alone also reads `+2` and `02`, and a
+/// control saved as `h02/keys.4` would be valid and never found.
 pub fn split_hub(id: &str) -> (u16, &str) {
-    id.strip_prefix('h').and_then(|r| r.split_once('/')).and_then(|(n, rest)| Some((n.parse::<u16>().ok().filter(|n| *n > 1)?, rest))).unwrap_or((1, id))
+    let hub = |n: &str| n.parse::<u16>().ok().filter(|hub| *hub > 1 && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit()));
+    id.strip_prefix('h').and_then(|r| r.split_once('/')).and_then(|(n, rest)| Some((hub(n)?, rest))).unwrap_or((1, id))
 }
 
 /// The key a module's group is remembered by in `module-numbers.json`: its id on hub 1 (as before
@@ -1004,6 +1007,11 @@ mod tests {
         // a page's key (`tools/keys.4`) and `h1/..` are not another hub
         assert_eq!(split_hub("tools/keys.4"), (1, "tools/keys.4"));
         assert_eq!(split_hub("h1/keys.4"), (1, "h1/keys.4"));
+        // nor is a spelling that is never written: a sign, a zero in front, no number
+        for id in ["h+2/keys.4", "h02/keys.4", "h002/keys.4", "h0/keys.4", "h/keys.4", "h2x/keys.4", "h-2/keys.4"] {
+            assert_eq!(split_hub(id), (1, id));
+        }
+        assert_eq!(split_hub("h20/keys.4"), (20, "keys.4"));
         let ui = UiEvent::DialDown { module: "dial:D2".into(), index: 0 };
         assert_eq!(engine_input(&ui, 2).map(|(c, _)| c).as_deref(), Some("h2/dial"));
     }

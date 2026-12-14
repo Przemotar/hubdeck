@@ -131,6 +131,9 @@ describe("control ids (mirror profile::control_id and Gesture::suffix)", () => {
     expect(splitHub("h2/p1/keys.4")).toEqual([2, "p1/keys.4"]);
     expect(splitHub("p1/keys.4")).toEqual([1, "p1/keys.4"]);
     expect(splitHub("h1/keys.4")).toEqual([1, "h1/keys.4"]);
+    // spellings that are never written name no hub
+    for (const id of ["h+2/keys.4", "h02/keys.4", "h0/keys.4", "h/keys.4"]) expect(splitHub(id)).toEqual([1, id]);
+    expect(splitHub("h20/keys.4")).toEqual([20, "keys.4"]);
   });
 
   it("knows which controls press and which actions have a state", () => {

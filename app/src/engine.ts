@@ -1495,9 +1495,10 @@ export function controlId(kind: ModuleKind, index: number, page: string | null =
   return gesture === "tap" ? onHub : `${onHub}:${gesture}`;
 }
 
-/** The hub a control id names and the rest: `h2/keys.4` -> [2, "keys.4"], `keys.4` -> [1, "keys.4"]. */
+/** The hub a control id names and the rest: `h2/keys.4` -> [2, "keys.4"], `keys.4` -> [1, "keys.4"].
+ *  Only the spelling that is written names a hub: no zero in front (`h02/`), as in the engine's `split_hub`. */
 export function splitHub(id: string): [number, string] {
-  const m = /^h(\d+)\/(.*)$/.exec(id);
+  const m = /^h([1-9]\d*)\/(.*)$/.exec(id);
   return m && Number(m[1]) > 1 ? [Number(m[1]), m[2]] : [1, id];
 }
 

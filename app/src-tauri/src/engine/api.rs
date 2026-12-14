@@ -1194,6 +1194,9 @@ mod tests {
             "h2/keys.60",
             "h1/keys.1",
             "h2/h3/keys.1",
+            // spellings of hub 2 that are never written
+            "h+2/keys.4",
+            "h02/keys.4",
         ] {
             assert!(control_kind(bad, &pages).is_err(), "{bad}");
         }
