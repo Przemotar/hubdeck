@@ -284,6 +284,37 @@ pub struct Profile {
     /// 2026-10-26: one saver and one delay for all, a profile may have its own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saver: Option<ProfileSaver>,
+    /// The hubs this profile switches when it takes over (its app comes to the front, it is picked
+    /// or tried): the hub numbers of `deck::split_hub` (1 = the first). Empty = every hub, as
+    /// before multi-hub; the other hubs keep what they showed. A profile bound to hub 2 only
+    /// holds `h2/...` control ids.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hubs: Vec<u16>,
+    /// The base edge light of single hubs (multi-hub), by hub number: a hub listed shows its own
+    /// edge, every other hub the profile's (`edge`, `edge_effect`, `edge_speed`). See [`Profile::edge_on`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hub_edges: BTreeMap<u16, HubEdge>,
+}
+
+/// One hub's base edge light in a profile ([`Profile::hub_edges`]), as the profile's own: a color
+/// (None = the base's rainbow), an effect (None = static) and its speed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HubEdge {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_speed: Option<u8>,
+}
+
+/// The edge light a hub shows of a profile ([`Profile::edge_on`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Edge<'a> {
+    pub color: Option<&'a str>,
+    pub effect: Option<&'a str>,
+    pub speed: Option<u8>,
 }
 
 /// A profile's own screensaver (`saver.rs`).
@@ -424,12 +455,19 @@ pub struct Page {
 }
 
 /// The id under which a control's binding is stored on `page` (None = main page). Only keys
-/// belong to pages; knobs, faders, rollers and the dial are the same on every page.
+/// belong to pages; knobs, faders, rollers and the dial are the same on every page. Another hub's
+/// keys turn pages with the rest; their hub stays in front (`h2/keys.4` -> `h2/tools/keys.4`).
 pub fn control_id(page: Option<&str>, control: &str) -> String {
+    let (hub, rest) = crate::deck::split_hub(control);
     match page {
-        Some(p) if control.starts_with("keys.") => format!("{p}/{control}"),
+        Some(p) if rest.starts_with("keys.") => crate::deck::on_hub(hub, &format!("{p}/{rest}")),
         _ => control.to_string(),
     }
+}
+
+/// A page id that would read as a hub (`h2`): `h2/keys.4` is hub 2's key, so no page may be called so.
+pub fn page_id_is_a_hub(id: &str) -> bool {
+    crate::deck::split_hub(&format!("{id}/")).0 > 1
 }
 
 fn default_version() -> u32 {
@@ -457,7 +495,22 @@ impl Profile {
             version_of: None,
             switch_in: None,
             saver: None,
+            hubs: Vec::new(),
+            hub_edges: BTreeMap::new(),
         }
+    }
+
+    /// The base edge light hub `hub` shows of this profile: its own (`hub_edges`), else the profile's.
+    pub fn edge_on(&self, hub: u16) -> Edge<'_> {
+        match self.hub_edges.get(&hub.max(1)) {
+            Some(e) => Edge { color: e.edge.as_deref(), effect: e.edge_effect.as_deref(), speed: e.edge_speed },
+            None => Edge { color: self.edge.as_deref(), effect: self.edge_effect.as_deref(), speed: self.edge_speed },
+        }
+    }
+
+    /// Does this profile switch `hub` when it takes over? (No hubs listed = every hub.)
+    pub fn covers(&self, hub: u16) -> bool {
+        self.hubs.is_empty() || self.hubs.contains(&hub.max(1))
     }
 
     /// Shown as a tab in the top bar: as the user set it, else profiles without apps are and app
@@ -659,6 +712,13 @@ pub struct Settings {
     /// Clockwise degrees the base is turned, chosen by the user; None = follow the sensor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_turn: Option<i32>,
+    /// The same for the bases of other hubs (multi-hub), by hub number; `base_turn` is hub 1's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hub_turns: BTreeMap<u16, i32>,
+    /// The names the user gave hubs (multi-hub), by hub number; hub 1's included. A hub with none
+    /// shows as its number.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hub_names: BTreeMap<u16, String>,
     /// Autostart was switched on once at the first start of an installed build; never again, so
     /// turning it off sticks.
     #[serde(default)]
@@ -842,6 +902,8 @@ impl Default for Settings {
             auto_switch: true,
             panel: Default::default(),
             base_turn: None,
+            hub_turns: BTreeMap::new(),
+            hub_names: BTreeMap::new(),
             autostart_offered: false,
             onboarded: false,
             obs_url: None,

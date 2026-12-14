@@ -1,8 +1,8 @@
 import type { LanguagePack } from "./i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { ModuleKind } from "./deck";
+import type { ModuleInfo, ModuleKind } from "./deck";
 import { actionName, t, type Key } from "./i18n";
 
 /** Mirrors src-tauri/src/engine/profile.rs. */
@@ -155,11 +155,17 @@ export interface Profile {
   controls: Record<string, Binding>;
   /** Extra key pages (the main page is not listed). */
   pages?: Page[];
+  /** The hubs this profile switches when it takes over (1 = the first); absent or empty = every
+   * hub. The other hubs keep what they showed. */
+  hubs?: number[];
   /** Base edge light color while this profile is active; absent = the base's rainbow. */
   edge?: string;
   /** Effect of the base edge light (one of `LED_EFFECTS`); absent = static. */
   edgeEffect?: string;
   edgeSpeed?: number;
+  /** Single hubs' own base edge (multi-hub), by hub number; a hub not listed has `edge`,
+   * `edgeEffect` and `edgeSpeed` (`edgeOn`). */
+  hubEdges?: Record<number, HubEdge>;
   /** Replaces the separate key faces; keys still act. */
   panel?: PanelContent;
   /** Color for the "profile color" light style; absent = one picked from the name. */
@@ -171,6 +177,27 @@ export interface Profile {
   /** The profile's own screensaver; absent = the one all profiles share (`saver.rs`). A preset
    * ("preset:<id>") carries its layers, as the engine does not know the presets. */
   saver?: { effect: string; afterMinutes?: number; layers?: FxLayer[] };
+}
+
+/** One hub's own base edge in a profile (`Profile.hubEdges`; `HubEdge` in profile.rs). */
+export interface HubEdge {
+  edge?: string;
+  edgeEffect?: string;
+  edgeSpeed?: number;
+}
+
+/** The edge light hub `hub` shows of profile `p`: its own (`hubEdges`), else the profile's. */
+export function edgeOn(p: Profile, hub: number): HubEdge {
+  return p.hubEdges?.[hub] ?? { edge: p.edge, edgeEffect: p.edgeEffect, edgeSpeed: p.edgeSpeed };
+}
+
+/** Profile `p` with hub `hub`'s edge set to `e`: its own (`own`), or the profile's (every hub
+ * without one of its own), or (`e` null) none of its own any more. */
+export function withEdgeOn(p: Profile, hub: number, own: boolean, e: HubEdge | null): Profile {
+  if (!own) return e ? { ...p, edge: e.edge, edgeEffect: e.edgeEffect, edgeSpeed: e.edgeSpeed } : p;
+  const rest = Object.fromEntries(Object.entries(p.hubEdges ?? {}).filter(([h]) => Number(h) !== hub));
+  const hubEdges = e ? { ...rest, [hub]: e } : rest;
+  return { ...p, hubEdges: Object.keys(hubEdges).length ? hubEdges : undefined };
 }
 
 /** A profile's living-deck effects; mirrors `Effects` in src-tauri/src/engine/profile.rs. */
@@ -805,6 +832,8 @@ export interface ProfileSummary {
   id: string;
   name: string;
   apps: string[];
+  /** The hubs it switches when it takes over; absent or empty = every hub. */
+  hubs?: number[];
   /** Shown as a tab in the top bar (absent in old states: profiles without apps are). */
   inBar?: boolean;
   /** A draft of the deck assistant: not in the bar, not switched to, until picked. */
@@ -978,10 +1007,83 @@ export interface EngineState {
   foreground: string;
   /** Key page shown on the deck; null = the main page. */
   page: string | null;
+  /** What each hub shows, by hub number, when hubs may differ (profiles bound to some hubs):
+   * hub 1 is always listed and `0` stands for every hub not listed. */
+  shown?: Record<number, HubShows>;
   /** The first-run welcome was dismissed. */
   onboarded: boolean;
   /** The deck is in game mode. */
   playing: boolean;
+}
+
+/** Sent on the window when the user picked a profile in it: its id. */
+export const PICKED_EVENT = "hubdeck:picked";
+
+/** The profile and key page a hub shows. */
+export interface HubShows {
+  profile: string | null;
+  page: string | null;
+}
+
+/** What `hub` shows: its own profile and page when a profile bound to some hubs shows, else the deck's. */
+export function shownOn(state: EngineState, hub: number): HubShows {
+  return state.shown?.[hub] ?? state.shown?.[0] ?? { profile: state.active, page: state.page };
+}
+
+/** The state as one hub's: `active` and `page` are what that hub shows (the window shows and
+ * edits one hub at a time). The same object while every hub shows the deck's profile. */
+export function seenFrom(state: EngineState, hub: number): EngineState {
+  const { profile, page } = shownOn(state, hub);
+  return profile === state.active && page === state.page ? state : { ...state, active: profile, page };
+}
+
+/** The hubs that show profile `id` now, when the hubs do not all show the same; else none. */
+export function hubsShowing(state: EngineState, id: string, hubs: number[]): number[] {
+  const shows = hubs.map((h) => shownOn(state, h).profile);
+  return shows.every((p) => p === shows[0]) ? [] : hubs.filter((_, i) => shows[i] === id);
+}
+
+/** A profile's controls moved from one hub to another (`h2/keys.4` -> `h3/keys.4`): for a
+ * profile bound to one hub that is bound to another instead. Controls already there give way. */
+export function moveHub(profile: Profile, from: number, to: number): Profile {
+  const moved = Object.entries(profile.controls).filter(([id]) => splitHub(id)[0] === from);
+  if (from === to || !moved.length) return profile;
+  const kept = Object.entries(profile.controls).filter(([id]) => splitHub(id)[0] !== from && splitHub(id)[0] !== to);
+  const there = (id: string) => (to > 1 ? `h${to}/${splitHub(id)[1]}` : splitHub(id)[1]);
+  return { ...profile, controls: Object.fromEntries([...kept, ...moved.map(([id, b]) => [there(id), b] as const)]) };
+}
+
+/** Controls on one module of each kind (mh-protocol `ModuleKind::control_count`). */
+const CONTROLS_ON: Partial<Record<ModuleKind, number>> = { keys: 15, faders: 5, knobs: 3, rollers: 2, dial: 1 };
+
+/** Controls a profile still holds under the ids another hub's modules had before multi-hub, when
+ * the hubs were one deck (`keys.15` .. `keys.29` for hub B's keys, `faders.5` ..), each with the
+ * id that module's control has now (`h2/keys.0` ..): old id -> new id. From `wasFirst`, which the
+ * deck sets only while no hub-1 module holds those numbers. Pages and gestures come along
+ * (`tools/keys.16:hold` -> `h2/tools/keys.1:hold`); a control already at the new id is never
+ * overwritten (that old one stays), nor are controls moved to a hub the profile is not bound to. */
+export function oldHubMoves(profile: Profile, modules: ModuleInfo[]): Record<string, string> {
+  const from = modules.filter((m) => (m.hub ?? 1) > 1 && m.wasFirst != null && CONTROLS_ON[m.kind]);
+  const moves: Record<string, string> = {};
+  if (!from.length) return moves;
+  for (const id of Object.keys(profile.controls)) {
+    if (splitHub(id)[0] !== 1) continue;
+    const c = /^(?:([^/]+)\/)?(keys|faders|knobs|rollers|dial)(?:\.(\d+))?(?::(hold|double))?$/.exec(id);
+    if (!c) continue;
+    const [, page, kind, n, gesture] = c;
+    const index = Number(n ?? 0);
+    const m = from.find((x) => x.kind === kind && index >= x.wasFirst! && index < x.wasFirst! + CONTROLS_ON[x.kind]!);
+    if (!m || (page && kind !== "keys") || (profile.hubs?.length && !profile.hubs.includes(m.hub!))) continue;
+    const to = controlId(m.kind, (m.first ?? 0) + index - m.wasFirst!, page ?? null, (gesture as Gesture) ?? "tap", m.hub);
+    if (!(to in profile.controls)) moves[id] = to;
+  }
+  return moves;
+}
+
+/** The profile with `moves` (`oldHubMoves`) made. */
+export function moveOldHubIds(profile: Profile, moves: Record<string, string>): Profile {
+  if (!Object.keys(moves).length) return profile;
+  return { ...profile, controls: Object.fromEntries(Object.entries(profile.controls).map(([id, b]) => [moves[id] ?? id, b] as const)) };
 }
 
 export interface GameSummary {
@@ -1382,11 +1484,22 @@ export function pageReachable(profile: { pages?: { id: string }[]; controls: Rec
   return onPage(order[at - 1], "core.nextPage") || (at + 1 < order.length && onPage(order[at + 1], "core.previousPage"));
 }
 
-export function controlId(kind: ModuleKind, index: number, page: string | null = null, gesture: Gesture = "tap") {
-  // the first dial is `dial`; a second one `dial.1` (deck.rs `dial_id`)
+/** A control's id in a profile. Hub 1 keeps the ids from before multi-hub (`keys.4`, `dial`);
+ * another hub's has its hub in front of all the rest (`h2/keys.4`, `h2/<page>/keys.4:hold`), as
+ * deck.rs `control_id` and profile.rs `control_id` make it. */
+export function controlId(kind: ModuleKind, index: number, page: string | null = null, gesture: Gesture = "tap", hub = 1) {
+  // the first dial is `dial`; a second one `dial.1`
   const base = kind === "dial" ? (index ? `dial.${index}` : "dial") : `${kind}.${index}`;
   const paged = page && kind === "keys" ? `${page}/${base}` : base;
-  return gesture === "tap" ? paged : `${paged}:${gesture}`;
+  const onHub = hub > 1 ? `h${hub}/${paged}` : paged;
+  return gesture === "tap" ? onHub : `${onHub}:${gesture}`;
+}
+
+/** The hub a control id names and the rest: `h2/keys.4` -> [2, "keys.4"], `keys.4` -> [1, "keys.4"].
+ *  Only the spelling that is written names a hub: no zero in front (`h02/`), as in the engine's `split_hub`. */
+export function splitHub(id: string): [number, string] {
+  const m = /^h([1-9]\d*)\/(.*)$/.exec(id);
+  return m && Number(m[1]) > 1 ? [Number(m[1]), m[2]] : [1, id];
 }
 
 /** Controls that can be pressed, and so have hold and double press gestures. */
@@ -1484,7 +1597,8 @@ export const api = {
   saveProfile: (profile: Profile) => edited(invoke("profile_save", { profile })),
   createProfile: (name: string, from?: string) => invoke<Profile>("profile_create", { name, from: from ?? null }),
   deleteProfile: (id: string) => invoke("profile_delete", { id }),
-  activate: (id: string) => invoke("profile_activate", { id }),
+  /** Pick a profile by hand; the window hears it (`PICKED_EVENT`) and shows a hub the profile is bound to. */
+  activate: (id: string) => invoke("profile_activate", { id }).then(() => void window.dispatchEvent(new CustomEvent(PICKED_EVENT, { detail: id }))),
   autoSeen: () => invoke("auto_seen"),
   crashReport: () => invoke<CrashReport | null>("crash_report"),
   crashSeen: () => invoke("crash_seen"),
@@ -1525,7 +1639,8 @@ export const api = {
   importProfile: (path: string) => invoke<Imported>("profile_import", { path }),
   /** "Adapt to my modules": what was copied where (empty: nothing had to move). */
   adaptProfile: (id: string) => invoke<Moved[]>("profile_adapt", { id }),
-  setPage: (page: string | null) => invoke("page_set", { page }),
+  /** Show a key page of the profile `hub` shows (every hub showing that profile follows). */
+  setPage: (page: string | null, hub = 1) => invoke("page_set", { hub, page }),
   importImage: (path: string) => invoke<string>("image_import", { path }),
   imageThumb: (name: string) => invoke<string | null>("image_thumb", { name }),
   petPreview: (params: Record<string, unknown>) => invoke<string[]>("pet_preview", { params }),
@@ -1636,7 +1751,7 @@ export const api = {
   openLink: (url: string) => invoke("open_link", { url }),
   games: () => invoke<GameSummary[]>("games_list"),
   backups: () => invoke<{ id: string; when: string; reason: string; profiles: number }[]>("backups_list"),
-  backupNow: () => invoke<string>("backup_now"),
+  backupNow: (reason?: "before hub move") => invoke<string>("backup_now", { reason: reason ?? null }),
   profilesDir: () => invoke<[string, boolean]>("profiles_dir_get"),
   setProfilesDir: (dir: string | null) => invoke("profiles_dir_set", { dir }),
   screens: () => invoke<Screens>("screens_get"),
@@ -1662,7 +1777,10 @@ export const api = {
   deletePage: (profile: string, page: string) => invoke("page_delete", { profile, page }),
   addWayToPage: (profile: string, page: string) => invoke("page_add_way", { profile, page }),
   pauseDeck: (paused: boolean) => invoke("deck_pause", { paused }),
-  setBaseTurn: (turn: number | null) => invoke("base_turn_set", { turn }),
+  /** `hub`: whose base (multi-hub); hub 1's without it. */
+  setBaseTurn: (turn: number | null, hub = 1) => invoke("base_turn_set", { turn, hub }),
+  /** Name a hub (multi-hub); empty goes back to its number. Resolves to the name kept. */
+  setHubName: (hub: number, name: string) => invoke<string | null>("hub_name_set", { hub, name }),
   restartModule: (kind: string) => invoke("module_restart", { kind }),
 };
 
@@ -1673,11 +1791,17 @@ export interface EngineView {
   icons: IconDef[];
   error: { control: string; message: string } | null;
   reloadProfile: () => void;
+  /** The hub the window shows: `state.active`, `state.page` and `profile` are what it shows. */
+  hub?: number;
+  /** Every hub attached, and what to call one (its name, else its number). */
+  hubs?: number[];
+  hubLabel?: (hub: number) => string;
 }
 
-/** Engine state, the active profile, the catalog and the latest action error. */
-export function useEngine(): EngineView {
-  const [state, setState] = useState<EngineState | null>(null);
+/** Engine state, the profile the hub in view shows, the catalog and the latest action error. */
+export function useEngine(hub = 1): EngineView {
+  const [raw, setState] = useState<EngineState | null>(null);
+  const state = useMemo(() => raw && seenFrom(raw, hub), [raw, hub]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [icons, setIcons] = useState<IconDef[]>([]);
@@ -1712,7 +1836,7 @@ export function useEngine(): EngineView {
     else setProfile(null);
   }, [state]);
 
-  return { state, profile, catalog, icons, error, reloadProfile };
+  return { state, profile, catalog, icons, error, reloadProfile, hub };
 }
 
 /** How long HubDeck's rainbow takes to go round (the same as `leds::RAINBOW_MS`). */

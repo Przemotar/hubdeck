@@ -2,12 +2,119 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { controlId, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
-import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, rotatedSize } from "./layout";
+import { controlId, splitHub, hubsShowing, moveHub, moveOldHubIds, oldHubMoves, edgeOn, withEdgeOn, seenFrom, shownOn, type EngineState, type Profile, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
+import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, placementKey, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
-import type { ModuleInfo } from "./deck";
+import { hubName, hubsOf, hubView, type LiveState, type ModuleInfo } from "./deck";
 
 const mod = (kind: ModuleInfo["kind"], slot: string | null): ModuleInfo => ({ id: `${kind}:x`, kind, serial: "x", firmware: null, slot });
+
+describe("more than one hub", () => {
+  const a = [mod("base", "1-4-4"), mod("keys", "1-1-1")];
+  const b = [mod("base", "1-4-4"), mod("keys", "1-1-1"), mod("faders", "4-2")].map((m) => ({ ...m, id: `${m.id}2`, hub: 2 }));
+  const live = { deck: { modules: [...b, ...a] } } as LiveState;
+
+  it("shows one hub at a time", () => {
+    expect(hubsOf(live.deck.modules)).toEqual([1, 2]);
+    expect(hubsOf([])).toEqual([1]);
+    expect(hubView(live, 2).deck.modules).toEqual(b);
+    expect(hubView(live, 1).deck.modules).toEqual(a);
+    // one hub: the very same state, nothing draws again
+    const one = { deck: { modules: a } } as LiveState;
+    expect(hubView(one, 1)).toBe(one);
+    // each hub's base lies and is turned on its own
+    const two = { deck: { modules: [...b, ...a], orientation: "horizontal", turn: 270, turnOverride: null, hubs: { 1: { orientation: "horizontal", turn: 270, turnOverride: null }, 2: { orientation: "vertical", turn: 90, turnOverride: 90 } } } } as unknown as LiveState;
+    expect(hubView(two, 2).deck).toMatchObject({ orientation: "vertical", turn: 90, turnOverride: 90 });
+    expect(hubView(two, 1).deck).toMatchObject({ orientation: "horizontal", turn: 270, turnOverride: null });
+  });
+
+  it("names hubs the user named, and only those", () => {
+    const named = { modules: [], hubs: { 1: { orientation: null, turn: 0, turnOverride: null }, 2: { orientation: null, turn: 0, turnOverride: null, name: "Stream" } } } as unknown as LiveState["deck"];
+    expect(hubName(named, 2)).toBe("Stream");
+    expect(hubName(named, 1)).toBeNull();
+    expect(hubName(named, 3)).toBeNull();
+    expect(hubName({ modules: [] } as unknown as LiveState["deck"], 1)).toBeNull();
+  });
+
+  it("shows and edits the profile the hub in view shows", () => {
+    const state = { active: "desk", page: "tools", profiles: [] } as unknown as EngineState;
+    // no profile bound to a hub shows: every hub is the deck's, and the state is not copied
+    expect(shownOn(state, 2)).toEqual({ profile: "desk", page: "tools" });
+    expect(seenFrom(state, 2)).toBe(state);
+    expect(hubsShowing(state, "desk", [1, 2])).toEqual([]);
+    // Discord's profile took hub 2 over; a hub not listed shows what `0` says
+    const split = { ...state, shown: { 0: { profile: "desk", page: "tools" }, 1: { profile: "desk", page: "tools" }, 2: { profile: "discord", page: null } } };
+    expect(seenFrom(split, 1)).toBe(split);
+    expect(seenFrom(split, 2)).toMatchObject({ active: "discord", page: null });
+    expect(shownOn(split, 3)).toEqual({ profile: "desk", page: "tools" });
+    expect(hubsShowing(split, "discord", [1, 2, 3])).toEqual([2]);
+    expect(hubsShowing(split, "desk", [1, 2, 3])).toEqual([1, 3]);
+  });
+
+  it("moves a profile's controls with the hub it is bound to", () => {
+    const b = { action: "core.hotkey" } as Profile["controls"][string];
+    const p = { id: "p", name: "p", version: 1, apps: [], controls: { "h2/keys.4": b, "h2/tools/keys.0:hold": b, "h2/dial": b, "keys.1": b, "h3/keys.4": { ...b, action: "old" } } } as Profile;
+    expect(Object.keys(moveHub(p, 2, 3).controls).sort()).toEqual(["h3/dial", "h3/keys.4", "h3/tools/keys.0:hold", "keys.1"]);
+    expect(moveHub(p, 2, 3).controls["h3/keys.4"].action).toBe("core.hotkey");
+    expect(Object.keys(moveHub(p, 2, 1).controls).sort()).toEqual(["dial", "h3/keys.4", "keys.4", "tools/keys.0:hold"]);
+    // nothing of that hub, or the same hub: the same profile
+    expect(moveHub(p, 4, 2)).toBe(p);
+    expect(moveHub(p, 2, 2)).toBe(p);
+  });
+
+  it("offers to move hub B's controls from before multi-hub to its own ids", () => {
+    const b = { action: "core.hotkey" } as Profile["controls"][string];
+    // the owner's hubs: hub B's keys were keys.15 .. keys.29, its faders faders.5 .. faders.9
+    const modules: ModuleInfo[] = [
+      { ...mod("keys", "1-1-1"), id: "keys:KA", hub: 1, first: 0 },
+      { ...mod("faders", "2-3"), id: "faders:FA", hub: 1, first: 0 },
+      { ...mod("keys", "1-1-3"), id: "keys:KB", hub: 2, first: 0, wasFirst: 15 },
+      { ...mod("faders", "4-2"), id: "faders:FB", hub: 2, first: 0, wasFirst: 5 },
+    ];
+    const controls = { "keys.3": b, "keys.15": b, "keys.29:hold": b, "keys.30": b, "tools/keys.16": b, "faders.5": b, "faders.4": b, "knobs.3": b, "dial.1": b, "h2/keys.1": { ...b, action: "kept" }, "keys.16": b };
+    const p = { id: "p", name: "p", version: 1, apps: [], controls } as Profile;
+    const moves = oldHubMoves(p, modules);
+    expect(moves).toEqual({ "keys.15": "h2/keys.0", "keys.29:hold": "h2/keys.14:hold", "tools/keys.16": "h2/tools/keys.1", "faders.5": "h2/faders.0" });
+    const moved = moveOldHubIds(p, moves);
+    // an h2/ control already there is never overwritten: keys.16 stays where it was
+    expect(moved.controls["h2/keys.1"].action).toBe("kept");
+    expect(Object.keys(moved.controls).sort()).toEqual(["dial.1", "faders.4", "h2/faders.0", "h2/keys.0", "h2/keys.1", "h2/keys.14:hold", "h2/tools/keys.1", "keys.16", "keys.3", "keys.30", "knobs.3"]);
+    // a hub-2 dial that was dial.1
+    expect(oldHubMoves(p, [{ ...mod("dial", "1-4-3"), hub: 2, first: 0, wasFirst: 1 }])).toEqual({ "dial.1": "h2/dial" });
+    // no wasFirst (hub 1 really has a second keys module, or never numbered): nothing
+    expect(oldHubMoves(p, modules.map((m) => ({ ...m, wasFirst: undefined })))).toEqual({});
+    // a profile bound to hub 1 only keeps its ids
+    expect(oldHubMoves({ ...p, hubs: [1] }, modules)).toEqual({});
+    expect(moveOldHubIds(p, {})).toBe(p);
+  });
+
+  it("gives a hub an edge of its own, the others keep the profile's", () => {
+    const p = { id: "p", name: "p", version: 1, apps: [], controls: {}, edge: "#ff0000" } as Profile;
+    expect(edgeOn(p, 2)).toEqual({ edge: "#ff0000", edgeEffect: undefined, edgeSpeed: undefined });
+    const two = withEdgeOn(p, 2, true, { edge: "#00ff00", edgeEffect: "breathing", edgeSpeed: 30 });
+    expect(edgeOn(two, 2).edge).toBe("#00ff00");
+    expect([edgeOn(two, 1).edge, edgeOn(two, 3).edge, two.edge]).toEqual(["#ff0000", "#ff0000", "#ff0000"]);
+    // the profile's own edge (hub 1, and every hub without one) changes, hub 2 keeps its own
+    const red = withEdgeOn(two, 1, false, { edge: "#0000ff" });
+    expect([red.edge, edgeOn(red, 3).edge, edgeOn(red, 2).edge]).toEqual(["#0000ff", "#0000ff", "#00ff00"]);
+    // none of its own any more: back to the profile's, and no empty hubEdges left
+    const back = withEdgeOn(red, 2, true, null);
+    expect(back.hubEdges).toBeUndefined();
+    expect(edgeOn(back, 2).edge).toBe("#0000ff");
+  });
+
+  it("arranges each hub on its own", () => {
+    expect(placementKey(a[1])).toBe("keys@1-1-1");
+    expect(placementKey(b[1])).toBe("h2/keys@1-1-1");
+    // hub 1's arrangement does not move hub 2's keys; the slot table still places them
+    const saved = { "keys@1-1-1": { col: 0, row: 3, rotation: 0 as const } };
+    expect(placeModules(a, saved)[0]).toMatchObject({ row: 3, source: "user" });
+    expect(placeModules(b, saved)[0].source).toBe("table");
+    expect(placeModules(b, { "h2/keys@1-1-1": { col: 0, row: 2, rotation: 180 } })[0]).toMatchObject({ row: 2, rotation: 180, source: "user" });
+    // hub 2's entries are not hub 1's owned modules
+    expect(detachedKinds([], { "h2/faders@4-2": { col: 0, row: 0, rotation: 0 } })).toEqual([]);
+  });
+});
 
 describe("control ids (mirror profile::control_id and Gesture::suffix)", () => {
   it("adds the page only to keys and the gesture as a suffix", () => {
@@ -16,6 +123,17 @@ describe("control ids (mirror profile::control_id and Gesture::suffix)", () => {
     expect(controlId("dial", 0, "p1")).toBe("dial");
     expect(controlId("knobs", 1, "p1", "hold")).toBe("knobs.1:hold");
     expect(controlId("keys", 2, "p1", "double")).toBe("p1/keys.2:double");
+    // another hub (multi-hub): its hub in front of all the rest, as deck.rs and profile.rs make it
+    expect(controlId("keys", 4, null, "tap", 2)).toBe("h2/keys.4");
+    expect(controlId("keys", 4, "p1", "hold", 2)).toBe("h2/p1/keys.4:hold");
+    expect(controlId("dial", 0, "p1", "tap", 3)).toBe("h3/dial");
+    expect(controlId("keys", 4, null, "tap", 1)).toBe("keys.4");
+    expect(splitHub("h2/p1/keys.4")).toEqual([2, "p1/keys.4"]);
+    expect(splitHub("p1/keys.4")).toEqual([1, "p1/keys.4"]);
+    expect(splitHub("h1/keys.4")).toEqual([1, "h1/keys.4"]);
+    // spellings that are never written name no hub
+    for (const id of ["h+2/keys.4", "h02/keys.4", "h0/keys.4", "h/keys.4"]) expect(splitHub(id)).toEqual([1, id]);
+    expect(splitHub("h20/keys.4")).toEqual([20, "keys.4"]);
   });
 
   it("knows which controls press and which actions have a state", () => {

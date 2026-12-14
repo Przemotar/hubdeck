@@ -297,6 +297,7 @@ pub fn tools() -> Vec<Value> {
     let profile_fields = json!({
         "name": {"type": "string", "description": "Short and clear, e.g. \"Photoshop\", \"Streaming\"."},
         "apps": {"type": "array", "items": {"type": "string"}, "description": "Executable names that switch to this profile while in front (Photoshop.exe, obs64.exe); see list_apps."},
+        "hubs": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "Only with more than one hub: the hubs this profile switches when its app comes to the front or it is picked (1 = the first hub, 2 = the one whose controls are h2/...); the other hubs keep what they showed. Leave out for every hub."},
         "controls": {"type": "object", "additionalProperties": binding_schema(), "description": format!("Control id -> binding. {CONTROL_HELP}")},
         "pages": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}}, "required": ["id", "name"]}, "description": "Extra key pages {id, name}: ids are short words (\"tools\"); a core.page key with params.page = id opens one, params.page \"\" goes back."},
         "color": {"type": "string", "description": "The profile's color #rrggbb (used by the \"profile color\" light style)."},
@@ -421,8 +422,8 @@ pub fn tools() -> Vec<Value> {
         tool(
             "set_lights",
             "Set profile lights",
-            "A profile's lights: edge (base edge #rrggbb), edgeEffect, edgeSpeed, color (the profile's color), and controls: {\"knobs.0\": {led, ledEffect, ledSpeed, ledLevel}} for knob and fader LEDs. Keep meanings consistent: red = live or muted, orange = needs attention, green = ok.",
-            json!({"profile": {"type": "string"}, "edge": {"type": "string"}, "edgeEffect": {"type": "string"}, "edgeSpeed": {"type": "integer"}, "color": {"type": "string"}, "controls": {"type": "object"}}),
+            "A profile's lights: edge (base edge #rrggbb), edgeEffect, edgeSpeed, hubEdges (with several hubs: {\"2\": {edge, edgeEffect, edgeSpeed}} gives hub 2's base an edge of its own; a hub not listed has edge), color (the profile's color), and controls: {\"knobs.0\": {led, ledEffect, ledSpeed, ledLevel}} for knob and fader LEDs. Keep meanings consistent: red = live or muted, orange = needs attention, green = ok.",
+            json!({"profile": {"type": "string"}, "edge": {"type": "string"}, "edgeEffect": {"type": "string"}, "edgeSpeed": {"type": "integer"}, "hubEdges": {"type": "object"}, "color": {"type": "string"}, "controls": {"type": "object"}}),
             &["profile"],
             false,
         ),
@@ -559,7 +560,7 @@ pub fn call_tool(api: &dyn Api, name: &str, args: &Value) -> Result<Vec<Value>, 
         "create_profile" => Ok(text(&api.call("POST", "/api/profiles", Some(args))?)),
         "update_profile" => {
             let id = seg(arg(args, "id")?)?;
-            Ok(text(&api.call("POST", &format!("/api/profiles/{id}/update"), Some(&with(&["name", "apps", "color", "edge", "edgeEffect", "edgeSpeed", "panel"])))?))
+            Ok(text(&api.call("POST", &format!("/api/profiles/{id}/update"), Some(&with(&["name", "apps", "hubs", "color", "edge", "edgeEffect", "edgeSpeed", "panel"])))?))
         }
         "set_control" | "clear_control" => {
             let id = seg(arg(args, "profile")?)?;
@@ -570,7 +571,7 @@ pub fn call_tool(api: &dyn Api, name: &str, args: &Value) -> Result<Vec<Value>, 
         "delete_page" => Ok(text(&api.call("POST", &format!("/api/profiles/{}/pages/{}/delete", seg(arg(args, "profile")?)?, seg(arg(args, "page")?)?), None)?)),
         "set_lights" => {
             let id = seg(arg(args, "profile")?)?;
-            Ok(text(&api.call("POST", &format!("/api/profiles/{id}/lights"), Some(&with(&["edge", "edgeEffect", "edgeSpeed", "color", "controls"])))?))
+            Ok(text(&api.call("POST", &format!("/api/profiles/{id}/lights"), Some(&with(&["edge", "edgeEffect", "edgeSpeed", "hubEdges", "color", "controls"])))?))
         }
         "get_deck_lights" => Ok(text(&api.call("GET", "/api/lights", None)?)),
         "set_deck_lights" => Ok(text(&api.call("POST", "/api/lights", Some(&with(&["style", "color", "brightness", "react"])))?)),

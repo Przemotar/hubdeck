@@ -253,30 +253,64 @@ pub fn same_kind_text(app: &AppHandle) -> String {
     let snapshot = deck.snapshot();
     let mut parts = Vec::new();
     for (kind, count) in [("knobs", 3u16), ("faders", 5), ("rollers", 2), ("keys", 15), ("dial", 1)] {
-        let mut firsts: Vec<u16> = snapshot.modules.iter().filter(|m| m.kind == kind).map(|m| m.first).collect();
+        let mut firsts: Vec<u16> = snapshot.modules.iter().filter(|m| m.kind == kind && m.hub <= 1).map(|m| m.first).collect();
         if firsts.len() < 2 {
             continue;
         }
         firsts.sort_unstable();
         parts.push(match kind {
-            "dial" => format!("{} dials ({})", firsts.len(), firsts.iter().map(|f| crate::deck::dial_id(*f as u8)).collect::<Vec<_>>().join(", ")),
+            "dial" => format!("{} dials ({})", firsts.len(), firsts.iter().map(|f| crate::deck::control_id(1, "dial", *f)).collect::<Vec<_>>().join(", ")),
             _ => format!("{} {kind} modules ({})", firsts.len(), firsts.iter().map(|f| format!("{kind}.{f} .. {kind}.{}", f + count - 1)).collect::<Vec<_>>().join(", ")),
         });
     }
-    if parts.is_empty() { String::new() } else { format!("\n- More than one module of a kind (each has its own controls; a sketch lists them on in the same list): {}", parts.join("; ")) }
+    let mut text =
+        if parts.is_empty() { String::new() } else { format!("\n- More than one module of a kind (each has its own controls; a sketch lists them on in the same list): {}", parts.join("; ")) };
+    text.push_str(&other_hubs_text(&snapshot));
+    text
 }
 
-/// Each attached module's first control number (see `sameKind`), e.g. `{"knobs": [0, 3]}`.
+/// For the assistant: the modules of every hub after the first, with their control ids, and the
+/// names the user gave hubs ("" with one hub).
+fn other_hubs_text(snapshot: &crate::deck::DeckSnapshot) -> String {
+    let modules = &snapshot.modules;
+    let named = |hub: u16| match snapshot.hubs.get(&hub).and_then(|h| h.name.as_deref()) {
+        Some(name) => format!("hub {hub} \"{name}\""),
+        None => format!("hub {hub}"),
+    };
+    let mut hubs: std::collections::BTreeMap<u16, Vec<String>> = std::collections::BTreeMap::new();
+    for (kind, count) in [("keys", 15u16), ("dial", 1), ("knobs", 3), ("faders", 5), ("rollers", 2)] {
+        for m in modules.iter().filter(|m| m.kind == kind && m.hub > 1) {
+            let id = |i: u16| crate::deck::control_id(m.hub, kind, m.first + i);
+            hubs.entry(m.hub).or_default().push(if count == 1 { id(0) } else { format!("{} .. {}", id(0), id(count - 1)) });
+        }
+    }
+    if hubs.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = hubs.into_iter().map(|(hub, ids)| format!("{}: {}", named(hub), ids.join(", "))).collect();
+    format!("\n- More than one hub (another base with its own modules; its controls have the hub in front, on a page `h2/<page>/keys.0`; the first, {}, has none): {}", named(1), list.join("; "))
+}
+
+/// Each attached module's first control number (see `sameKind`), e.g. `{"knobs": [0, 3]}`;
+/// another hub's modules under its prefix (see `hubs`), e.g. `{"h2/keys": [0]}`.
 fn numbering(app: &AppHandle) -> Value {
     let mut out = serde_json::Map::new();
     if let Some(deck) = app.try_state::<Deck>() {
         for m in deck.snapshot().modules.iter().filter(|m| m.kind != "base") {
-            if let Some(list) = out.entry(m.kind).or_insert_with(|| json!([])).as_array_mut() {
+            if let Some(list) = out.entry(crate::deck::on_hub(m.hub, m.kind)).or_insert_with(|| json!([])).as_array_mut() {
                 list.push(json!(m.first));
             }
         }
     }
     Value::Object(out)
+}
+
+/// The names the user gave attached hubs, by hub number, e.g. `{"1": "Desk", "2": "Stream"}`; a
+/// hub with none shows in the window as its number.
+fn hub_names(app: &AppHandle) -> Value {
+    let Some(deck) = app.try_state::<Deck>() else { return json!({}) };
+    let names: serde_json::Map<String, Value> = deck.snapshot().hubs.into_iter().filter_map(|(hub, h)| Some((hub.to_string(), json!(h.name?)))).collect();
+    Value::Object(names)
 }
 
 fn modules(app: &AppHandle) -> Value {
@@ -291,8 +325,10 @@ fn modules(app: &AppHandle) -> Value {
             "faders": "faders.0 .. faders.4: 5 faders (absolute 0..1), each with an LED",
             "rollers": "rollers.0 .. rollers.1: 2 rollers that turn (no press, no LED)",
             "sameKind": "a second module of a kind goes on from the first's numbers (knobs.3 .. knobs.5, faders.5 .. faders.9, rollers.2 .. rollers.3, keys.15 .. keys.29, dial.1); each module keeps its numbers by its serial number; keys modules share the living deck's scene and the screensaver",
+            "hubs": "a second hub (another base with its own modules) has its controls under h2/ (h2/keys.0 .. h2/keys.14, h2/dial, h2/knobs.0; on a page h2/<page>/keys.0), a third under h3/; the first hub's have no prefix; each base keeps its hub number by its serial number; the user may name hubs (hubNames), and a name means that hub's prefix; a profile's hubs field ([2], [1, 2]; left out = every hub) says which hubs it switches when its app comes to the front or it is picked, the other hubs keep what they showed, and a profile for hub 2 alone holds h2/... controls; the living deck's scene, questions and games show on the first hub",
         },
         "numbering": numbering(app),
+        "hubNames": hub_names(app),
     })
 }
 
@@ -328,7 +364,7 @@ fn games() -> Value {
 
 fn profiles(engine: &Engine) -> Value {
     let state = serde_json::to_value(engine.lock().state()).unwrap_or_default();
-    json!({ "profiles": state["profiles"], "active": state["active"], "home": state["home"] })
+    json!({ "profiles": state["profiles"], "active": state["active"], "home": state["home"], "shown": state["shown"] })
 }
 
 fn is_hex(s: &str) -> bool {
@@ -346,11 +382,13 @@ fn inputs_of(kind: &str) -> &'static [InputKind] {
     }
 }
 
-/// Check a control id (`keys.3`, `dial`, `knobs.0:hold`, `<page>/keys.2:double`); returns its kind.
+/// Check a control id (`keys.3`, `dial`, `knobs.0:hold`, `<page>/keys.2:double`; on another hub
+/// `h2/keys.3`, `h2/<page>/keys.2`); returns its kind.
 pub fn control_kind(id: &str, pages: &[super::profile::Page]) -> Result<&'static str, String> {
-    let (page, rest) = match id.split_once('/') {
+    // another hub's control has its hub in front of all the rest (`h2/keys.3`, `h2/<page>/keys.2`)
+    let (page, rest) = match crate::deck::split_hub(id).1.split_once('/') {
         Some((page, rest)) => (Some(page), rest),
-        None => (None, id),
+        None => (None, crate::deck::split_hub(id).1),
     };
     let (base, gesture) = match rest.split_once(':') {
         Some((base, g)) => (base, Some(g)),
@@ -532,6 +570,17 @@ pub fn check_profile(p: &Profile) -> (Vec<String>, Vec<String>) {
     if let Some(effect) = p.edge_effect.as_deref().filter(|e| !super::leds::EFFECTS.iter().any(|(n, _)| n == e)) {
         errors.push(format!("edgeEffect {effect:?} is not a known effect"));
     }
+    for (hub, e) in &p.hub_edges {
+        if *hub == 0 {
+            errors.push("hubEdges: hubs are numbered from 1".into());
+        }
+        if let Some(v) = e.edge.as_deref().filter(|v| !is_hex(v)) {
+            errors.push(format!("hubEdges.{hub}.edge {v:?} is not a #rrggbb color"));
+        }
+        if let Some(effect) = e.edge_effect.as_deref().filter(|e| !super::leds::EFFECTS.iter().any(|(n, _)| n == e)) {
+            errors.push(format!("hubEdges.{hub}.edgeEffect {effect:?} is not a known effect"));
+        }
+    }
     if let Some(fx) = &p.effects {
         use super::canvas::{CANVASES, INHABITANTS, REACTIONS};
         for (field, value, known) in [("canvas", &fx.canvas, CANVASES), ("reaction", &fx.reaction, REACTIONS), ("inhabitant", &fx.inhabitant, INHABITANTS)] {
@@ -559,9 +608,14 @@ pub fn check_profile(p: &Profile) -> (Vec<String>, Vec<String>) {
             }
         }
     }
+    if p.hubs.contains(&0) {
+        errors.push("hubs: hub numbers start at 1 (1 = the first hub, 2 = the one whose controls are h2/...); leave hubs out for every hub".to_string());
+    }
     for page in &p.pages {
         if page.id.is_empty() || page.id.contains(['/', ':', '.']) {
             errors.push(format!("page id {:?}: use a short word without / : .", page.id));
+        } else if super::profile::page_id_is_a_hub(&page.id) {
+            errors.push(page_names_a_hub(&page.id));
         }
     }
     for (id, b) in &p.controls {
@@ -571,7 +625,7 @@ pub fn check_profile(p: &Profile) -> (Vec<String>, Vec<String>) {
 }
 
 /// Fields of a profile an assistant may set besides its controls.
-const PROFILE_FIELDS: [&str; 10] = ["name", "apps", "controls", "pages", "edge", "edgeEffect", "edgeSpeed", "panel", "color", "effects"];
+const PROFILE_FIELDS: [&str; 12] = ["name", "apps", "hubs", "controls", "pages", "edge", "edgeEffect", "edgeSpeed", "hubEdges", "panel", "color", "effects"];
 
 /// Overlay `fields` of `body` on `base` (a profile as JSON) and read it back as a profile.
 fn merged(base: Value, body: &Value, fields: &[&str]) -> Result<Profile, (u16, String)> {
@@ -588,6 +642,8 @@ fn save_checked(engine: &Engine, mut p: Profile) -> Answer {
     if p.assistant {
         give_bare_keys_an_icon(&mut p);
     }
+    p.hubs.sort_unstable();
+    p.hubs.dedup();
     let (errors, warnings) = check_profile(&p);
     if !errors.is_empty() {
         return Err(bad(format!("nothing saved; fix these: {}", errors.join("; "))));
@@ -698,10 +754,11 @@ fn set_control(engine: &Engine, id: &str, body: &Value) -> Answer {
 }
 
 /// The profile's edge light and color, and the LEDs of knobs and faders: `{edge, edgeEffect,
-/// edgeSpeed, color, controls: {"knobs.0": {led, ledEffect, ledSpeed, ledLevel}}}`. A control
-/// without a binding gets one that only lights.
+/// edgeSpeed, hubEdges, color, controls: {"knobs.0": {led, ledEffect, ledSpeed, ledLevel}}}`. A
+/// control without a binding gets one that only lights. `hubEdges` (`{"2": {edge, edgeEffect,
+/// edgeSpeed}}`) gives single hubs an edge of their own.
 fn profile_lights(engine: &Engine, id: &str, body: &Value) -> Answer {
-    let mut p = merged(json!(stored(engine, id)?), body, &["edge", "edgeEffect", "edgeSpeed", "color"])?;
+    let mut p = merged(json!(stored(engine, id)?), body, &["edge", "edgeEffect", "edgeSpeed", "hubEdges", "color"])?;
     if let Some(controls) = body.get("controls").and_then(Value::as_object) {
         for (control, led) in controls {
             let kind = control_kind(control, &p.pages).map_err(bad)?;
@@ -721,15 +778,28 @@ fn profile_lights(engine: &Engine, id: &str, body: &Value) -> Answer {
     save_checked(engine, p)
 }
 
+/// Why a page may not be called `h2`: `h2/keys.4` is hub 2's key and would be that page's key too.
+fn page_names_a_hub(id: &str) -> String {
+    format!("page id {id:?} names a hub (h2/keys.0 is hub 2's first key); pick another")
+}
+
+/// The id of a new page: the one asked for, when it is a short word that names no hub; a made
+/// one when none was asked for.
+fn new_page_id(asked: Option<&str>) -> Result<String, String> {
+    match asked.filter(|i| !i.is_empty()) {
+        // before the letters and digits: `h2` is made of those too
+        Some(i) if super::profile::page_id_is_a_hub(i) => Err(page_names_a_hub(i)),
+        Some(i) if i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && i.len() <= 32 => Ok(i.to_string()),
+        Some(i) => Err(format!("page id {i:?}: letters, digits, - and _ only")),
+        None => Ok(format!("p{}", &uuid::Uuid::new_v4().simple().to_string()[..8])),
+    }
+}
+
 /// Add a key page: `{name, id?}`; returns the page.
 fn add_page(engine: &Engine, id: &str, body: &Value) -> Answer {
     let name = body.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| bad("a page needs a name"))?;
     let mut p = stored(engine, id)?;
-    let page_id = match body.get("id").and_then(Value::as_str).filter(|i| !i.is_empty()) {
-        Some(i) if i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && i.len() <= 32 => i.to_string(),
-        Some(i) => return Err(bad(format!("page id {i:?}: letters, digits, - and _ only"))),
-        None => format!("p{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
-    };
+    let page_id = new_page_id(body.get("id").and_then(Value::as_str)).map_err(bad)?;
     if p.pages.iter().any(|pg| pg.id == page_id) {
         return Err(bad(format!("the profile has a page {page_id} already")));
     }
@@ -748,7 +818,8 @@ fn delete_page(engine: &Engine, id: &str, page: &str) -> Answer {
     }
     p.pages.retain(|pg| pg.id != page);
     let prefix = format!("{page}/");
-    p.controls.retain(|c, _| !c.starts_with(&prefix));
+    // every hub's keys of the page (`tools/keys.4`, `h2/tools/keys.4`)
+    p.controls.retain(|c, _| !crate::deck::split_hub(c).1.starts_with(&prefix));
     engine.lock().store.save_profile(p).map_err(|e| (500, e.to_string()))?;
     engine.changed();
     Ok(json!({ "ok": true }))
@@ -809,16 +880,20 @@ fn ask_answer(engine: &Engine, id: &str) -> Answer {
     })
 }
 
-/// What the controls are set to now: the active profile and page, the values the faders, knobs
-/// and the dial last set (0-100).
+/// What the controls are set to now: the profile and page the first hub shows (`hubs`: each hub's,
+/// when they may differ; `0` = every hub not listed), the values the faders, knobs and the dial
+/// last set (0-100).
 fn controls(engine: &Engine) -> Value {
     let s = engine.lock();
-    let profile = s.active.as_ref().and_then(|id| s.store.profiles.get(id));
+    let profile = s.profile_on(1);
+    let hubs: std::collections::BTreeMap<u16, Value> =
+        s.state().shown.into_iter().map(|(hub, shows)| (hub, json!({"profile": shows.profile.as_ref().and_then(|id| s.store.profiles.get(id)).map(|p| p.name.clone()), "page": shows.page}))).collect();
     let mut values: Vec<(String, f32)> = s.levels.iter().map(|(k, v)| (k.clone(), (v * 100.0).round())).collect();
     values.sort_by(|a, b| a.0.cmp(&b.0));
     json!({
         "profile": profile.map(|p| p.name.clone()),
-        "page": s.page.clone(),
+        "page": s.page_on(1),
+        "hubs": hubs,
         "values": values.into_iter().map(|(k, v)| json!({"control": k, "value": v})).collect::<Vec<_>>(),
     })
 }
@@ -1016,6 +1091,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_assistant_reads_hub_names_beside_their_prefix() {
+        use crate::deck::{DeckSnapshot, HubInfo, ModuleInfo};
+        let m = |kind: &'static str, hub: u16| ModuleInfo { id: format!("{kind}:{hub}"), kind, serial: hub.to_string(), firmware: None, slot: None, port_path: None, first: 0, hub, was_first: None };
+        let mut snapshot = DeckSnapshot { modules: vec![m("keys", 1)], ..Default::default() };
+        assert_eq!(other_hubs_text(&snapshot), "", "one hub: nothing about hubs");
+        snapshot.modules.push(m("keys", 2));
+        snapshot.hubs.insert(1, HubInfo::default());
+        snapshot.hubs.insert(2, HubInfo { name: Some("Stream".into()), ..Default::default() });
+        let text = other_hubs_text(&snapshot);
+        assert!(text.contains("the first, hub 1, has none"), "{text}");
+        assert!(text.contains("hub 2 \"Stream\": h2/keys.0 .. h2/keys.14"), "{text}");
+    }
+
+    #[test]
     fn an_assistants_app_key_without_a_picture_gets_an_icon() {
         let mut p: Profile = serde_json::from_value(json!({"id": "x", "name": "x", "controls": {
             "keys.0": {"action": "core.launch", "params": {"target": "spotify.exe"}, "look": {"label": "Spotify"}},
@@ -1073,6 +1162,12 @@ mod tests {
             "tools/keys.29",
             "dial.1",
             "dial.3:hold",
+            // another hub (multi-hub): its hub in front of all the rest
+            "h2/keys.0",
+            "h2/dial",
+            "h2/knobs.2:hold",
+            "h3/tools/keys.2:double",
+            "h2/dial.1",
         ] {
             assert!(control_kind(ok, &pages).is_ok(), "{ok}");
         }
@@ -1094,10 +1189,43 @@ mod tests {
             "tools/dial",
             "base",
             "keys.1.2",
+            "h2/other/keys.1",
+            "h2/tools/dial",
+            "h2/keys.60",
+            "h1/keys.1",
+            "h2/h3/keys.1",
+            // spellings of hub 2 that are never written
+            "h+2/keys.4",
+            "h02/keys.4",
         ] {
             assert!(control_kind(bad, &pages).is_err(), "{bad}");
         }
         assert_eq!(control_kind("tools/keys.2:hold", &pages), Ok("keys"));
+    }
+
+    #[test]
+    fn no_page_is_called_like_a_hub() {
+        // a new page from the API: `h2/keys.4` is hub 2's key, so `h2` is no page
+        for hub in ["h2", "h3", "h12"] {
+            let e = new_page_id(Some(hub)).unwrap_err();
+            assert!(e.contains("names a hub"), "{hub}: {e}");
+        }
+        // `h1` and `h0` name no hub (hub 1 has no prefix), and other words are pages as before
+        for ok in ["tools", "h1", "h0", "h", "h2o", "home", "p-1_a"] {
+            assert_eq!(new_page_id(Some(ok)).as_deref(), Ok(ok));
+        }
+        assert!(new_page_id(Some("a/b")).unwrap_err().contains("letters, digits"));
+        assert!(new_page_id(Some("x".repeat(33).as_str())).is_err());
+        let made = new_page_id(None).unwrap();
+        assert!(made.starts_with('p') && made.len() == 9 && new_page_id(Some("")).is_ok(), "{made}");
+
+        // a profile created or updated with a `pages` list
+        let mut p = Profile::new("Pages");
+        p.pages = vec![page("tools"), page("h1")];
+        assert!(check_profile(&p).0.is_empty(), "{:?}", check_profile(&p).0);
+        p.pages.push(page("h2"));
+        let (errors, _) = check_profile(&p);
+        assert!(errors.len() == 1 && errors[0].contains("page id \"h2\" names a hub"), "{errors:?}");
     }
 
     fn binding(v: Value) -> Binding {

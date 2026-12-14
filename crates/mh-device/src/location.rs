@@ -7,7 +7,9 @@ use std::ffi::CStr;
 const BASE_DEPTH: usize = 3;
 
 /// Port numbers from the root hub down to the device, e.g. `[6, 1, 4, 3]`; `None` when the
-/// platform does not expose it.
+/// platform does not expose it. On Linux the first number is the USB bus, so two bases on the same
+/// port numbers of different buses do not look alike (Windows and macOS drop the bus, see
+/// `parse_location_path` and `parse_location_id`).
 pub fn usb_port_path(hid_path: &CStr) -> Option<Vec<u8>> {
     platform::usb_port_path(hid_path)
 }
@@ -15,12 +17,19 @@ pub fn usb_port_path(hid_path: &CStr) -> Option<Vec<u8>> {
 /// Slot of a module inside its base as dash-separated port numbers relative to the top of the
 /// base's hub tree, e.g. `"1-4-3"`. Returns `None` if the module is not under that base.
 pub fn slot_in_base(module_path: &[u8], base_path: &[u8]) -> Option<String> {
-    let root = base_path.get(..base_path.len().checked_sub(BASE_DEPTH)?)?;
-    let rest = module_path.strip_prefix(root)?;
+    let rest = module_path.strip_prefix(base_root(base_path)?)?;
     (!rest.is_empty()).then(|| rest.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("-"))
 }
 
+/// The top of a base's hub tree: its port path minus `BASE_DEPTH`. Every module whose port path
+/// starts with it hangs from that base.
+pub fn base_root(base_path: &[u8]) -> Option<&[u8]> {
+    base_path.get(..base_path.len().checked_sub(BASE_DEPTH)?)
+}
+
 /// `PCIROOT(0)#PCI(0102)#USBROOT(0)#USB(6)#USB(1)#USB(4)#USB(3)` -> `[6, 1, 4, 3]`.
+/// The controller (`PCI(..)`, `USBROOT(..)`) is dropped: two bases on the same port numbers of
+/// different controllers get the same path (not fixed yet, multi-hub step 0).
 #[cfg_attr(not(windows), allow(dead_code))]
 fn parse_location_path(s: &str) -> Vec<u8> {
     s.split('#').filter_map(|part| part.strip_prefix("USB(")?.strip_suffix(')')?.parse().ok()).collect()
@@ -83,7 +92,8 @@ mod platform {
 }
 
 /// macOS `locationID`: the top byte is the bus, then one nibble per port from the root down,
-/// ending at the first zero nibble. `0x00114300` -> `[1, 1, 4, 3]`.
+/// ending at the first zero nibble. `0x00114300` -> `[1, 1, 4, 3]`. The bus is dropped, the same gap
+/// as on Windows.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn parse_location_id(id: u32) -> Vec<u8> {
     (0..6).map(|i| ((id >> (20 - 4 * i)) & 0xF) as u8).take_while(|&p| p != 0).collect()
@@ -153,12 +163,13 @@ mod platform {
 }
 
 /// hidapi's libusb path (the backend HubDeck uses on Linux): `<bus>-<port>.<port>...:<config>.<interface>`,
-/// built from `libusb_get_port_numbers` (hidapi `libusb/hid.c`, `get_path`). `5-1.1.3.4:1.0` -> `[1, 1, 3, 4]`.
+/// built from `libusb_get_port_numbers` (hidapi `libusb/hid.c`, `get_path`). `5-1.1.3.4:1.0` -> `[5, 1, 1, 3, 4]`:
+/// the bus comes first, so modules on different buses never share a base (multi-hub).
 #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 fn parse_libusb_path(s: &str) -> Vec<u8> {
     let device = s.split_once(':').map_or(s, |(device, _)| device);
-    let Some((_bus, ports)) = device.split_once('-') else { return Vec::new() };
-    let path: Option<Vec<u8>> = ports.split('.').map(|p| p.parse().ok()).collect();
+    let Some((bus, ports)) = device.split_once('-') else { return Vec::new() };
+    let path: Option<Vec<u8>> = std::iter::once(bus).chain(ports.split('.')).map(|p| p.parse().ok()).collect();
     path.unwrap_or_default()
 }
 
@@ -195,12 +206,14 @@ mod tests {
 
     #[test]
     fn parses_libusb_paths() {
-        assert_eq!(parse_libusb_path("5-1.1.3.4:1.0"), vec![1, 1, 3, 4]);
-        assert_eq!(parse_libusb_path("1-2:1.0"), vec![2]);
+        assert_eq!(parse_libusb_path("5-1.1.3.4:1.0"), vec![5, 1, 1, 3, 4]);
+        assert_eq!(parse_libusb_path("1-2:1.0"), vec![1, 2]);
         assert_eq!(parse_libusb_path("/dev/hidraw3"), Vec::<u8>::new());
         assert_eq!(parse_libusb_path("5-1.x.3:1.0"), Vec::<u8>::new());
         // the same slots as on Windows and macOS: relative to the base, the root port drops out
         assert_eq!(slot_in_base(&parse_libusb_path("5-1.1.3.4:1.0"), &parse_libusb_path("5-1.1.4.4:1.0")).as_deref(), Some("1-3-4"));
+        // the same ports on another bus belong to another base
+        assert_eq!(slot_in_base(&parse_libusb_path("3-1.1.3.4:1.0"), &parse_libusb_path("5-1.1.4.4:1.0")), None);
     }
 
     #[test]

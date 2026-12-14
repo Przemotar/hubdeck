@@ -4,9 +4,10 @@
 // and the owner's modules, so the UI can be designed and screenshotted without hardware.
 // `&touch=keys.1` (or dial, knobs.0...) presses that control once after start, which selects it.
 // `&lang=pl`: the window in Polish.
+// `&hubs=2`: a second hub (keys and faders), for the hub switcher.
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { DeckSnapshot } from "../deck";
+import { type DeckSnapshot, HUB_NAME_MAX } from "../deck";
 import type { Binding, EngineState, Profile } from "../engine";
 import fixture from "./fixture.json";
 import { setLanguage } from "../i18n";
@@ -85,6 +86,13 @@ const deck: DeckSnapshot = {
           { id: "dial:DEMO-DIAL", kind: "dial" as const, serial: "MHDD01DEMO0001", firmware: "01.00.04.00", slot: "1-3-4" },
           { id: "knobs:DEMO-KNOBS", kind: "knobs" as const, serial: "MHKB03DEMO0001", firmware: "01.00.05.00", slot: "1-4-3" },
         ]),
+    ...(demoParam("hubs") === "2"
+      ? [
+          { id: "base:DEMO-BASE2", kind: "base" as const, serial: "MHBS00DEMO0002", firmware: "01.00.02.00", slot: "1-4-4", hub: 2 },
+          { id: "keys:DEMO-KEYS2", kind: "keys" as const, serial: "MHKD15DEMO0002", firmware: "02.00.01.00", slot: "1-1-3", hub: 2 },
+          { id: "faders:DEMO-FADERS2", kind: "faders" as const, serial: "MHFD05DEMO0002", firmware: "01.00.05.00", slot: "4-2", hub: 2 },
+        ]
+      : []),
   ],
   orientation: "horizontal",
   turn: 270,
@@ -115,8 +123,19 @@ for (const [id, name, exe] of [["demo-ready-firefox", "Firefox", "firefox.exe"],
   ready.set(id, false);
 }
 
+// `&hubs=2`: a profile bound to some hubs shows on those when picked, as the engine does
+// (`Shared::pick`); the other hubs keep the deck's profile
+const hubHome = new Map<number, string>();
+const shown = (): EngineState["shown"] => {
+  for (const [h, id] of hubHome) if (!profiles.get(id)?.hubs?.includes(h)) hubHome.delete(h);
+  if (!hubHome.size) return undefined;
+  const deck = { profile: active, page };
+  return { 0: deck, 1: deck, ...Object.fromEntries([...hubHome].map(([h, id]) => [h, { profile: id, page: null }])) };
+};
+
 const state = (): EngineState => ({
-  profiles: [...profiles.values()].map((p) => ({ id: p.id, name: p.name, apps: p.apps, inBar: p.inBar ?? p.apps.length === 0, ready: ready.has(p.id), switchIn: ready.get(p.id) ?? true })),
+  shown: shown(),
+  profiles: [...profiles.values()].map((p) => ({ id: p.id, name: p.name, apps: p.apps, hubs: p.hubs, inBar: p.inBar ?? p.apps.length === 0, ready: ready.has(p.id), switchIn: ready.get(p.id) ?? true })),
   active,
   fallback: fixture.profiles[0].id,
   home: fixture.profiles[0].id,
@@ -145,6 +164,15 @@ let demoTemplates: { name: string; look: Record<string, unknown> }[] = [];
 const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   engine_state: () => state(),
   deck_snapshot: () => deck,
+  // `&hubs=2`: naming a hub as the app keeps it (one line, trimmed, HUB_NAME_MAX characters)
+  hub_name_set: ({ hub, name }) => {
+    const kept = String(name ?? "").split(/\s+/).filter(Boolean).join(" ").slice(0, HUB_NAME_MAX).trimEnd() || null;
+    const h = Number(hub) || 1;
+    const info = deck.hubs?.[h] ?? { orientation: deck.orientation, turn: deck.turn, turnOverride: deck.turnOverride };
+    deck.hubs = { ...deck.hubs, [h]: { ...info, name: kept } };
+    void emit("deck://event", { type: "snapshot", deck: { ...deck } });
+    return kept;
+  },
   // Settings > Diagnostics: reads as the owner's modules answered them (session 44)
   diag_read: ({ module }) => DIAG_READS[String(module).split(":")[0]] ?? [],
   diag_hold: () => null,
@@ -171,7 +199,9 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   ],
   profile_get: ({ id }) => profiles.get(id as string),
   profile_activate: ({ id }) => {
-    active = id as string;
+    const bound = profiles.get(id as string)?.hubs ?? [];
+    if (bound.length) bound.forEach((h) => hubHome.set(h, id as string));
+    else ((active = id as string), hubHome.clear());
     changed();
   },
   profile_delete: ({ id }) => {

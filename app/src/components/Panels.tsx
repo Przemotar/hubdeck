@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { askInWindow, confirmed, open, save, told } from "../confirm";
 import { invoke } from "@tauri-apps/api/core";
-import type { ControlRef, LiveState, ModuleKind } from "../deck";
-import { api, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
+import { type ControlRef, type DeckSnapshot, HUB_NAME_MAX, hubName, type LiveState, type ModuleKind } from "../deck";
+import { api, edgeOn, hubsShowing, moveHub, withEdgeOn, type HubEdge, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
 import { AssistantPanel, refreshNudge, useNudge, useSetUp } from "./Assistant";
@@ -472,6 +472,8 @@ function ProfilesList({ view, onOpenProfile, onNewProfile }: { view: EngineView;
           {g.rows.map((p) => {
             const icons = p.apps.map((a) => appIcon(apps, a)).filter(Boolean).slice(0, 3) as string[];
             const active = state.active === p.id;
+            // hubs showing different profiles: each profile says where it shows
+            const onHubs = hubsShowing(state, p.id, view.hubs ?? []);
             return (
               <li key={p.id} className={`prow${active ? " is-active" : ""}`} data-profile={p.id}>
                 {renaming?.id === p.id ? (
@@ -493,7 +495,13 @@ function ProfilesList({ view, onOpenProfile, onNewProfile }: { view: EngineView;
                       <b>{p.name}</b>
                       <small>
                         {state.fallback === p.id && <span className="tag">{t("profiles.home")}</span>}
-                        {active && <span className="tag is-acc">{t("profiles.active")}</span>}
+                        {onHubs.length > 0 ? (
+                          <span className={`tag${active ? " is-acc" : ""}`} title={t("profiles.onHubHelp")}>
+                            {t("profiles.onHub", { hubs: onHubs.map((h) => view.hubLabel?.(h) ?? String(h)).join(", ") })}
+                          </span>
+                        ) : (
+                          active && <span className="tag is-acc">{t("profiles.active")}</span>
+                        )}
                         {state.autoMade?.includes(p.id) && <span className="tag is-acc">{t("auto.new")}</span>}
                         {p.apps.length > 0 && <span className="mono">{p.apps.join(", ")}</span>}
                       </small>
@@ -1389,6 +1397,9 @@ function PanelHead({ title, crumb, icon, onClose }: { title: string; crumb?: str
  * profile's lights in Settings, so lights live in two places, not three (owner's pick 3a,
  * 2026-10-16; docs/FLOWS.md difference 6).
  */
+/** The base edge of the profile the hub in view shows. With several hubs, a hub may have an edge of
+ * its own (`hubEdges`); every other hub shows the profile's edge, which the first hub the profile
+ * switches (hub 1 for every hub) edits. */
 export function EdgePanel({ view, onClose, onAll }: { view: EngineView; onClose: () => void; onAll: () => void }) {
   useLanguage();
   const profile = view.profile;
@@ -1402,28 +1413,43 @@ export function EdgePanel({ view, onClose, onAll }: { view: EngineView; onClose:
     api.lights().then((l) => setStyle(l.style), () => setStyle(null));
   }, []);
   if (!profile || !draft) return null;
+  const hub = view.hub ?? 1;
+  const several = (view.hubs?.length ?? 0) > 1;
+  const label = view.hubLabel ?? String;
+  // the hub whose edge is the profile's own: the first it switches
+  const home = draft.hubs?.length ? Math.min(...draft.hubs) : 1;
+  const own = !!draft.hubEdges?.[hub];
+  const cur = edgeOn(draft, hub);
   const commit = (next: Profile) => {
     // his own edge colour wins: the preset's colours on the lights go off (owner's "1 a", 2026-10-30)
     // his own edge colour is the more particular setting: the preset's colour leaves the edge only
-    if (next.edge !== profile.edge && next.effects?.lights) {
+    if ((next.edge !== profile.edge || JSON.stringify(next.hubEdges ?? {}) !== JSON.stringify(profile.hubEdges ?? {})) && next.effects?.lights) {
       const to = (next.effects.lightsTo ?? ["edge", "controls"]).filter((p) => p !== "edge");
       next = { ...next, effects: { ...next.effects, lights: to.length ? next.effects.lights : undefined, lightsTo: to.length ? to : undefined } };
     }
     setDraft(next);
     api.saveProfile(next).catch((e) => setMessage(String(e)));
   };
-  const mode = !draft.edge ? "follow" : draft.edgeEffect ? "effect" : "color";
+  const set = (e: HubEdge) => commit(withEdgeOn(draft, hub, own, e));
+  const mode = !cur.edge ? "follow" : cur.edgeEffect ? "effect" : "color";
   const styleName = style === "rainbow" ? t("lights.rainbow") : style === "color" ? t("lights.oneColor") : style === "profile" ? t("lights.profileColor") : style === "off" ? t("lights.off") : "";
   const pick = (next: "follow" | "color" | "effect") => {
-    if (next === "follow") commit({ ...draft, edge: undefined, edgeEffect: undefined, edgeSpeed: undefined });
-    else if (next === "color") commit({ ...draft, edge: draft.edge ?? draft.color ?? "#8b7cf6", edgeEffect: undefined, edgeSpeed: undefined });
-    else commit({ ...draft, edge: draft.edge ?? draft.color ?? "#8b7cf6", edgeEffect: draft.edgeEffect ?? "breathing", edgeSpeed: draft.edgeSpeed ?? 50 });
+    if (next === "follow") set({});
+    else if (next === "color") set({ edge: cur.edge ?? draft.color ?? "#8b7cf6" });
+    else set({ edge: cur.edge ?? draft.color ?? "#8b7cf6", edgeEffect: cur.edgeEffect ?? "breathing", edgeSpeed: cur.edgeSpeed ?? 50 });
   };
   return (
     <aside className="inspector sectioned side-panel edge-panel">
-      <PanelHead title={t("edge.title")} crumb={draft.name} icon="sun" onClose={onClose} />
+      <PanelHead title={t("edge.title")} crumb={several ? `${draft.name} · ${t("hubs.title")} ${label(hub)}` : draft.name} icon="sun" onClose={onClose} />
       <section className="sec">
         <h3 className="sec-title">{t("profile.edgeTitle")}</h3>
+        {several && (hub !== home || own) && (
+          <label className="check">
+            <input type="checkbox" checked={own} onChange={(e) => commit(withEdgeOn(draft, hub, true, e.target.checked ? { ...cur } : null))} />
+            {t("edge.ownHub", { hub: label(hub) })}
+          </label>
+        )}
+        {several && !own && <p className="help">{hub === home ? t("edge.sharedHelp") : t("edge.followsHub", { hub: label(home) })}</p>}
         <div className="seg full edge-modes" role="radiogroup" aria-label={t("profile.edgeTitle")}>
           {(["follow", "color", "effect"] as const).map((m) => (
             <button key={m} role="radio" aria-checked={mode === m} className={`tab${mode === m ? " is-active" : ""}`} onClick={() => pick(m)}>
@@ -1444,16 +1470,16 @@ export function EdgePanel({ view, onClose, onAll }: { view: EngineView; onClose:
             )}
           </>
         )}
-        {mode !== "follow" && draft.edge && (
+        {mode !== "follow" && cur.edge && (
           <div className="row between">
             <span className="label">{t("look.color")}</span>
             <label className="color">
-              <input type="color" value={draft.edge} aria-label={t("look.color")} onChange={(e) => setDraft({ ...draft, edge: e.target.value })} onBlur={() => commit(draft)} />
-              <span className="mono">{draft.edge.toUpperCase()}</span>
+              <input type="color" value={cur.edge} aria-label={t("look.color")} onChange={(e) => setDraft(withEdgeOn(draft, hub, own, { ...cur, edge: e.target.value }))} onBlur={() => commit(draft)} />
+              <span className="mono">{cur.edge.toUpperCase()}</span>
             </label>
           </div>
         )}
-        {mode === "effect" && <EffectFields idPrefix="edge" effect={draft.edgeEffect} speed={draft.edgeSpeed} onChange={(edgeEffect, edgeSpeed) => commit({ ...draft, edgeEffect: edgeEffect ?? "breathing", edgeSpeed })} />}
+        {mode === "effect" && <EffectFields idPrefix="edge" effect={cur.edgeEffect} speed={cur.edgeSpeed} onChange={(edgeEffect, edgeSpeed) => set({ ...cur, edgeEffect: edgeEffect ?? "breathing", edgeSpeed })} />}
       </section>
       <section className="sec end">
         <button className="tool align-start" onClick={onAll}>
@@ -1970,6 +1996,38 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
   );
 }
 
+/** Which hubs a profile switches when it takes over (its app in front, picked, tried): every hub,
+ * or the ones ticked; the other hubs keep what they showed. Only with more than one hub. */
+function ProfileHubs({ draft, hubs, label, onChange }: { draft: Profile; hubs: number[]; label: (hub: number) => string; onChange: (p: Profile) => void }) {
+  const bound = draft.hubs ?? [];
+  // a hub the profile is bound to that is not attached now stays in the list
+  const all = [...new Set([...hubs, ...bound])].sort((a, b) => a - b);
+  const set = async (next: number[]) => {
+    const sorted = [...new Set(next)].sort((a, b) => a - b);
+    let p: Profile = { ...draft, hubs: sorted.length ? sorted : undefined };
+    // bound to one hub before and after: its controls can go with it (`h2/keys.4` -> `h3/keys.4`)
+    const [from, to] = [bound.length === 1 ? bound[0] : 0, sorted.length === 1 ? sorted[0] : 0];
+    if (from && to && from !== to && moveHub(p, from, to) !== p && (await confirmed(t("profile.hubsMove", { from: label(from), to: label(to) }), t("profile.hubsMoveOk")))) p = moveHub(p, from, to);
+    onChange(p);
+  };
+  return (
+    <div className="field">
+      <span className="label">{t("profile.hubs")}</span>
+      <span className="seg">
+        <button className={`tab${bound.length ? "" : " is-active"}`} aria-pressed={!bound.length} onClick={() => set([])}>
+          {t("profile.hubsAll")}
+        </button>
+        {all.map((h) => (
+          <button key={h} className={`tab${bound.includes(h) ? " is-active" : ""}`} aria-pressed={bound.includes(h)} onClick={() => set(bound.includes(h) ? bound.filter((x) => x !== h) : [...bound, h])}>
+            {label(h)}
+          </button>
+        ))}
+      </span>
+      <p className="help">{t("profile.hubsHelp")}</p>
+    </div>
+  );
+}
+
 export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () => void }) {
   useLanguage();
   const profile = view.profile;
@@ -2031,6 +2089,7 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
           <input type="checkbox" checked={isFallback} disabled={isFallback} onChange={() => api.settings({ fallback: profile.id })} />
           {t("profile.fallback")}
         </label>
+        {((view.hubs?.length ?? 1) > 1 || !!draft.hubs?.length) && <ProfileHubs draft={draft} hubs={view.hubs ?? [1]} label={view.hubLabel ?? String} onChange={commit} />}
         <p className="help">{t("profile.switchingWhere")}</p>
       </section>
       <section className="sec">
@@ -2927,7 +2986,7 @@ export function ArrangePanel({ onDone, live, saved, onPlace }: { onDone: () => v
   );
 }
 
-export function BaseTurnPicker({ live }: { live: LiveState }) {
+export function BaseTurnPicker({ live, hub = 1 }: { live: LiveState; hub?: number }) {
   useLanguage();
   const { turnOverride, orientation } = live.deck;
   const sensed = orientation === "vertical" ? t("turn.standing") : orientation === "horizontal" ? t("turn.lying") : t("turn.noSensor");
@@ -2937,7 +2996,7 @@ export function BaseTurnPicker({ live }: { live: LiveState }) {
       {TURNS.map((turn) => {
         const label = turn === null ? t("turn.auto") : `${turn}°`;
         return (
-          <button key={String(turn)} className={`tool small${turnOverride === turn ? " is-active" : ""}`} onClick={() => api.setBaseTurn(turn)} title={turn === null ? t("turn.follow", { sensed }) : t("turn.always", { turn: label })}>
+          <button key={String(turn)} className={`tool small${turnOverride === turn ? " is-active" : ""}`} onClick={() => api.setBaseTurn(turn, hub)} title={turn === null ? t("turn.follow", { sensed }) : t("turn.always", { turn: label })}>
             {label}
           </button>
         );
@@ -2965,6 +3024,53 @@ export function ShareArrangement({ live, saved }: { live: LiveState; saved: Reco
   );
 }
 
+/** More than one hub: the one shown, edited and arranged, and its name (a hub with none shows as
+ * its number). An empty name goes back to the number; Escape keeps the name as it was. */
+export function HubBar({ deck, hubs, hub, onHub }: { deck: DeckSnapshot; hubs: number[]; hub: number; onHub: (hub: number) => void }) {
+  useLanguage();
+  const [naming, setNaming] = useState<{ hub: number; name: string } | null>(null);
+  const label = (h: number) => hubName(deck, h) ?? String(h);
+  const submit = () => {
+    if (!naming) return;
+    const editing = naming;
+    setNaming(null);
+    if (editing.name.trim() !== (hubName(deck, editing.hub) ?? "")) api.setHubName(editing.hub, editing.name).catch((e) => told(t("hubs.renameFailed"), localizeError(String(e))));
+  };
+  return (
+    <nav className="page-bar hub-bar row" aria-label={t("hubs.title")}>
+      <span className="label">{t("hubs.title")}</span>
+      <span className="seg">
+        {hubs.map((h) => (
+          <button key={h} className={`tab${h === hub ? " is-active" : ""}`} aria-pressed={h === hub} title={t("hubs.show", { n: label(h) })} onClick={() => onHub(h)} onDoubleClick={() => setNaming({ hub: h, name: hubName(deck, h) ?? "" })}>
+            {label(h)}
+          </button>
+        ))}
+      </span>
+      {naming ? (
+        <form onSubmit={(e) => (e.preventDefault(), submit())}>
+          <input
+            className="input tab-input"
+            autoFocus
+            maxLength={HUB_NAME_MAX}
+            placeholder={t("hubs.name", { n: naming.hub })}
+            aria-label={t("hubs.nameOf", { n: naming.hub })}
+            value={naming.name}
+            onChange={(e) => setNaming({ ...naming, name: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), setNaming(null));
+            }}
+            onBlur={submit}
+          />
+        </form>
+      ) : (
+        <button className="tool ghost small" title={t("hubs.renameHelp")} onClick={() => setNaming({ hub, name: hubName(deck, hub) ?? "" })}>
+          {t("hubs.rename")}
+        </button>
+      )}
+    </nav>
+  );
+}
+
 /** Key pages of the active profile: the deck shows the selected one. */
 export function PageBar({ view }: { view: EngineView }) {
   useLanguage();
@@ -2981,7 +3087,7 @@ export function PageBar({ view }: { view: EngineView }) {
     setNaming(null);
     if (!name) return;
     if (editing.id) api.renamePage(profile.id, editing.id, name).catch((e) => console.error(e));
-    else api.createPage(profile.id, name).then((p) => api.setPage(p.id)).catch((e) => console.error(e));
+    else api.createPage(profile.id, name).then((p) => api.setPage(p.id, view.hub)).catch((e) => console.error(e));
   };
   return (
     <nav
@@ -2994,11 +3100,11 @@ export function PageBar({ view }: { view: EngineView }) {
     >
       <span className="label">{t("pages.keys")}</span>
       <span className="seg">
-        <button className={`tab${current === null ? " is-active" : ""}`} onClick={() => api.setPage(null)}>
+        <button className={`tab${current === null ? " is-active" : ""}`} onClick={() => api.setPage(null, view.hub)}>
           {t("pages.main")}
         </button>
         {pages.map((p) => (
-          <button key={p.id} className={`tab${current === p.id ? " is-active" : ""}`} onClick={() => api.setPage(p.id)}>
+          <button key={p.id} className={`tab${current === p.id ? " is-active" : ""}`} onClick={() => api.setPage(p.id, view.hub)}>
             {p.name}
           </button>
         ))}
@@ -3208,7 +3314,7 @@ function Backups() {
   useEffect(() => {
     load();
   }, []);
-  const reasons: Record<string, string> = { daily: t("backups.daily"), "before import": t("backups.beforeImport"), "before delete": t("backups.beforeDelete"), "before restore": t("backups.beforeRestore"), "by hand": t("backups.byHand") };
+  const reasons: Record<string, string> = { daily: t("backups.daily"), "before import": t("backups.beforeImport"), "before delete": t("backups.beforeDelete"), "before restore": t("backups.beforeRestore"), "by hand": t("backups.byHand"), "before hub move": t("backups.beforeHubMove") };
   return (
     <section className="sec">
       <div className="sec-head">

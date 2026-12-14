@@ -59,7 +59,7 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
     const fresh = newBinding(def);
     // a key starts in the profile's own style, when it has one (the full key editor sets it)
     if (c.kind === "keys" && view.profile.keyStyle) fresh.look = withTemplate(fresh.look, view.profile.keyStyle);
-    api.setBinding(view.profile.id, controlId(c.kind, c.index, page), fresh).catch((e) => notify(String(e)));
+    api.setBinding(view.profile.id, controlId(c.kind, c.index, page, "tap", c.hub), fresh).catch((e) => notify(String(e)));
   };
 
   // the key handler reads what is selected and shown at the moment of the key press: a handler
@@ -68,7 +68,7 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
   const now = useRef({ view, selected, page, notify });
   now.current = { view, selected, page, notify };
 
-  const gestureIds = (c: ControlRef, page: string | null) => Object.fromEntries(GESTURES.map((g) => [g, controlId(c.kind, c.index, page, g)])) as Record<Gesture, string>;
+  const gestureIds = (c: ControlRef, page: string | null) => Object.fromEntries(GESTURES.map((g) => [g, controlId(c.kind, c.index, page, g, c.hub)])) as Record<Gesture, string>;
 
   /** Does the control do anything (press, hold or double press)? */
   const isSet = (c: ControlRef) => {
@@ -122,7 +122,7 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
     const profile = view.profile;
     const from = clipboard.current?.bindings.tap ?? clipboard.current?.bindings.hold ?? clipboard.current?.bindings.double;
     if (!profile || !from) return;
-    const id = controlId(c.kind, c.index, page);
+    const id = controlId(c.kind, c.index, page, "tap", c.hub);
     const to = profile.controls[id];
     if (!to) return notify(t("edit.lookNeedsAction"));
     const next: Binding = { ...to, look: withLook(to.look ?? {}, from.look ?? {}) };
@@ -184,7 +184,7 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
     const changes: Record<string, Binding | null> = {};
     let swapped = false;
     for (const g of GESTURES) {
-      const [a, b] = [controlId(from.kind, from.index, page, g), controlId(to.kind, to.index, page, g)];
+      const [a, b] = [controlId(from.kind, from.index, page, g, from.hub), controlId(to.kind, to.index, page, g, to.hub)];
       const [ba, bb] = [profile.controls[a], profile.controls[b]];
       if (!ba && !bb) continue;
       if (bb) swapped = true;
@@ -199,7 +199,7 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
   const openControl = (c: ControlRef) => {
     const { view, page } = now.current;
     const profile = view.profile;
-    const b = profile?.controls[controlId(c.kind, c.index, page)];
+    const b = profile?.controls[controlId(c.kind, c.index, page, "tap", c.hub)];
     if (!profile || !b) return;
     const all = [null, ...(profile.pages ?? []).map((p) => p.id)];
     const at = Math.max(0, all.indexOf(page));
@@ -209,13 +209,13 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
       : b.action === "core.previousPage" ? all[(at + all.length - 1) % all.length]
       : undefined;
     if (to === undefined || to === page) return;
-    api.setPage(to).catch((err) => now.current.notify(String(err)));
+    api.setPage(to, c.hub ?? 1).catch((err) => now.current.notify(String(err)));
   };
 
   /** Is it a key that opens a page (a double click or Open page in its menu opens it)? */
   const opensPage = (c: ControlRef) => {
     const { view, page } = now.current;
-    const a = view.profile?.controls[controlId(c.kind, c.index, page)]?.action;
+    const a = view.profile?.controls[controlId(c.kind, c.index, page, "tap", c.hub)]?.action;
     return a === "core.page" || a === "core.nextPage" || a === "core.previousPage";
   };
 
