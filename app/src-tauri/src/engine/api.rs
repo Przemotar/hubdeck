@@ -614,6 +614,8 @@ pub fn check_profile(p: &Profile) -> (Vec<String>, Vec<String>) {
     for page in &p.pages {
         if page.id.is_empty() || page.id.contains(['/', ':', '.']) {
             errors.push(format!("page id {:?}: use a short word without / : .", page.id));
+        } else if super::profile::page_id_is_a_hub(&page.id) {
+            errors.push(page_names_a_hub(&page.id));
         }
     }
     for (id, b) in &p.controls {
@@ -776,16 +778,28 @@ fn profile_lights(engine: &Engine, id: &str, body: &Value) -> Answer {
     save_checked(engine, p)
 }
 
+/// Why a page may not be called `h2`: `h2/keys.4` is hub 2's key and would be that page's key too.
+fn page_names_a_hub(id: &str) -> String {
+    format!("page id {id:?} names a hub (h2/keys.0 is hub 2's first key); pick another")
+}
+
+/// The id of a new page: the one asked for, when it is a short word that names no hub; a made
+/// one when none was asked for.
+fn new_page_id(asked: Option<&str>) -> Result<String, String> {
+    match asked.filter(|i| !i.is_empty()) {
+        // before the letters and digits: `h2` is made of those too
+        Some(i) if super::profile::page_id_is_a_hub(i) => Err(page_names_a_hub(i)),
+        Some(i) if i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && i.len() <= 32 => Ok(i.to_string()),
+        Some(i) => Err(format!("page id {i:?}: letters, digits, - and _ only")),
+        None => Ok(format!("p{}", &uuid::Uuid::new_v4().simple().to_string()[..8])),
+    }
+}
+
 /// Add a key page: `{name, id?}`; returns the page.
 fn add_page(engine: &Engine, id: &str, body: &Value) -> Answer {
     let name = body.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| bad("a page needs a name"))?;
     let mut p = stored(engine, id)?;
-    let page_id = match body.get("id").and_then(Value::as_str).filter(|i| !i.is_empty()) {
-        Some(i) if i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && i.len() <= 32 => i.to_string(),
-        Some(i) if super::profile::page_id_is_a_hub(i) => return Err(bad(format!("page id {i:?} names a hub (h2/keys.0 is hub 2's first key); pick another"))),
-        Some(i) => return Err(bad(format!("page id {i:?}: letters, digits, - and _ only"))),
-        None => format!("p{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
-    };
+    let page_id = new_page_id(body.get("id").and_then(Value::as_str)).map_err(bad)?;
     if p.pages.iter().any(|pg| pg.id == page_id) {
         return Err(bad(format!("the profile has a page {page_id} already")));
     }
@@ -1184,6 +1198,31 @@ mod tests {
             assert!(control_kind(bad, &pages).is_err(), "{bad}");
         }
         assert_eq!(control_kind("tools/keys.2:hold", &pages), Ok("keys"));
+    }
+
+    #[test]
+    fn no_page_is_called_like_a_hub() {
+        // a new page from the API: `h2/keys.4` is hub 2's key, so `h2` is no page
+        for hub in ["h2", "h3", "h12"] {
+            let e = new_page_id(Some(hub)).unwrap_err();
+            assert!(e.contains("names a hub"), "{hub}: {e}");
+        }
+        // `h1` and `h0` name no hub (hub 1 has no prefix), and other words are pages as before
+        for ok in ["tools", "h1", "h0", "h", "h2o", "home", "p-1_a"] {
+            assert_eq!(new_page_id(Some(ok)).as_deref(), Ok(ok));
+        }
+        assert!(new_page_id(Some("a/b")).unwrap_err().contains("letters, digits"));
+        assert!(new_page_id(Some("x".repeat(33).as_str())).is_err());
+        let made = new_page_id(None).unwrap();
+        assert!(made.starts_with('p') && made.len() == 9 && new_page_id(Some("")).is_ok(), "{made}");
+
+        // a profile created or updated with a `pages` list
+        let mut p = Profile::new("Pages");
+        p.pages = vec![page("tools"), page("h1")];
+        assert!(check_profile(&p).0.is_empty(), "{:?}", check_profile(&p).0);
+        p.pages.push(page("h2"));
+        let (errors, _) = check_profile(&p);
+        assert!(errors.len() == 1 && errors[0].contains("page id \"h2\" names a hub"), "{errors:?}");
     }
 
     fn binding(v: Value) -> Binding {
