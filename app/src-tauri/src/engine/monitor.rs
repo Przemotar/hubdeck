@@ -2,8 +2,8 @@
 //! load, temperature and memory through NVML (part of the NVIDIA driver, read in a process of its
 //! own: `gpureader.rs`), and the CPU temperature
 //! and other GPUs from LibreHardwareMonitor when the user runs it (`lhm.rs`, read only while a
-//! control shows such a value). No kernel driver of our own: one froze this PC when the official
-//! app shipped it.
+//! control shows such a value); on Linux from the kernel's own sensors (`linuxhw.rs`, the same).
+//! No kernel driver of our own: one froze this PC when the official app shipped it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -67,7 +67,7 @@ impl Metric {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Sample {
     pub cpu: f32,
-    /// From LibreHardwareMonitor; None when it does not run.
+    /// From LibreHardwareMonitor (the kernel's sensors on Linux); None when it does not run.
     pub cpu_temp: Option<f32>,
     pub ram: f32,
     pub gpu: Option<f32>,
@@ -158,11 +158,12 @@ fn ram_used(sys: &mut sysinfo::System) -> f32 {
     if sys.total_memory() > 0 { sys.used_memory() as f32 / sys.total_memory() as f32 * 100.0 } else { 0.0 }
 }
 
-/// A control shows a value only LibreHardwareMonitor gives (CPU temperature, a non-NVIDIA GPU).
-static WANT_LHM: AtomicBool = AtomicBool::new(false);
+/// A control shows a value only LibreHardwareMonitor, or Linux's sensors, give (CPU temperature,
+/// a non-NVIDIA GPU).
+static WANT_SENSORS: AtomicBool = AtomicBool::new(false);
 
-pub fn want_lhm(yes: bool) {
-    WANT_LHM.store(yes, Ordering::Relaxed);
+pub fn want_sensors(yes: bool) {
+    WANT_SENSORS.store(yes, Ordering::Relaxed);
 }
 
 /// Try to reach LibreHardwareMonitor again this long after it was not there.
@@ -186,6 +187,8 @@ pub fn watch(tx: Sender<Msg>) {
     #[cfg(windows)]
     let mut lhm: Option<Source> = None;
     let mut lhm_tried: Option<Instant> = None;
+    #[cfg(target_os = "linux")]
+    let mut linux = super::linuxhw::Sensors::system();
     loop {
         let cpu_load = cpu.sample(&mut sys);
         let ram = ram_used(&mut sys);
@@ -202,7 +205,7 @@ pub fn watch(tx: Sender<Msg>) {
             sample.gpu_temp = super::machw::gpu_temp();
             sample.gpu = sample.gpu.or_else(super::machw::gpu_load);
         }
-        if WANT_LHM.load(Ordering::Relaxed) {
+        if WANT_SENSORS.load(Ordering::Relaxed) {
             #[cfg(windows)]
             {
                 // its web server first (0.9.5 and later have no WMI), then WMI (up to 0.9.4)
@@ -253,6 +256,17 @@ pub fn watch(tx: Sender<Msg>) {
                     None => {}
                 }
             }
+            #[cfg(target_os = "linux")]
+            {
+                let r = linux.read();
+                sample.cpu_temp = r.cpu_temp;
+                // NVIDIA's reading wins, and two cards' values are not mixed
+                if sample.gpu.is_none() && sample.gpu_temp.is_none() && sample.vram.is_none() {
+                    sample.gpu = r.gpu_load;
+                    sample.gpu_temp = r.gpu_temp;
+                    sample.vram = r.vram;
+                }
+            }
             #[cfg(not(windows))]
             let _ = &mut lhm_tried;
         }
@@ -261,6 +275,8 @@ pub fn watch(tx: Sender<Msg>) {
             // the sensor names differ by chip: the log says what this Mac has
             #[cfg(target_os = "macos")]
             log::info!("temperature sensors: {}", super::machw::sensor_names().join(", "));
+            #[cfg(target_os = "linux")]
+            log::info!("hwmon sensors: {}", super::linuxhw::sensor_names().join(", "));
         }
         if tx.send(Msg::Metrics(sample)).is_err() {
             return;

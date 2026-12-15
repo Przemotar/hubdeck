@@ -383,7 +383,8 @@ GitHub Actions, and each release lists the files' SHA-256. The source is all her
 Experimental, and checked on a real deck (Fedora 44 / KDE Wayland). Build it from the source below
 and install `packaging/linux/70-masterhub.rules`; the deck and its system integrations (volume,
 media, apps, idle/lock, typing) work, except monitor brightness. `hubdeck cli doctor` reports what
-the machine supports.
+the machine supports. The System monitor reads the kernel's sensors: CPU temperature, AMD GPU load,
+temperature and memory, and Intel GPU temperature where the driver gives one (not Intel's load).
 
 ## Documentation
 

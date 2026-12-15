@@ -45,6 +45,8 @@ pub mod installed;
 pub mod languages;
 mod leds;
 mod lhm;
+#[cfg(target_os = "linux")]
+mod linuxhw;
 pub mod live;
 pub mod localize;
 #[cfg(target_os = "macos")]
@@ -3653,11 +3655,18 @@ impl Worker {
         obs::want(uses_obs);
         streamlabs::want(profile.as_ref().is_some_and(|p| p.controls.values().any(|b| b.action.starts_with("streamlabs."))));
         spotify::watch(profile.as_ref().is_some_and(|p| p.controls.values().any(|b| b.action == "spotify.like")));
-        // CPU temperature and non-NVIDIA GPUs come from LibreHardwareMonitor: ask it only when shown
-        let lhm_metric = |m: &str| matches!(m, "cpuTemp" | "gpu" | "gpuTemp");
-        monitor::want_lhm(profile.as_ref().is_some_and(|p| {
-            p.controls.values().any(|b| b.action == actions::MONITOR && lhm_metric(actions::param_str(&b.params, "metric")))
-                || matches!(p.panel, Some(profile::PanelContent::Graph { metric: monitor::Metric::CpuTemp | monitor::Metric::Gpu | monitor::Metric::GpuTemp }))
+        // CPU temperature and non-NVIDIA GPUs come from LibreHardwareMonitor (Linux: the kernel's
+        // sensors, which also tell an AMD card's memory): read them only when shown
+        let linux = cfg!(target_os = "linux");
+        let sensor_metric = |m: &str| matches!(m, "cpuTemp" | "gpu" | "gpuTemp") || (linux && m == "vram");
+        monitor::want_sensors(profile.as_ref().is_some_and(|p| {
+            p.controls.values().any(|b| b.action == actions::MONITOR && sensor_metric(actions::param_str(&b.params, "metric")))
+                || match p.panel {
+                    Some(profile::PanelContent::Graph { metric }) => {
+                        matches!(metric, monitor::Metric::CpuTemp | monitor::Metric::Gpu | monitor::Metric::GpuTemp) || (linux && metric == monitor::Metric::Vram)
+                    }
+                    _ => false,
+                }
         }));
         // Home Assistant entities whose state a key shows
         let mut entities: Vec<String> = profile
