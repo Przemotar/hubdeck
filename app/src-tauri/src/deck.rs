@@ -405,7 +405,7 @@ impl Deck {
 
     /// The computer is about to sleep: release keys and dial before USB goes down. Blocks until
     /// they are released (Windows gives the callback about two seconds).
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub fn suspend(&self) {
         log::info!("system suspend: releasing the deck");
         self.suspended.store(true, Ordering::SeqCst);
@@ -413,7 +413,7 @@ impl Deck {
     }
 
     /// The computer woke up: open the modules again once USB has settled.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub fn resume(&self) {
         if !self.suspended.load(Ordering::SeqCst) {
             return;
