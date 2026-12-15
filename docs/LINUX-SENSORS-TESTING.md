@@ -31,6 +31,10 @@ and three `Reading { ... }` lines with values:
    a dash; the card should stay asleep (`cat /sys/class/drm/card*/device/power/runtime_status`
    keeps saying `suspended`).
 5. Suspend and resume the computer: the keys keep their values.
+6. Set a System monitor key's press to "Opens Task Manager / Activity Monitor / system monitor" and
+   press it: the desktop's own monitor opens (KDE: System Monitor, `plasma-systemmonitor`; GNOME:
+   `gnome-system-monitor`). If none is installed the key shows "no system monitor is installed"
+   with the programs it looked for. `echo $XDG_CURRENT_DESKTOP` says which desktop HubDeck sees.
 
 ## If a value is missing
 

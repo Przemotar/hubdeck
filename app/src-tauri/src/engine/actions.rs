@@ -258,10 +258,10 @@ pub fn catalog() -> Vec<ActionDef> {
             id: MONITOR,
             name: "System monitor",
             group: "System",
-            description: "Shows CPU load or temperature, memory, or GPU load, temperature or memory on a key or the dial, updated every second. A press opens Task Manager (Activity Monitor on a Mac) or shows the next value; turning flips through the values.",
+            description: "Shows CPU load or temperature, memory, or GPU load, temperature or memory on a key or the dial, updated every second. A press opens Task Manager (Activity Monitor on a Mac, the desktop's system monitor on Linux) or shows the next value; turning flips through the values.",
             inputs: vec![Press, Turn],
             params: vec![
-                p("press", "A press", ParamKind::Select { options: options(&[("open", "Opens Task Manager / Activity Monitor"), ("next", "Shows the next value")]) }, json!("open")),
+                p("press", "A press", ParamKind::Select { options: options(&[("open", "Opens Task Manager / Activity Monitor / system monitor"), ("next", "Shows the next value")]) }, json!("open")),
                 ParamDef {
                     help: Some(
                         "CPU temperature, and AMD or Intel GPUs, come from LibreHardwareMonitor on Windows: run it with Options > Remote Web Server > Run turned on (and Run on Windows startup) and they show; without it the key shows a dash. NVIDIA GPUs work without it. On Linux they come from the kernel's sensors: CPU temperature, AMD GPU load, temperature and memory, and Intel GPU temperature where the driver gives one.",
