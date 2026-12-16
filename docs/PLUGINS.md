@@ -137,8 +137,9 @@ for push to talk, send `down` and later `up`. A plugin action hears `keyDown`, `
 A binding of the active profile runs as its control: the key's red corner, its toggle's side and its
 timer are the key's own, and its plugin hears the control as `context`. Anything else runs on no
 control, as `run.<profile id>/<control>` or `run.<action>`: a toggle there keeps a side apart from
-its key's, and a timer, clock, pomodoro or system monitor is refused (they show only on their own
-control). A Stream Deck plugin's action run by `action` is pressed as a key if it can sit on one
+its key's, and a timer, clock or pomodoro is refused, as is a system monitor's turn or a press set to
+show its next value (they show only on their own control; its press that opens the system monitor
+runs). A Stream Deck plugin's action run by `action` is pressed as a key if it can sit on one
 (`run.<action>/keys.0`) and turned as a knob (`run.<action>/knobs.0`): two places, as on a Stream
 Deck. What a Stream Deck plugin sets for a place on no control (a title, a picture, a state, what a
 knob shows on the dial) is not drawn, as for a control that is not on screen, and a two-state action

@@ -24,9 +24,10 @@ pub struct Run {
     pub events: Vec<InputEvent>,
 }
 
-/// Actions whose whole effect is what their own control shows (a countdown, a stopwatch, a
-/// metric): on no control of the deck nobody would see it, so they run only as one.
-const ON_ITS_CONTROL: [&str; 4] = [actions::TIMER, actions::CLOCK, actions::POMODORO, actions::MONITOR];
+/// Actions whose whole effect is what their own control shows (a countdown, a clock, a
+/// stopwatch): on no control of the deck nobody would see it, so they run only as one. A system
+/// monitor is one of them except for its press that opens the system's monitor (below).
+const ON_ITS_CONTROL: [&str; 3] = [actions::TIMER, actions::CLOCK, actions::POMODORO];
 
 fn bad(message: impl Into<String>) -> (u16, String) {
     (400, message.into())
@@ -127,6 +128,11 @@ pub fn check(store: &Store, active: Option<&str>, m: &Value) -> Result<Run, (u16
     if !on_press && !def.inputs.contains(&input) {
         return Err(bad(format!("{} reacts to {}, not to {kind}", binding.action, json!(def.inputs))));
     }
+    // a system monitor's turn, and a press set to show the next value, only change what its own
+    // control shows; its other press opens the system's monitor, on a control or not
+    if !on_deck && binding.action == actions::MONITOR && (input != InputKind::Press || actions::param_str(&binding.params, "press") == "next") {
+        return Err(bad(format!("{} shows its values on its own control: run it as a control of a profile the deck shows", binding.action)));
+    }
     let id = id.unwrap_or_else(|| action_place(&binding.action, input));
     Ok(Run { id, binding, events })
 }
@@ -150,6 +156,7 @@ mod tests {
         desk.controls.insert("keys.4".into(), binding(json!({"action": "core.timer", "params": {"minutes": 5}})));
         desk.controls.insert("knobs.0".into(), binding(json!({"action": "", "look": {"led": "#ff0000"}})));
         desk.controls.insert("keys.5".into(), binding(json!({"action": "com.example.gone/count"})));
+        desk.controls.insert("keys.6".into(), binding(json!({"action": "core.monitor", "params": {"press": "next"}})));
         let mut stream = Profile::new("Stream");
         stream.id = "stream".into();
         stream.controls.insert("keys.3".into(), binding(json!({"action": "core.toggle", "params": {"first": [], "second": []}})));
@@ -178,8 +185,10 @@ mod tests {
         assert_eq!(run(json!({"control": "tools/keys.2:hold", "kind": "down"})).unwrap().events, [InputEvent::Press(true)]);
         assert_eq!(run(json!({"control": "tools/keys.2:hold", "kind": "up"})).unwrap().events, [InputEvent::Press(false)]);
         assert!(run(json!({"control": "keys.0", "kind": "up"})).unwrap().events.is_empty(), "a release alone does nothing to a media key");
-        // a timer on the deck shows on its key
+        // a timer on the deck shows on its key, and so does a system monitor's next value
         assert_eq!(run(json!({"control": "keys.4"})).unwrap().id, "keys.4");
+        assert!(run(json!({"control": "keys.6", "kind": "turn", "value": 1})).is_ok());
+        assert!(run(json!({"control": "keys.6"})).is_ok());
     }
 
     #[test]
@@ -213,6 +222,9 @@ mod tests {
         assert!(run(json!({"action": "core.page", "params": {"page": ""}})).is_ok(), "the main page");
         // a plugin's own context beside the action is not a control to run
         assert_eq!(run(json!({"action": "core.media", "context": "keys.0"})).unwrap().id, "run.core.media");
+        // a system monitor's press opens the system's monitor, on no control too
+        assert!(run(json!({"action": "core.monitor"})).is_ok());
+        assert!(run(json!({"action": "core.monitor", "params": {"press": "open"}})).is_ok());
     }
 
     #[test]
@@ -283,6 +295,8 @@ mod tests {
             // what only shows on its own control is not run on none
             (json!({"action": "core.timer"}), "core.timer shows on its own control"),
             (json!({"profile": "Stream", "control": "keys.4"}), "core.timer shows on its own control"),
+            (json!({"action": "core.monitor", "kind": "turn", "value": 1}), "core.monitor shows its values on its own control"),
+            (json!({"action": "core.monitor", "params": {"press": "next"}}), "core.monitor shows its values on its own control"),
         ];
         for (m, says) in bad {
             let (code, message) = error(m.clone());
