@@ -306,6 +306,8 @@ type BaseKind =
   | "hollowhill"
   | "lanternhollow"
   | "tokyorain"
+  | "midnightriver"
+  | "gingerbread"
   | "christmastree"
   | "frostpane"
   | "auroraspruce"
@@ -328,7 +330,7 @@ export interface FrameCost {
   sendMs: number;
 }
 /** Layers drawn on the graphics card (`canvas::GPU_KINDS`). */
-export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "christmastree", "frostpane", "auroraspruce", "firststar"];
+export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
 /**
  * The layer kinds by what they do, as the panel offers them; "blocks" are built on the keys being
  * windows onto one screen (owner, 2026-10-26).
@@ -338,7 +340,7 @@ export const FX_GROUPS: { group: "canvas" | "reaction" | "page" | "inhabitant" |
   { group: "reaction", kinds: ["ripple", "water", "burst", "springs", "heart", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "batburst", "ghostrise"] },
   { group: "page", kinds: ["flip"] },
   { group: "inhabitant", kinds: ["bats", "hop", "eyes", "ghost", "spider", "storks"] },
-  { group: "scene", kinds: ["scene", "aurora", "aquarium", "cover", "lava", "caustics", "haunt", "goldlight", "woodland", "fuji", "ukiyo", "lanterns", "koi", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "christmastree", "frostpane", "auroraspruce", "firststar"] },
+  { group: "scene", kinds: ["scene", "aurora", "aquarium", "cover", "lava", "caustics", "haunt", "goldlight", "woodland", "fuji", "ukiyo", "lanterns", "koi", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"] },
   { group: "blocks", kinds: ["glass", "frames", "liquid", "frost", "pumpkins", "webs", "carved", "stone", "slime", "mushrooms"] },
   { group: "light", kinds: ["light", "holo", "relief", "gold", "chrome", "crystal", "candle", "spectral"] },
   { group: "finish", kinds: ["finish"] },
@@ -429,6 +431,8 @@ export const FX_OPTIONS: Record<FxKind, ("strength" | "speed" | "density" | "win
   hollowhill: [],
   lanternhollow: [],
   tokyorain: [],
+  midnightriver: [],
+  gingerbread: [],
   christmastree: [],
   frostpane: [],
   auroraspruce: [],
@@ -511,6 +515,8 @@ export const FX_TINT: Record<FxKind, string> = withUpright({
   hollowhill: "#ff8a2a",
   lanternhollow: "#ffa03a",
   tokyorain: "#ff3c9a",
+  midnightriver: "#ffcf6b",
+  gingerbread: "#ffb26b",
   christmastree: "#ffb85a",
   frostpane: "#a8d8ff",
   auroraspruce: "#5fe8a8",
@@ -602,6 +608,16 @@ export const THEMES: { id: string; layers: FxLayer[] }[] = [
   {
     id: "japan-tokyo-rain",
     layers: [{ kind: "tokyorain" }],
+  },
+  // Midnight over the River, New Year's Eve: a first version and a fresh maker's second pass; a written show of 48 s, the town turns its windows out for the great willow (session 51, 2026-12-15)
+  {
+    id: "newyear-midnight",
+    layers: [{ kind: "midnightriver" }],
+  },
+  // Gingerbread Village, Christmas: a first version and a fresh maker's second pass; skaters, a snowman, a cookie moon somebody eats (session 51, 2026-12-15)
+  {
+    id: "christmas-gingerbread",
+    layers: [{ kind: "gingerbread" }],
   },
   // First Star Window, Christmas: Christmas Eve through a 15-pane cottage window, a lit tree, the first
   // star over a church; a press lets gold and red tinsel out of its pane (owner, 2026-11-27: picked blind, released before its season)
@@ -701,7 +717,7 @@ export const themeTitle = (id: string): string => {
   return REDRAWN_THEMES.includes(base) ? name : t("effects.upright", { name });
 };
 /** The kinds named by `effects.kind.<kind>` (the ones added in session 33). */
-const NAMED_KINDS: FxKind[] = ["fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "christmastree", "frostpane", "auroraspruce", "firststar"];
+const NAMED_KINDS: FxKind[] = ["fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
 export const fxGroup = (kind: FxKind) => FX_GROUPS.find((g) => g.kinds.includes(baseKind(kind)))?.group ?? "canvas";
 
 /** A layer kind's name as the window shows it. */
@@ -1029,6 +1045,8 @@ export const SAVER_SCENES: { id: string; color: string; gpu: boolean; hidden?: b
  * the profile's own look from Deck look, "preset:<id>" is that preset; drawn without answering presses (the
  * first touch only wakes the deck). */
 export const SAVER_FROM_LOOK = "preset";
+/** The user's own picture or GIF across the keys: `picture:<name>` (a name `importImage` gave). */
+export const saverPicture = (effect: string) => (effect.startsWith("picture:") ? effect.slice(8) : null);
 export const saverPreset = (effect: string) => (effect.startsWith("preset:") ? effect.slice(7) : null);
 /** HubDeck's Discord server, through the project site's one address (`site/discord/`). */
 export const DISCORD = "https://przemotar.github.io/hubdeck/discord";
@@ -1055,6 +1073,8 @@ const SEASON_OF: Record<string, SeasonId> = {
   "halloween-spooky": "halloween",
   haunted: "halloween",
   snowfall: "winter",
+  "newyear-midnight": "newYear",
+  "christmas-gingerbread": "christmas",
   "christmas-tree": "christmas",
   "poland-autumn": "autumn",
   "poland-hunt": "autumn",
@@ -1114,6 +1134,8 @@ export const PRESET_LIGHTS: Record<string, string[]> = {
   "japan-tokyo-rain": ["#ff26a8", "#26b4ff"],
   "christmas-first-star": ["#265cff"],
   "christmas-tree": ["#ff8126"],
+  "christmas-gingerbread": ["#ff7926"],
+  "newyear-midnight": ["#ff8b26", "#265bff"],
   "winter-aurora": ["#26ffc9"],
   "winter-frost-pane": ["#2681ff"],
   "matrix-rain": ["#26ff78"],
@@ -1657,7 +1679,8 @@ export const api = {
   twitchConnect: () => invoke("twitch_connect"),
   twitchDisconnect: () => invoke("twitch_disconnect"),
   setIntegrations: (obsUrl: string, obsPassword: string | null) => invoke("integrations_set", { obsUrl, obsPassword }),
-  createPage: (profile: string, name: string) => invoke<Page>("page_create", { profile, name }),
+  /** A new page, empty or with the keys of another one (`from.page` null = that profile's main page). */
+  createPage: (profile: string, name: string, from: { profile: string; page: string | null } | null = null) => invoke<Page>("page_create", { profile, name, from }),
   renamePage: (profile: string, page: string, name: string) => invoke("page_rename", { profile, page, name }),
   deletePage: (profile: string, page: string) => invoke("page_delete", { profile, page }),
   addWayToPage: (profile: string, page: string) => invoke("page_add_way", { profile, page }),

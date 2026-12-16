@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.2.6
+
+- **Two new presets for the season**, in Deck look:
+  - **Christmas: Gingerbread Village**: gingerbread people skate on a pond in a village baked for
+    Christmas, a lit train crosses the hills, and somebody slowly eats the cookie moon. A press
+    dents the dough and throws up sweets and icing sugar.
+  - **New Year: Midnight over the River**: fireworks over an old town, shining in its winter river;
+    once a round the windows go dark for one great golden willow. A press sends up a rocket of your
+    own. It leads the list from Dec 27 to Jan 2 and waits in "Out of season" until then.
+- **The living deck moves more smoothly in its richest presets.** The parts of the picture hidden
+  behind the key frames are sent plain, so a picture is 12-20 % smaller and more of them fit through
+  the keys' USB each second (Aurora over the Spruces: about 23 instead of 19.5). Nothing you can see
+  changes.
+- **Faders that lie still stay still** (#19). A slider resting between two values reports both in
+  turn, and HubDeck took each report for a move: the volume flickered and the window kept jumping to
+  that fader. HubDeck now learns how much each fader shakes; your hand is followed step by step, and
+  0 and 100 are always reached.
+- **The lights go out when the computer does** (#22): knobs, faders and the base's edge turn dark
+  before Windows sleeps, shuts down, restarts or you sign out, also where USB keeps its power.
+- **The lists of installed apps go to the last app** (#28); they were cut after 80, around "H" on a
+  PC with many programs.
+- **A clock for other places** (#25): the Clock action has a time zone, and "Also show" puts a second
+  place on the same key, with +1 when it is already tomorrow there.
+- **Start a new page from one you have** (#20): the "+" beside the pages copies the keys of any page
+  from any profile.
+- **Your own picture or GIF as the screensaver**, across all 15 keys.
+- **The living deck no longer stumbles and stops after days.** On a computer that is never turned off
+  the scenes began to move in jerks after about three days, ran too fast after six and stood still
+  after ten to twelve. A scene now starts anew now and then, while nobody is at the computer.
+- **Memory no longer grows while the living deck runs for days.** NVIDIA's driver keeps a note of
+  every picture until a program closes the graphics card; HubDeck now opens it anew now and then,
+  while nobody is at the computer.
+- **Linux**: hotkeys keep their Ctrl, Shift, Alt and Super (#23, thanks CatJak); the udev rule grants
+  access (#17) and comes inside the .deb and .rpm packages; modules are placed in their slots (#18,
+  both thanks to sniperdev).
+- The diagnostics file says how many reports each module sent and how long the computer has been
+  idle, to find what keeps some computers awake (#26).
+
 ## 0.2.5
 
 - **Four presets for the season**, in Deck look:

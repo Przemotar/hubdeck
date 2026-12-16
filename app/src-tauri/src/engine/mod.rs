@@ -3021,10 +3021,13 @@ impl Worker {
             // the screensaver: the living deck's layers of its scene on black keys
             let saver_effect = if self.saver_on && game_screen.is_none() { Some(self.saver_pick().0) } else { None };
             let saver_scene = saver_effect.as_deref().and_then(|e| self.lock().saver_effects(e));
+            // or the user's own picture across the keys; a second keys module goes dark beside it
+            let saver_picture = saver_effect.as_deref().and_then(saver::picture).map(|image| profile::PanelContent::Picture { image: image.to_string() });
+            let saver_dark = saver_scene.is_some() || saver_picture.is_some();
             let game_panel = game_screen.as_ref().and_then(|g| g.panel.clone());
             let looks = match game_screen {
                 Some(g) => g.keys,
-                None if saver_scene.is_some() => vec![Look { bg: Some("#000000".into()), ..Look::default() }; 15],
+                None if saver_dark => vec![Look { bg: Some("#000000".into()), ..Look::default() }; 15],
                 None => looks,
             };
             // screens off: black keys (the backlight is never set to 0, see apply_screens)
@@ -3032,7 +3035,8 @@ impl Worker {
             let game_panel = game_panel.filter(|_| !self.blanked);
             // a plugin's panel picture wins over the profile's
             let plugin_panel = self.plugin_panel.clone().filter(|_| self.arcade.is_none()).map(|image| profile::PanelContent::Picture { image });
-            let panel_content = if saver_scene.is_some() { None } else { plugin_panel.or_else(|| profile.as_ref().filter(|_| self.arcade.is_none()).and_then(|p| p.panel.clone())) };
+            let panel_content =
+                if saver_dark { saver_picture.filter(|_| main_keys) } else { plugin_panel.or_else(|| profile.as_ref().filter(|_| self.arcade.is_none()).and_then(|p| p.panel.clone())) };
             let panel_content = panel_content.filter(|_| !self.blanked).map(|c| match c {
                 profile::PanelContent::Picture { image } => {
                     let mut look = Look { image: Some(image), ..Look::default() };
@@ -3174,7 +3178,7 @@ impl Worker {
                                 }
                                 Ok(None)
                             }
-                            _ => render::encode_jpeg(&pixmap, quality.unwrap_or(render::KEY_QUALITY)).map(|jpeg| {
+                            _ => render::encode_panel(&pixmap, &geometry, quality.unwrap_or(render::KEY_QUALITY)).map(|jpeg| {
                                 if let Some(module) = &module {
                                     picture_sender(Screen::Keys, keys_group).send(m.id.clone(), module.clone(), report::panel_image(&jpeg, module.output_len));
                                 }
@@ -3352,7 +3356,7 @@ impl Worker {
                     Some(false) => "24",
                     None => actions::param_str(p, "hours"),
                 };
-                let (main, second) = timer::clock_text(chrono::Local::now().naive_local(), show, hours);
+                let (main, second) = timer::world_clock(chrono::Utc::now(), chrono::Local::now().naive_local(), show, hours, actions::param_str(p, "zone"), actions::param_str(p, "zone2"));
                 Some(LiveFace { main, second, ring: None, done: false })
             }
             actions::POMODORO => {
@@ -3846,6 +3850,13 @@ impl Worker {
         let deck_idle = self.last_deck_input.elapsed();
         let idle = idle::system_idle().map_or(deck_idle, |sys| sys.min(deck_idle));
         let blank = self.arcade.is_none() && idle::should_blank(self.locked, settings.blank_when_locked, idle, settings.blank_after_minutes);
+        let nobody_looks = !blank && idle >= Duration::from_secs(600);
+        gpu::renew(nobody_looks);
+        // the next frame makes it again, its clock at nought
+        if self.canvas.as_ref().is_some_and(|c| c.worn(nobody_looks)) {
+            log::info!("living deck: the scene starts anew after hours of running (its clock grows coarse)");
+            self.canvas = None;
+        }
         // the screensaver: after its idle minutes, unless the screens are off or a game runs
         let preview = self.lock().saver_preview.as_ref().is_some_and(|(_, until)| *until > Instant::now());
         let (effect, minutes) = self.saver_pick();
@@ -3966,11 +3977,14 @@ impl Worker {
             self.dial_dirty = true;
         }
         let running_timer = self.timers.values().any(|t| t.running()) || self.pomodoros.values().any(|p| p.timer.running());
+        // the screensaver's own picture is the one that plays while it runs
+        let saver_picture = if self.saver_on && self.arcade.is_none() { saver::picture(&self.saver_pick().0).map(str::to_string) } else { None };
         let (profile, page) = {
             let s = self.lock();
             // nothing that moves (pictures, clocks, timers): no copy of the profile every tick
             let moving = s.active_profile().is_some_and(|p| {
-                p.panel.is_some()
+                saver_picture.is_some()
+                    || p.panel.is_some()
                     || s.shown_effects(p).is_some_and(|e| e.active())
                     || p.controls.values().any(|b| {
                         b.look.image.is_some()
@@ -3994,6 +4008,7 @@ impl Worker {
         let Some(profile) = profile else { return };
         // the pictures on screen now: the panel picture, or the keys of this page, and the dial
         let mut names: Vec<String> = match &profile.panel {
+            _ if saver_picture.is_some() => saver_picture.into_iter().collect(),
             Some(profile::PanelContent::Picture { image }) => vec![image.clone()],
             Some(profile::PanelContent::Clock | profile::PanelContent::Graph { .. }) => Vec::new(),
             None => (0..self.keys_on_deck()).filter_map(|i| profile.controls.get(&control_id(page.as_deref(), &format!("keys.{i}")))?.look.image.clone()).collect(),
@@ -4226,7 +4241,7 @@ impl Worker {
         if look.motion.is_some() {
             // in steps of 1/16 s: every motion's cycle is a whole number of steps, so its pictures
             // repeat and come from the tile cache instead of being drawn again
-            let steps = (MOTION_START.get_or_init(Instant::now).elapsed().as_secs_f32() * 16.0).floor() % 57600.0;
+            let steps = ((MOTION_START.get_or_init(Instant::now).elapsed().as_secs_f64() * 16.0).floor() % 57600.0) as f32;
             look.t = steps / 16.0 + 0.001;
         }
         if let Some(name) = look.image.clone()

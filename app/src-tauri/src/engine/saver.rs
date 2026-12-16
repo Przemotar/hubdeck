@@ -51,10 +51,16 @@ pub fn preset(id: &str) -> Option<&str> {
     if id == FROM_LOOK { Some("") } else { id.strip_prefix("preset:").filter(|p| !p.is_empty()) }
 }
 
-/// Whether `id` is a screensaver (a scene, a taken-out one that maps to a scene, or a preset).
+/// The user's own picture or GIF across all 15 keys (a user on Discord, 2026-12-13): `picture:<name>`, a
+/// name in the pictures' folder.
+pub fn picture(id: &str) -> Option<&str> {
+    id.strip_prefix("picture:").filter(|name| super::share::safe_name(name))
+}
+
+/// Whether `id` is a screensaver (a scene, a taken-out one that maps to a scene, a preset or a picture).
 pub fn known(id: &str) -> bool {
     let id = current(id);
-    preset(&id).is_some() || SCENES.iter().any(|(s, _)| *s == id)
+    preset(&id).is_some() || picture(&id).is_some() || SCENES.iter().any(|(s, _)| *s == id)
 }
 
 /// A preset's layers as a screensaver: the same picture without its answer to presses (the first
@@ -100,10 +106,11 @@ pub fn color(id: &str) -> Option<&'static str> {
     SCENES.iter().find(|(s, _)| *s == id).map(|(_, c)| *c).filter(|c| !c.is_empty())
 }
 
-/// Seconds since the app's clock started (the weather dial and the nudges move with it).
+/// Seconds since the app's clock started (the weather dial and the nudges move with it), from nought again
+/// each day: as a 32-bit number days on end it moved in jerks.
 pub fn clock() -> f32 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32()
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64().rem_euclid(86_400.0) as f32
 }
 
 #[cfg(test)]
@@ -152,5 +159,16 @@ mod tests {
         assert_eq!(preset("aurora"), None);
         let fx = super::super::profile::Effects { layers: vec![super::super::profile::Layer { kind: "koi".into(), ..Default::default() }], ..Default::default() };
         assert!(still(&fx).layers.iter().all(|l| l.react == Some(false)));
+    }
+
+    #[test]
+    fn a_picture_of_the_users_is_a_screensaver() {
+        assert_eq!(picture("picture:3fa9.gif"), Some("3fa9.gif"));
+        assert!(known("picture:3fa9.gif"));
+        // never a path, never nothing
+        for bad in ["picture:", "picture:../x.png", "picture:C:\\x.png", "3fa9.gif"] {
+            assert!(picture(bad).is_none(), "{bad}");
+        }
+        assert!(scene("picture:3fa9.gif").is_none() && preset("picture:3fa9.gif").is_none());
     }
 }

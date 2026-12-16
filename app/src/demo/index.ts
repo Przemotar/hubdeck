@@ -440,14 +440,17 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   tour_saver: () => null,
   tour_highlight: () => null,
   // key pages: made, renamed and shown like the engine does
-  page_create: ({ profile, name }) => {
+  page_create: ({ profile, name, from }) => {
     const p = profiles.get(profile as string);
     if (!p) return null;
     const made = { id: `page-${Date.now().toString(36)}`, name: name as string };
+    const source = from as { profile: string; page: string | null } | null;
+    const prefix = source?.page ? `${source.page}/` : "";
+    for (const [id, b] of Object.entries(profiles.get(source?.profile ?? "")?.controls ?? {})) if (id.startsWith(`${prefix}keys.`)) p.controls[`${made.id}/${id.slice(prefix.length)}`] = b;
     p.pages = [...(p.pages ?? []), made];
     // as the engine does: the new page's bottom corners step back and on
-    p.controls[`${made.id}/keys.10`] = { action: "core.previousPage", params: {}, look: { label: "Previous", icon: "arrow-left" } } as Profile["controls"][string];
-    p.controls[`${made.id}/keys.14`] = { action: "core.nextPage", params: {}, look: { label: "Next", icon: "skip-forward" } } as Profile["controls"][string];
+    p.controls[`${made.id}/keys.10`] ??= { action: "core.previousPage", params: {}, look: { label: "Previous", icon: "arrow-left" } } as Profile["controls"][string];
+    p.controls[`${made.id}/keys.14`] ??= { action: "core.nextPage", params: {}, look: { label: "Next", icon: "skip-forward" } } as Profile["controls"][string];
     changed();
     return made;
   },

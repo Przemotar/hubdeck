@@ -7,6 +7,7 @@ import { KeyDesigner, type OtherKey } from "./KeyDesigner";
 import { withLook } from "../editing";
 import { themeTitle, actionFits, ADVANCED_PARAMS, api, BACKGROUNDS, COMMON_SHORTCUTS, controlId, hasState, inWindow, newBinding, pressable, TURN_PARAMS, usePreview, type ActionDef, type Binding, type DialFace, type EngineView, type Gesture, type AppInfo, type InstalledItem, type Look, type Mode, type ParamDef, type Step, STEP_CONDITIONS } from "../engine";
 import { actionName, localizeAction, specialKeyName, t, useLanguage, type Key } from "../i18n";
+import { installedMatches } from "../installed";
 import { hasIcon, Icon } from "./Icon";
 import { IconPicker } from "./IconPicker";
 import { EffectFields } from "./Panels";
@@ -114,8 +115,7 @@ export function InstalledPicker({ games, onPick }: { games: boolean; onPick: (it
     api.installed(refresh).then((all) => setItems(games ? all.games : all.apps), () => setItems([]));
   };
   useEffect(() => load(false), [games]);
-  const q = query.trim().toLowerCase();
-  const shown = (items ?? []).filter((i) => !q || i.name.toLowerCase().includes(q)).slice(0, 80);
+  const shown = installedMatches(items, query);
   return (
     <div className="field">
       <div className="row">
@@ -188,7 +188,7 @@ function AppField({ id, value, onChange, onPicked, foreground }: { id: string; v
   const openNow = apps.filter((a) => a.running && !a.playing && fits(label(a)));
   const recent = apps.filter((a) => !a.running && fits(label(a)));
   const listed = new Set(apps.map((a) => appStem(a.exe)));
-  const more = (installed ?? []).filter((i) => !listed.has(appStem(i.exe || i.target || i.name)) && fits(i.name)).slice(0, 60);
+  const more = installedMatches(installed, query, (i) => listed.has(appStem(i.exe || i.target || i.name)));
   const chosen = value ? apps.find((a) => appStem(a.exe) === appStem(value)) : undefined;
   const row = (key: string, name: string, icon: string | undefined, onPick: () => void, sub?: string) => (
     <button key={key} type="button" className="menu-row compact" onClick={onPick}>

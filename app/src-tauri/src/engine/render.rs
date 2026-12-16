@@ -1217,6 +1217,79 @@ pub fn encode_jpeg(pixmap: &tiny_skia::Pixmap, quality: u8) -> Result<Vec<u8>, S
     Ok(out)
 }
 
+/// The panel picture as JPEG, with the parts the key frames hide made plain first: no visible pixel
+/// changes, and a detailed scene goes over USB 12-20 % lighter ([`calm_hidden`]).
+pub fn encode_panel(pixmap: &tiny_skia::Pixmap, geometry: &PanelGeometry, quality: u8) -> Result<Vec<u8>, String> {
+    let mut calm = pixmap.clone();
+    calm_hidden(calm.data_mut(), geometry);
+    encode_jpeg(&calm, quality)
+}
+
+/// JPEG codes the picture in 8x8 blocks, each by itself. A block that lies whole behind the key
+/// frames takes one colour from the pixels beside it, so it costs next to nothing; one that still has
+/// [`HIDDEN_MARGIN`] pixels past a key's window keeps those and is filled out with them. A block with
+/// any pixel of a window or of a key's square stays bit for bit as it was.
+fn calm_hidden(px: &mut [u8], geometry: &PanelGeometry) {
+    let (w, h) = (PANEL_W as usize, PANEL_H as usize);
+    let mut shown: Vec<[f32; 4]> = Vec::with_capacity(30);
+    for i in 0..15 {
+        let (x, y, kw, kh) = geometry.key_rect(i);
+        let (sx, sy) = key_slot(i);
+        shown.push([x, y, x + kw, y + kh]);
+        shown.push([sx as f32, sy as f32, (sx + SLOT) as f32, (sy + SLOT) as f32]);
+    }
+    for by in (0..h).step_by(8) {
+        for bx in (0..w).step_by(8) {
+            let (x, y) = (bx as f32, by as f32);
+            // the block's part within `m` of what the keys show: first and last column and row
+            let part = |m: f32| {
+                let near = shown.iter().filter(|r| x < r[2] + m && x + 8.0 > r[0] - m && y < r[3] + m && y + 8.0 > r[1] - m);
+                near.map(|r| {
+                    let (from, to) = (|edge: f32, at: f32| (edge - m - at).floor().clamp(0.0, 7.0) as usize, |edge: f32, at: f32| (edge + m - at).ceil().clamp(1.0, 8.0) as usize - 1);
+                    (from(r[0], x), to(r[2], x), from(r[1], y), to(r[3], y))
+                })
+                .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3)))
+            };
+            if part(0.0).is_some() {
+                continue;
+            }
+            if let Some((x0, x1, y0, y1)) = part(HIDDEN_MARGIN) {
+                let mut block = [[0u8; 4]; 64];
+                for (n, p) in block.iter_mut().enumerate() {
+                    let at = ((by + (n / 8).clamp(y0, y1)) * w + bx + (n % 8).clamp(x0, x1)) * 4;
+                    p.copy_from_slice(&px[at..at + 4]);
+                }
+                for (n, p) in block.iter().enumerate() {
+                    let at = ((by + n / 8) * w + bx + n % 8) * 4;
+                    px[at..at + 4].copy_from_slice(p);
+                }
+                continue;
+            }
+            let beside = |n: usize| match (bx, by) {
+                (0, 0) => None,
+                (0, _) => Some(((by - 1) * w + n) * 4),
+                _ => Some(((by + n) * w + bx - 1) * 4),
+            };
+            let mut sum = [0u32; 3];
+            for n in 0..8 {
+                let Some(at) = beside(n) else { continue };
+                for (s, v) in sum.iter_mut().zip(&px[at..at + 3]) {
+                    *s += u32::from(*v);
+                }
+            }
+            let plain = [((sum[0] + 4) / 8) as u8, ((sum[1] + 4) / 8) as u8, ((sum[2] + 4) / 8) as u8, 255];
+            for row in by..by + 8 {
+                for p in px[(row * w + bx) * 4..(row * w + bx + 8) * 4].as_chunks_mut::<4>().0 {
+                    p.copy_from_slice(&plain);
+                }
+            }
+        }
+    }
+}
+/// How far from a key's window the picture is still kept (a deck looked at from an angle, a
+/// calibration a pixel off).
+const HIDDEN_MARGIN: f32 = 2.0;
+
 /// Where the deck shows key `i`'s own image on the key panel: a 72x72 square, to the pixel
 /// (camera, 2026-10-26, `PROTOCOL.md`: the first fit `4 + 99.5 x column, 1 + 99.1 x row` put the
 /// left column and the middle row a pixel off, and keys jumped whenever the panel went out whole
@@ -2239,6 +2312,48 @@ mod tests {
     }
 
     use super::*;
+
+    /// A detailed picture on the whole panel (every pixel its own), as a scene's is.
+    fn busy_panel() -> tiny_skia::Pixmap {
+        let mut pm = tiny_skia::Pixmap::new(PANEL_W, PANEL_H).unwrap();
+        let mut seed = 7u32;
+        for p in pm.data_mut().as_chunks_mut::<4>().0 {
+            for v in &mut p[..3] {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *v = (seed >> 24) as u8;
+            }
+            p[3] = 255;
+        }
+        pm
+    }
+
+    #[test]
+    fn what_the_frames_hide_costs_nothing_and_no_visible_pixel_changes() {
+        let pm = busy_panel();
+        // the owner's calibration, and one far off it: the windows are where the geometry says
+        for g in [PanelGeometry::default(), PanelGeometry { x0: 4.0, y0: 3.0, dx: 98.5, dy: 97.0, w: 70.0, h: 66.0 }] {
+            let (whole, light) = (encode_jpeg(&pm, KEY_QUALITY).unwrap(), encode_panel(&pm, &g, KEY_QUALITY).unwrap());
+            assert!(light.len() * 100 < whole.len() * 90, "{} of {} bytes", light.len(), whole.len());
+            let (a, b) = (image::load_from_memory(&whole).unwrap().to_rgb8(), image::load_from_memory(&light).unwrap().to_rgb8());
+            let mut hidden = 0;
+            for y in 0..PANEL_H {
+                for x in 0..PANEL_W {
+                    let on_key = (0..15).any(|i| {
+                        let (kx, ky, kw, kh) = g.key_rect(i);
+                        let (sx, sy) = key_slot(i);
+                        let (px, py) = (x as f32, y as f32);
+                        (px >= kx && px < kx + kw && py >= ky && py < ky + kh) || (x as usize >= sx && (x as usize) < sx + SLOT && y as usize >= sy && (y as usize) < sy + SLOT)
+                    });
+                    if on_key {
+                        assert_eq!(a.get_pixel(x, y), b.get_pixel(x, y), "a visible pixel at {x}, {y}");
+                    } else if a.get_pixel(x, y) != b.get_pixel(x, y) {
+                        hidden += 1;
+                    }
+                }
+            }
+            assert!(hidden > 10_000, "only {hidden} hidden pixels made plain");
+        }
+    }
 
     #[test]
     fn renders_keys_and_dial_to_jpeg() {

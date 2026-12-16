@@ -987,9 +987,30 @@ pub fn page_set(engine: State<'_, Engine>, page: Option<String>) -> Res<()> {
     engine.set_page(page)
 }
 
-/// Add a key page to a profile; returns it.
+/// The page a new one is copied from: a page of any profile (`page` None = its main one).
+#[derive(serde::Deserialize)]
+pub struct PageFrom {
+    profile: String,
+    page: Option<String>,
+}
+
+/// The keys of `page` (None = the main one) of `from`, with their hold and double press, as keys of the page
+/// `to`. Only keys belong to pages. A key that opens a page the new page's profile does not have is left
+/// out: it would do nothing there.
+fn copied_keys(from: &Profile, page: Option<&str>, to: &str, has_page: impl Fn(&str) -> bool) -> Vec<(String, Binding)> {
+    let prefix = page.map(|p| format!("{p}/")).unwrap_or_default();
+    from.controls
+        .iter()
+        .filter_map(|(id, b)| Some((id.strip_prefix(&prefix)?, b)))
+        .filter(|(key, _)| key.starts_with("keys."))
+        .filter(|(_, b)| b.action != "core.page" || Some(actions::param_str(&b.params, "page")).is_some_and(|p| p.is_empty() || has_page(p)))
+        .map(|(key, b)| (format!("{to}/{key}"), b.clone()))
+        .collect()
+}
+
+/// Add a key page to a profile, empty or with the keys of another page (`from`, #20); returns it.
 #[tauri::command]
-pub fn page_create(engine: State<'_, Engine>, profile: String, name: String) -> Res<Page> {
+pub fn page_create(engine: State<'_, Engine>, profile: String, name: String, from: Option<PageFrom>) -> Res<Page> {
     let page = Page { id: format!("p{}", &uuid::Uuid::new_v4().simple().to_string()[..8]), name: name.trim().to_string() };
     if page.name.is_empty() {
         return Err("a page needs a name".into());
@@ -998,8 +1019,17 @@ pub fn page_create(engine: State<'_, Engine>, profile: String, name: String) -> 
         let mut s = engine.lock();
         let mut p = s.store.profiles.get(&profile).cloned().ok_or_else(|| format!("no profile {profile}"))?;
         let before = p.pages.last().map(|pg| pg.id.clone());
+        if let Some(from) = from {
+            let source = s.store.profiles.get(&from.profile).ok_or_else(|| format!("no profile {}", from.profile))?;
+            if let Some(id) = from.page.as_ref().filter(|id| !source.pages.iter().any(|x| &x.id == *id)) {
+                return Err(format!("no page {id}"));
+            }
+            let keys = copied_keys(source, from.page.as_deref(), &page.id, |id| p.pages.iter().any(|x| x.id == id));
+            p.controls.extend(keys);
+        }
         p.pages.push(page.clone());
         let polish = s.store.settings.language.starts_with("pl");
+        // corners the copied keys use stay theirs
         for (control, binding) in page_arrows(&page.id, polish) {
             p.controls.entry(control).or_insert(binding);
         }
@@ -1337,6 +1367,31 @@ mod tests {
         let arrows = page_arrows("p1", false);
         assert_eq!(arrows.iter().map(|(c, b)| (c.as_str(), b.action.as_str())).collect::<Vec<_>>(), [("p1/keys.10", "core.previousPage"), ("p1/keys.14", "core.nextPage")]);
         assert_eq!(page_arrows("p1", true)[1].1.look.label.as_deref(), Some("Dalej"));
+    }
+
+    #[test]
+    fn a_page_is_copied_with_its_keys_only() {
+        let b = |action: &str, page: &str| serde_json::from_value::<Binding>(serde_json::json!({"action": action, "params": {"page": page}})).unwrap();
+        let mut from = Profile::new("Everyday desk");
+        for (id, action, page) in [
+            ("keys.0", "core.launch", ""),
+            ("keys.0:hold", "core.hotkey", ""),
+            ("keys.16", "core.media", ""),
+            ("keys.3", "core.page", "tools"),
+            ("keys.4", "core.page", ""),
+            ("dial", "core.volume", ""),
+            ("knobs.1", "core.volume", ""),
+            ("tools/keys.0", "core.text", ""),
+            ("tools/keys.2:double", "core.mic", ""),
+        ] {
+            from.controls.insert(id.into(), b(action, page));
+        }
+        let ids = |page, known: bool| copied_keys(&from, page, "new", |_| known).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        // the main page: its keys and gestures, not the dial and knobs (the same on every page), not another
+        // page's keys, and no key that opens a page this profile does not have
+        assert_eq!(ids(None, false), ["new/keys.0", "new/keys.0:hold", "new/keys.16", "new/keys.4"]);
+        assert_eq!(ids(None, true), ["new/keys.0", "new/keys.0:hold", "new/keys.16", "new/keys.3", "new/keys.4"], "copied inside its own profile");
+        assert_eq!(ids(Some("tools"), false), ["new/keys.0", "new/keys.2:double"]);
     }
 
     #[test]

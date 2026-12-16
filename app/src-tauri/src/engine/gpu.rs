@@ -17,7 +17,7 @@
 //! (optional, one thread a panel pixel). The bench (`prototype/gpu-bench`, 2026-10-26, RTX 3060 Ti):
 //! the panel up, a heavy wave field and back in 1.5 ms where the CPU took 9.1.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,8 @@ pub struct Gpu {
     /// sent to it, and [`get`] makes a new one (issue #15, 2026-11-09: HubDeck ended 93 s after
     /// the PC woke, with no error of its own in the log).
     lost: Arc<AtomicBool>,
+    /// Pictures sent to the card since it was opened (see [`renew`]).
+    pictures: AtomicU64,
     /// A card drawn by the processor (Windows' WARP on CI, lavapipe): right, but slow enough
     /// that a frame can miss its read-back.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -58,7 +60,7 @@ pub fn frames_comparable() -> bool {
 
 /// The card in use, and when a lost one may be made again.
 struct Current {
-    gpu: Option<&'static Gpu>,
+    gpu: Option<Arc<Gpu>>,
     tried: bool,
     next_try: Option<Instant>,
 }
@@ -66,14 +68,56 @@ struct Current {
 /// A lost card is made again at most this often (making one blocks for about a second).
 const RETRY: Duration = Duration::from_secs(10);
 
-pub fn get() -> Option<&'static Gpu> {
-    static CURRENT: Mutex<Current> = Mutex::new(Current { gpu: None, tried: false, next_try: None });
+static CURRENT: Mutex<Current> = Mutex::new(Current { gpu: None, tried: false, next_try: None });
+
+/// NVIDIA's driver keeps two timestamps of every picture a program sends to the card and lets them go only
+/// when the card is closed: 33 MB a day at 24 pictures a second (the owner's PC, 2026-12-15: 416 MB after 11
+/// days; `scripts/leak-stamps.py` counts them, with overlays or without; closing gives it all back). So the
+/// card is opened anew now and then: after `QUIET` pictures (about 6 h) once nobody has touched the
+/// computer for a while, after `MOST` (about 4 days) whatever happens. The layers are made again as after a
+/// lost card; their own state (snow on the icons) starts anew.
+const QUIET: u64 = 500_000;
+const MOST: u64 = 8_000_000;
+
+pub fn renew(nobody_looks: bool) {
+    let current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(gpu) = current.gpu.as_ref().filter(|g| !g.is_lost()) else { return };
+    let pictures = gpu.pictures.load(Ordering::Relaxed);
+    if renew_soon().map_or_else(|| worn(pictures, nobody_looks), |after| pictures >= after) {
+        log::info!("living deck: the graphics card is opened anew after {pictures} pictures (its driver keeps a note of each)");
+        gpu.lost.store(true, Ordering::SeqCst);
+    }
+}
+
+/// As [`renew`] does on a worn card, for a test run alone (the others share the card).
+#[cfg(test)]
+pub fn retire() -> std::sync::Weak<Gpu> {
+    let gpu = get().expect("a graphics card");
+    gpu.lost.store(true, Ordering::SeqCst);
+    Arc::downgrade(&gpu)
+}
+
+fn worn(pictures: u64, nobody_looks: bool) -> bool {
+    pictures >= if nobody_looks { QUIET } else { MOST }
+}
+
+/// A test copy can open its card anew after fewer pictures (`HUBDECK_RENEW_AFTER`, with
+/// `HUBDECK_AUTOMATION`): `scripts/ui/card-renewed.mjs` goes through hours of them in minutes.
+fn renew_soon() -> Option<u64> {
+    static AFTER: OnceLock<Option<u64>> = OnceLock::new();
+    *AFTER.get_or_init(|| {
+        std::env::var_os("HUBDECK_AUTOMATION")?;
+        std::env::var("HUBDECK_RENEW_AFTER").ok()?.parse().ok()
+    })
+}
+
+pub fn get() -> Option<Arc<Gpu>> {
     let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(gpu) = current.gpu {
+    if let Some(gpu) = &current.gpu {
         if !gpu.is_lost() {
-            return Some(gpu);
+            return Some(gpu.clone());
         }
-        // the old device stays allocated (a few small objects; layers made on it may still hold it)
+        // the old device is closed when the last layer made on it is made again or dropped
         current.gpu = None;
         current.next_try = Some(Instant::now());
         // programs compiled on the lost device cannot run on a new one
@@ -87,8 +131,29 @@ pub fn get() -> Option<&'static Gpu> {
     current.tried = true;
     let made = make();
     current.next_try = if made.is_none() && current.next_try.is_some() { Some(now + RETRY) } else { None };
-    current.gpu = made.map(|g| &*Box::leak(Box::new(g)));
-    current.gpu
+    current.gpu = made.map(Arc::new);
+    current.gpu.clone()
+}
+
+/// The door to the card, without other programs' overlays in it. MSI Afterburner's RivaTuner, OBS, Bandicam,
+/// Steam and the like register an implicit Vulkan layer that the loader puts into every program; HubDeck
+/// shows nothing on the screen through the card, so there is nothing for them to draw on or record, and
+/// three of them took 33 MB on the owner's PC (2026-12-15). `VK_LOADER_LAYERS_DISABLE`
+/// is the Vulkan loader's own documented switch; it is set only while the card is opened, so a game started
+/// from a key keeps its overlay.
+fn instance() -> wgpu::Instance {
+    const SWITCH: &str = "VK_LOADER_LAYERS_DISABLE";
+    let off = cfg!(windows) && std::env::var_os(SWITCH).is_none();
+    if off {
+        // SAFETY: on Windows the environment is guarded by the system; changing it beside readers is sound.
+        unsafe { std::env::set_var(SWITCH, "~implicit~") };
+    }
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+    if off {
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(SWITCH) };
+    }
+    instance
 }
 
 fn make() -> Option<Gpu> {
@@ -97,7 +162,7 @@ fn make() -> Option<Gpu> {
         return None;
     }
     let started = Instant::now();
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    let instance = instance();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).ok()?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
     let info = adapter.get_info();
@@ -115,7 +180,7 @@ fn make() -> Option<Gpu> {
     // wgpu's default handler panics, and a panic ends HubDeck: an error is logged instead
     device.on_uncaptured_error(Box::new(move |e| log::warn!("living deck: GPU error: {e}")));
     log::info!("living deck: GPU {name} ready in {} ms", started.elapsed().as_millis());
-    Some(Gpu { device, queue, lost, software })
+    Some(Gpu { device, queue, lost, pictures: AtomicU64::new(0), software })
 }
 
 /// Maps `buffer` for reading and waits for it; false when the card did not answer or the map
@@ -123,6 +188,7 @@ fn make() -> Option<Gpu> {
 /// map pending made the next frame's map panic ("Buffer is already mapped", CI's software card
 /// 2026-11-09, where a wait timed out under load).
 fn mapped(gpu: &Gpu, buffer: &wgpu::Buffer) -> bool {
+    gpu.pictures.fetch_add(1, Ordering::Relaxed);
     let done = Arc::new(Mutex::new(None));
     let result = done.clone();
     buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(r.is_ok()));
@@ -294,7 +360,7 @@ fn put(p: vec2<u32>, c: vec3<f32>) {
 
 /// A shader layer at work on the card: its programs, buffers and state.
 pub struct ShaderLayer {
-    gpu: &'static Gpu,
+    gpu: Arc<Gpu>,
     step: Option<wgpu::ComputePipeline>,
     under: Option<wgpu::ComputePipeline>,
     over: Option<wgpu::ComputePipeline>,
@@ -354,7 +420,7 @@ impl ShaderLayer {
                 c
             }
         };
-        Self::with(device, layout, step, under, over, state)
+        Self::with(gpu.clone(), layout, step, under, over, state)
     }
 
     /// The layer's program compiled: its bind group layout and its `step`, `under` and `over`
@@ -402,14 +468,14 @@ impl ShaderLayer {
 
     /// A layer of a compiled program: its own buffers and bind groups.
     fn with(
-        device: &wgpu::Device,
+        gpu: Arc<Gpu>,
         layout: wgpu::BindGroupLayout,
         step: Option<wgpu::ComputePipeline>,
         under: Option<wgpu::ComputePipeline>,
         over: Option<wgpu::ComputePipeline>,
         state: (u32, u32),
     ) -> Option<Self> {
-        let gpu = get()?;
+        let device = &gpu.device;
         let buf =
             |label: &str, size: usize, usage: wgpu::BufferUsages| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size.max(16) as u64, usage, mapped_at_creation: false });
         let rw = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
@@ -579,7 +645,7 @@ impl ShaderLayer {
         enc.copy_buffer_to_buffer(&self.dst, 0, &self.back, 0, (W * H * 4) as u64);
         q.submit([enc.finish()]);
         let slice = self.back.slice(..);
-        if !mapped(self.gpu, &self.back) {
+        if !mapped(&self.gpu, &self.back) {
             return;
         }
         panel.copy_from_slice(&slice.get_mapped_range());
@@ -594,9 +660,9 @@ impl ShaderLayer {
 /// panel is then as it was).
 pub fn draw_chain(chain: &[(&ShaderLayer, &super::canvas::Inputs)], panel: &mut [u8], over: bool) -> bool {
     let Some((first, _)) = chain.first() else { return true };
-    let gpu = first.gpu;
+    let gpu = &first.gpu;
     // a layer made on a card lost since then (all of a chain are made on the same one)
-    if chain.iter().any(|(l, _)| l.is_stale() || !std::ptr::eq(l.gpu, gpu)) {
+    if chain.iter().any(|(l, _)| l.is_stale() || !Arc::ptr_eq(&l.gpu, gpu)) {
         return false;
     }
     let q = &gpu.queue;
@@ -633,4 +699,61 @@ pub fn draw_chain(chain: &[(&ShaderLayer, &super::canvas::Inputs)], panel: &mut 
     panel.copy_from_slice(&slice.get_mapped_range());
     last.back.unmap();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_is_renewed_when_nobody_looks_or_after_days() {
+        assert!(!worn(QUIET - 1, true) && worn(QUIET, true));
+        assert!(!worn(QUIET, false) && !worn(MOST - 1, false), "never in front of him before four days");
+        assert!(worn(MOST, false));
+        // the owner's rate, 24 a second: hours and days as the comment says
+        assert!((5..8).contains(&(QUIET / 24 / 3600)) && (3..5).contains(&(MOST / 24 / 86400)));
+    }
+
+    /// Does the driver give its notes back when the card is closed? (Measured, not assumed.)
+    #[test]
+    #[ignore]
+    fn closing_the_card_frees_what_the_driver_kept() {
+        let private = || {
+            let pid = sysinfo::Pid::from_u32(std::process::id());
+            let mut sys = sysinfo::System::new();
+            sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+            sys.process(pid).map_or(0, |p| p.virtual_memory()) as f64 / 1048576.0
+        };
+        let start = private();
+        for round in 0..4 {
+            let gpu = make().expect("a graphics card");
+            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()) });
+            let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: None,
+                layout: None,
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let open = private();
+            for i in 0..200_000 {
+                let mut enc = gpu.device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = enc.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&pipeline);
+                    pass.dispatch_workgroups(1, 1, 1);
+                }
+                gpu.queue.submit([enc.finish()]);
+                if i % 16 == 0 {
+                    let _ = gpu.device.poll(wgpu::PollType::Wait);
+                }
+            }
+            let _ = gpu.device.poll(wgpu::PollType::Wait);
+            let used = private();
+            drop((pipeline, module, gpu));
+            std::thread::sleep(Duration::from_millis(500));
+            println!("round {round}: open {:+.1} MB, after 200 000 pictures {:+.1}, closed {:+.1} (from the start)", open - start, used - start, private() - start);
+        }
+    }
 }

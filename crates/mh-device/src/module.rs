@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hidapi::HidDevice;
 use mh_protocol::report::{self, FEATURE_LEN};
@@ -17,6 +17,37 @@ const MODE_SETTLE: Duration = Duration::from_millis(600);
 
 /// Read timeout while holding the device lock; bounds how long a write waits for a reader.
 pub(crate) const READ_SLICE: Duration = Duration::from_millis(20);
+
+/// How many input reports a module sent: a base or a fader that reports while nobody touches it keeps
+/// Windows' idle time at zero, so the screen never turns off (#26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Heard {
+    /// Since the module was opened.
+    pub total: u64,
+    /// In the last whole minute.
+    pub minute: u32,
+    at: Instant,
+    now: u32,
+}
+
+impl Heard {
+    fn new(at: Instant) -> Self {
+        Heard { total: 0, minute: 0, at, now: 0 }
+    }
+
+    /// The count as it stands at `at`, after `reports` more.
+    fn after(mut self, reports: u32, at: Instant) -> Self {
+        let passed = at.duration_since(self.at);
+        if passed >= Duration::from_secs(60) {
+            // nothing came for a whole minute after the one being counted: that one was silent
+            self.minute = if passed < Duration::from_secs(120) { self.now } else { 0 };
+            (self.at, self.now) = (at, 0);
+        }
+        self.now += reports;
+        self.total += u64::from(reports);
+        self
+    }
+}
 
 /// An open module. Reads and writes share one handle behind a mutex: the reader holds it for
 /// at most [`READ_SLICE`], so writers interleave between reads.
@@ -45,6 +76,7 @@ pub struct Module {
     /// app was closing, may be what left a dial refusing commands on the next start, 2026-10-13).
     released: AtomicBool,
     software_mode: AtomicBool,
+    heard: FairMutex<Heard>,
 }
 
 impl Module {
@@ -61,6 +93,7 @@ impl Module {
             pictures: None,
             software_mode: AtomicBool::new(false),
             released: AtomicBool::new(false),
+            heard: FairMutex::new(Heard::new(Instant::now())),
         }
     }
 
@@ -179,7 +212,16 @@ impl Module {
     pub(crate) fn read(&self, buf: &mut [u8]) -> Result<Option<usize>> {
         let device = self.device.lock();
         let n = device.read_timeout(buf, READ_SLICE.as_millis() as i32)?;
+        drop(device);
+        if n > 0 {
+            let mut heard = self.heard.lock();
+            *heard = heard.after(1, Instant::now());
+        }
         Ok((n > 0).then_some(n))
+    }
+
+    pub fn heard(&self) -> Heard {
+        self.heard.lock().after(0, Instant::now())
     }
 
     /// Keys and dial: enter software mode and confirm the module answers. On 2026-10-09 a keys
@@ -215,19 +257,76 @@ impl Module {
         Err(Error::NoAnswer { kind: self.kind().name(), serial: self.id.serial.clone() })
     }
 
-    /// Hand keys and dial back to their firmware (idle animation). No-op for other modules.
-    /// Under the device lock, so it never lands inside a picture, and nothing is sent after it.
-    pub fn release(&self) -> Result<()> {
+    /// Hand keys and dial back to their firmware (idle animation). Knobs, faders and the base keep the
+    /// colour they were last sent, for as long as USB has power; `dark` turns their lights off first.
+    /// Under the device lock (and the writer's, for the lights), so it never lands inside a picture or
+    /// between two colours, and nothing is sent after it.
+    pub fn release(&self, dark: bool) -> Result<()> {
+        let last = last_reports(self.kind(), dark);
+        // only for the lights: the LED thread's colours go through this handle
+        let writer = self.writer.as_ref().filter(|_| last.iter().any(|r| matches!(r, Report::Output(_)))).map(|w| w.lock());
         let device = self.device.lock();
         if self.released.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
-        if let Some(Report::Feature(bytes)) = report::software_mode(self.kind(), false) {
-            let mut buf = bytes.clone();
-            buf.resize(FEATURE_LEN.max(bytes.len()), 0);
-            device.send_feature_report(&buf)?;
-            self.software_mode.store(false, Ordering::SeqCst);
+        for report in &last {
+            match report {
+                Report::Output(bytes) => {
+                    let mut buf = bytes.clone();
+                    buf.resize(self.output_len.max(bytes.len()), 0);
+                    writer.as_deref().unwrap_or(&device).write(&buf)?;
+                }
+                Report::Feature(bytes) => {
+                    let mut buf = bytes.clone();
+                    buf.resize(FEATURE_LEN.max(bytes.len()), 0);
+                    device.send_feature_report(&buf)?;
+                    self.software_mode.store(false, Ordering::SeqCst);
+                }
+            }
         }
         Ok(())
+    }
+}
+
+/// The last reports a module gets before it is let go: hardware mode for keys and dial, and the lights
+/// off when nobody will look at the deck (`dark`: the computer sleeps or shuts down, #22).
+fn last_reports(kind: ModuleKind, dark: bool) -> Vec<Report> {
+    let lights = if dark { report::lights_off(kind) } else { Vec::new() };
+    lights.into_iter().chain(report::software_mode(kind, false)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_are_counted_by_the_minute() {
+        let t = Instant::now();
+        let s = |n: u64| t + Duration::from_secs(n);
+        // a base that reports twice a second (#26)
+        let mut h = Heard::new(t);
+        for i in 0..240 {
+            h = h.after(1, t + Duration::from_millis(500 * i));
+        }
+        assert_eq!((h.total, h.minute), (240, 120));
+        // then it falls silent
+        assert_eq!(h.after(0, s(125)).minute, 120);
+        assert_eq!(h.after(0, s(300)).minute, 0);
+        assert_eq!(h.after(0, s(300)).total, 240);
+    }
+
+    #[test]
+    fn a_deck_left_for_the_night_has_its_lights_off() {
+        for kind in [ModuleKind::Knobs, ModuleKind::Faders, ModuleKind::Base] {
+            assert_eq!(last_reports(kind, true), report::lights_off(kind), "{}", kind.name());
+            // a quit or a pause leaves the lights as they are
+            assert!(last_reports(kind, false).is_empty(), "{}", kind.name());
+        }
+        for kind in [ModuleKind::Keys, ModuleKind::Dial] {
+            for dark in [true, false] {
+                assert_eq!(last_reports(kind, dark), report::software_mode(kind, false).into_iter().collect::<Vec<_>>(), "{}", kind.name());
+            }
+        }
+        assert!([true, false].iter().flat_map(|d| ModuleKind::ALL.iter().flat_map(|k| last_reports(*k, *d))).all(|r| !r.is_forbidden()));
     }
 }

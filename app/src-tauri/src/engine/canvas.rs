@@ -1594,6 +1594,8 @@ fn default_tint(kind: &str) -> &'static str {
         "hollowhill" => "#ff8a2a",
         "lanternhollow" => "#ffa03a",
         "tokyorain" => "#ff3c9a",
+        "midnightriver" => "#ffcf6b",
+        "gingerbread" => "#ffb26b",
         "christmastree" => "#ffb85a",
         "frostpane" => "#a8d8ff",
         "auroraspruce" => "#5fe8a8",
@@ -1682,6 +1684,8 @@ pub const KINDS: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "midnightriver",
+    "gingerbread",
     "christmastree",
     "frostpane",
     "auroraspruce",
@@ -1769,6 +1773,8 @@ pub const GPU_KINDS: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "midnightriver",
+    "gingerbread",
     "christmastree",
     "frostpane",
     "auroraspruce",
@@ -1987,6 +1993,9 @@ struct OnGpu {
     /// file is compiled again while the deck runs, so a look is tried without building the app.
     source: Option<(std::path::PathBuf, std::time::SystemTime, (u32, u32))>,
     checked: f32,
+    /// When a layer on a lost card was last made again (its own clock: the look at a watched file above
+    /// is every 0.7 s, and sharing one kept a watched look from ever being made again, 2026-12-16).
+    remade: f32,
     /// An upright copy (`<kind>-up`): its CPU part places things as the deck stands.
     up: bool,
 }
@@ -2003,6 +2012,8 @@ const WARM: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "midnightriver",
+    "gingerbread",
     "christmastree",
     "frostpane",
     "auroraspruce",
@@ -2226,6 +2237,10 @@ impl OnGpu {
             "lanternhollow" => ("lanternhollow", include_str!("shaders/lanternhollow.wgsl"), (1, 1)),
             // Tokyo Rain, made by the skill's agent and kept from its trial slot (owner, 2026-10-30)
             "tokyorain" => ("tokyorain", include_str!("shaders/tokyorain.wgsl"), (1, 1)),
+            // Midnight over the River, New Year's Eve: a first version and a fresh maker's second pass; a written show of 48 s, the town turns its windows out for the great willow (session 51, 2026-12-15)
+            "midnightriver" => ("midnightriver", include_str!("shaders/midnightriver.wgsl"), (1, 1)),
+            // Gingerbread Village, Christmas: a first version and a fresh maker's second pass; skaters, a snowman, a cookie moon somebody eats (session 51, 2026-12-15)
+            "gingerbread" => ("gingerbread", include_str!("shaders/gingerbread.wgsl"), (1, 1)),
             // The Tree in the Room, Christmas: a context-free maker's close-up, pulled back over two passes on the owner's words (owner, 2026-11-28)
             "christmastree" => ("christmastree", include_str!("shaders/christmastree.wgsl"), (1, 1)),
             // Frost Pane, winter: made by Gemini 4 Neon in the open round, its first version picked blind over its second (owner, 2026-11-28)
@@ -2289,7 +2304,7 @@ impl OnGpu {
             // Fuji's upright copy hears presses: a press shakes petals off the branch above the key
             "fuji" if up => Cpu::Bursts { list: Vec::new() },
             "batburst" | "ghostrise" | "domino" | "firework" | "shockwave" | "magnet" | "bloom" | "koi" | "matrix" | "code" | "synthwave" | "ink" | "nebula" | "circuit" | "orbit" | "impasto"
-            | "hollowhill" | "lanternhollow" | "tokyorain" | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => Cpu::Bursts { list: Vec::new() },
+            | "hollowhill" | "lanternhollow" | "tokyorain" | "midnightriver" | "gingerbread" | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => Cpu::Bursts { list: Vec::new() },
             // a look being tried gets the last presses too (`aux[0..3]`), so a press's answer is
             // tried without building
             k if k.starts_with("x-") => Cpu::Bursts { list: Vec::new() },
@@ -2303,7 +2318,7 @@ impl OnGpu {
         // falling leaves and petals settle on the icons' tops, never on a label (a leaf resting on
         // "Song sorter" hid its letters, 2026-10-27)
         layer.icons_only = matches!(cpu, Cpu::Material { .. }) || SETTLE_ON_ICONS.contains(&kind);
-        Some(Self { layer, kind, pressed: None, t: 0.0, placed_for: None, cpu, source, checked: 0.0, up })
+        Some(Self { layer, kind, pressed: None, t: 0.0, placed_for: None, cpu, source, checked: 0.0, remade: 0.0, up })
     }
 }
 
@@ -2312,12 +2327,13 @@ impl Effect for OnGpu {
         self.t = input.t;
         // the card was lost (a sleep, a driver reset): the layer is made again on a new one, its own
         // state anew; until then the scene draws without it (issue #15)
-        if self.layer.is_stale() && (input.t - self.checked).abs() > 2.0 {
-            self.checked = input.t;
+        if self.layer.is_stale() && (input.t - self.remade).abs() > 2.0 {
+            self.remade = input.t;
             let name = if self.up { format!("{}-up", self.kind) } else { self.kind.to_string() };
             if let Some(mut fresh) = Self::new(&name) {
                 fresh.layer.aux = self.layer.aux;
                 fresh.checked = input.t;
+                fresh.remade = input.t;
                 *self = fresh;
                 log::info!("living deck: {name} made again on the graphics card");
             }
@@ -2371,7 +2387,8 @@ impl Effect for OnGpu {
             // the lamp drifts, the stars twinkle; the finish moves only with grain
             "light" | "scene" => true,
             "aurora" | "aquarium" | "lava" | "fire" | "frames" | "holo" | "haunt" | "candle" | "carved" | "slime" | "spectral" => true,
-            "storks" | "goldlight" | "lanterns" | "ukiyo" | "woodland" | "fuji" | "hollowhill" | "lanternhollow" | "tokyorain" | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => true,
+            "storks" | "goldlight" | "lanterns" | "ukiyo" | "woodland" | "fuji" | "hollowhill" | "lanternhollow" | "tokyorain" | "midnightriver" | "gingerbread" | "christmastree" | "frostpane"
+            | "auroraspruce" | "firststar" => true,
             // fog, neon rain and the pool's light move all the time: they fell to the grain's rule
             // below and moved only above the middle amount (neon rain as a screensaver: 4.9 pictures
             // a second on the owner's deck, 2026-10-26)
@@ -2942,6 +2959,11 @@ impl OnGpu {
     }
 }
 
+/// How long a scene runs before it starts anew ([`Canvas::worn`]): six hours, or eighteen while someone is
+/// at the computer all the time (a step of 1/25 s is then still right to a tenth).
+const REST: f32 = 21_600.0;
+const LONGEST: f32 = 65_536.0;
+
 /// A layer at work: its effect, its options and its own clock (its speed runs it faster or slower).
 struct Running {
     effect: Box<dyn Effect>,
@@ -3022,13 +3044,15 @@ const BACKDROP_KINDS: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "midnightriver",
+    "gingerbread",
     "christmastree",
     "frostpane",
     "auroraspruce",
     "firststar",
 ];
 /// The scenes that were made as looks being tried and keep a press for 4 s, as they did there.
-const HELD_PRESS: &[&str] = &["hollowhill", "lanternhollow", "tokyorain", "christmastree", "frostpane", "auroraspruce", "firststar"];
+const HELD_PRESS: &[&str] = &["hollowhill", "lanternhollow", "tokyorain", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
 
 /// Scenes that answer presses (their last presses in `aux[0..3]`) and move all the time.
 const ALWAYS_MOVING: &[&str] = &["matrix", "code", "synthwave", "ink", "nebula", "circuit", "orbit", "impasto"];
@@ -3295,6 +3319,16 @@ impl Canvas {
 
     pub fn busy(&self) -> bool {
         self.busy
+    }
+
+    /// Whether the scene has run so long that it should start anew. The layers' clocks are 32-bit, as the
+    /// shaders take them: after three days a frame's step is off by a quarter, after six the scene runs half
+    /// as fast again in visible jerks, and after twelve a step is lost whole and the picture stands still
+    /// (the owner's deck stood from 2026-12-15 03:27, ten and a half days after its start). Once nobody has
+    /// touched the computer for a while a scene of `REST` seconds is enough, else it goes on to `LONGEST`.
+    pub fn worn(&self, nobody_looks: bool) -> bool {
+        let limit = if nobody_looks { REST } else { LONGEST };
+        self.layers.iter().any(|l| l.t >= limit)
     }
 
     /// Each layer's time (its step and drawing, the GPU's upload and read-back included) since the
@@ -3595,6 +3629,88 @@ mod tests {
         e.under(&input(3.0), &mut panel);
         e.over(&input(3.0), &mut panel);
         assert_ne!(panel, base, "the new layer draws");
+        // a look whose file is watched (a test build's shader folder) looks at the file every 0.7 s: the
+        // owner's deck stood for 16 minutes on 2026-12-16, the look at the file had put the clock of
+        // this back each time
+        let file = std::env::temp_dir().join(format!("hubdeck-watched-{}.wgsl", std::process::id()));
+        std::fs::write(&file, include_str!("shaders/nebula.wgsl")).unwrap();
+        e.source = Some((file.clone(), std::fs::metadata(&file).unwrap().modified().unwrap(), (1, 1)));
+        for frame in 1..=25 {
+            e.step(&input(3.0 + frame as f32 / 24.0));
+        }
+        e.layer.lose_for_test();
+        for frame in 26..=120 {
+            e.step(&input(3.0 + frame as f32 / 24.0));
+        }
+        std::fs::remove_file(&file).ok();
+        assert!(!e.layer.is_stale(), "a watched look is made again too");
+    }
+
+    /// The clock that stopped (2026-12-15): what a step is worth after days, and the scene told to start anew
+    /// long before that.
+    #[test]
+    fn a_scene_starts_anew_before_its_clock_stops() {
+        let fx = super::super::profile::Effects { layers: vec![super::super::profile::Layer { kind: "fog".into(), ..Default::default() }], ..Default::default() };
+        let mut c = Canvas::new(&fx).expect("fog needs no card");
+        let mut step = |from: f32| {
+            c.layers[0].t = from;
+            c.last = std::time::Instant::now() - std::time::Duration::from_millis(40);
+            c.step(&places(), (0.0, 1.0));
+            (c.layers[0].t - from, c.worn(false), c.worn(true))
+        };
+        let frozen = step(1_048_576.0);
+        assert_eq!(frozen.0, 0.0, "after twelve days a 25th of a second is nothing to a 32-bit clock");
+        assert!(frozen.1 && frozen.2);
+        assert!((step(524_288.0).0 - 0.0625).abs() < 1e-6, "after six days it runs half as fast again");
+        // where it starts anew the steps are still right
+        for at in [REST, LONGEST - 1.0] {
+            let (d, seen, quiet) = step(at);
+            assert!((0.036..0.06).contains(&d), "{at}: {d}");
+            assert!(quiet && !seen, "{at}");
+        }
+        assert!(step(LONGEST).1);
+        assert!(!step(3_600.0).2, "an hour is nothing");
+    }
+
+    /// A renewed card (gpu::renew): the layer goes on on a new one at its next step, and nothing holds the
+    /// old one open, so the driver's memory comes back. Alone, the other tests share the card:
+    /// `cargo test -p hubdeck a_renewed_card -- --ignored`
+    #[test]
+    #[ignore]
+    fn a_renewed_card_lets_the_old_one_go() {
+        let keys = places();
+        let mask = vec![0u8; W * H];
+        let input = |t: f32| Inputs {
+            t,
+            dt: 1.0 / 24.0,
+            keys: &keys,
+            down: (0.0, 1.0),
+            tint: [1.0, 1.0, 1.0],
+            strength: 0.6,
+            mask: &mask,
+            speed: 1.0,
+            density: 1.0,
+            icons: &mask,
+            wind: 0.0,
+            light: [240.0, -60.0, 120.0, 1.0],
+            rare: [0.5; 15],
+            moving: false,
+            left: false,
+        };
+        let mut e = OnGpu::new("nebula").expect("nebula");
+        let mut panel = vec![0u8; W * H * 4];
+        e.step(&input(10.0));
+        e.under(&input(10.0), &mut panel);
+        let old = crate::engine::gpu::retire();
+        assert!(old.upgrade().is_some() && e.layer.is_stale());
+        let started = std::time::Instant::now();
+        e.step(&input(13.0));
+        println!("on a new card in {} ms", started.elapsed().as_millis());
+        assert!(!e.layer.is_stale());
+        let mut after = vec![0u8; W * H * 4];
+        e.under(&input(13.0), &mut after);
+        assert!(after.iter().any(|b| *b != 0), "it draws");
+        assert!(old.upgrade().is_none(), "the old card is closed");
     }
 
     /// An upright copy lying down draws what its original draws, frame by frame, a press included
@@ -3986,7 +4102,7 @@ mod tests {
     #[ignore]
     fn frame_cost() {
         use crate::engine::profile::{Layer, Profile};
-        use crate::engine::render::{KEY_QUALITY, Renderer, changed_keys, encode_jpeg, key_slot_jpeg, panel_tiles};
+        use crate::engine::render::{KEY_QUALITY, Renderer, changed_keys, encode_jpeg, encode_panel, key_slot_jpeg, panel_tiles};
         use std::time::Instant;
         let data = std::path::PathBuf::from(std::env::var("APPDATA").unwrap()).join("dev.hubdeck.app");
         crate::engine::images::init(&data);
@@ -4005,6 +4121,8 @@ mod tests {
         let mut c = Canvas::new(&f).expect("an effect");
         let tick = std::time::Duration::from_micros(41_667);
         let (mut t_tiles, mut t_paint, mut t_diff, mut t_keys, mut t_whole, mut n_keys) = (0f64, 0f64, 0f64, 0f64, 0f64, 0usize);
+        // the whole panel as drawn, and as it goes out: plain where the key frames hide it
+        let (mut t_light, mut kb_whole, mut kb_light) = (0f64, 0f64, 0f64);
         let mut old: Option<Vec<u8>> = None;
         let frames = 96;
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
@@ -4032,8 +4150,11 @@ mod tests {
                 }
                 None => {
                     let t = Instant::now();
-                    encode_jpeg(&pm, KEY_QUALITY).unwrap();
+                    kb_whole += encode_jpeg(&pm, KEY_QUALITY).unwrap().len() as f64 / 1024.0;
                     t_whole += ms(t);
+                    let t = Instant::now();
+                    kb_light += encode_panel(&pm, &geometry, KEY_QUALITY).unwrap().len() as f64 / 1024.0;
+                    t_light += ms(t);
                 }
             }
             old = Some(pm.data().to_vec());
@@ -4050,6 +4171,8 @@ mod tests {
             t_whole / (frames - n_keys).max(1) as f64,
             frames - n_keys
         );
+        let whole = (frames - n_keys).max(1) as f64;
+        println!("whole panel: {:.0} KB; as it goes out: {:.0} KB in {:.2} ms", kb_whole / whole, kb_light / whole, t_light / whole);
         // painting split: the tiles alone (no layers)
         let t = Instant::now();
         let tiles = panel_tiles(&looks, 0, &geometry);

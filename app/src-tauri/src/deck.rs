@@ -308,6 +308,8 @@ pub struct Deck {
     paused: Arc<AtomicBool>,
     /// The computer is going to sleep, or has just woken up and USB is settling.
     suspended: Arc<AtomicBool>,
+    /// The session ends (shutdown, restart, sign-out).
+    ending: Arc<AtomicBool>,
     /// True while a hub owns the modules (keys and dial in software mode).
     running: Arc<AtomicBool>,
     hub: Arc<Mutex<Option<Arc<Hub>>>>,
@@ -403,8 +405,20 @@ impl Deck {
         self.paused.load(Ordering::SeqCst)
     }
 
-    /// The computer is about to sleep: release keys and dial before USB goes down. Blocks until
-    /// they are released (Windows gives the callback about two seconds).
+    /// The computer shuts down, restarts or the user signs out: let the deck go with its lights off
+    /// (many boards keep USB powered while they are off, #22). Blocks until it is done.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn end_session(&self) {
+        log::info!("session ends: releasing the deck, lights off");
+        self.ending.store(true, Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
+        // Windows calls an app that takes over 5 s here not responding
+        self.wait_released(Duration::from_secs(3));
+    }
+
+    /// The computer is about to sleep: release keys and dial before USB goes down, and turn the
+    /// lights off (they kept their colour through the whole sleep, #22). Blocks until they are
+    /// released (Windows gives the callback about two seconds).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn suspend(&self) {
         log::info!("system suspend: releasing the deck");
@@ -458,6 +472,14 @@ impl Deck {
         }
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
         hub.modules().into_iter().find(|m| module_key(&m.id) == id)
+    }
+
+    /// What each open module sent by itself or by hand, for the diagnostics: `base 240 (120 in the last
+    /// minute)`.
+    pub fn heard(&self) -> Vec<String> {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let modules = hub.map(|h| h.modules()).unwrap_or_default();
+        modules.iter().map(|m| (m, m.heard())).map(|(m, h)| format!("{} {} ({} in the last minute)", m.kind().name(), h.total, h.minute)).collect()
     }
 
     /// Start the device thread. It lives until [`Deck::stop`]; whenever it lets the hub go, keys
@@ -547,6 +569,9 @@ impl Deck {
             self.running.store(true, Ordering::SeqCst);
             *self.hub.lock().unwrap_or_else(|e| e.into_inner()) = Some(hub.clone());
             self.serve(&app, &hub);
+            if self.suspended.load(Ordering::SeqCst) || self.ending.load(Ordering::SeqCst) {
+                hub.leave_dark();
+            }
             // the last Arc drops here: the hub hands keys and dial back to hardware mode
             self.hub.lock().unwrap_or_else(|e| e.into_inner()).take();
             drop(hub);

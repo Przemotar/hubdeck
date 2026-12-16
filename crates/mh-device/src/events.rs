@@ -1,4 +1,8 @@
+use std::time::Instant;
+
 use mh_protocol::{Input, ModuleKind, Orientation};
+
+use crate::steady::Steady;
 
 /// A module is identified by its kind and USB serial number, which survive a reconnect.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -99,7 +103,7 @@ impl Event {
 #[derive(Default)]
 pub(crate) struct EdgeState {
     keys: [bool; 15],
-    faders: Option<[u8; 5]>,
+    faders: Option<[Steady; 5]>,
     knobs: [bool; 3],
     orientation: Option<Orientation>,
 }
@@ -120,8 +124,15 @@ impl EdgeState {
                 out
             }
             Input::Faders(now) => {
-                let before = self.faders.replace(now);
-                now.iter().enumerate().filter(|(i, v)| before.is_none_or(|b| b[*i] != **v)).map(|(i, v)| Event::Fader { module: module(), index: i as u8, value: *v }).collect()
+                let at = Instant::now();
+                let told = match &mut self.faders {
+                    Some(faders) => std::array::from_fn(|i| faders[i].next(now[i], at)),
+                    first => {
+                        *first = Some(now.map(|v| Steady::new(v, at)));
+                        now.map(Some)
+                    }
+                };
+                (0u8..).zip(told).filter_map(|(index, v)| Some(Event::Fader { module: module(), index, value: v? })).collect()
             }
             Input::Knob { index, delta } => vec![Event::Knob { module: module(), index, delta }],
             Input::KnobPress { index, pressed } => {

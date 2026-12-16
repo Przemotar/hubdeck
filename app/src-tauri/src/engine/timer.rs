@@ -132,6 +132,99 @@ pub fn clock_text(now: chrono::NaiveDateTime, show: &str, hours: &str) -> (Strin
     }
 }
 
+/// The places a clock can show (#25), west to east: the IANA zone and the city on the face.
+pub const ZONES: &[(&str, &str)] = &[
+    ("Pacific/Honolulu", "Honolulu"),
+    ("America/Anchorage", "Anchorage"),
+    ("America/Los_Angeles", "Los Angeles"),
+    ("America/Phoenix", "Phoenix"),
+    ("America/Denver", "Denver"),
+    ("America/Chicago", "Chicago"),
+    ("America/Mexico_City", "Mexico City"),
+    ("America/New_York", "New York"),
+    ("America/Toronto", "Toronto"),
+    ("America/Bogota", "Bogota"),
+    ("America/Halifax", "Halifax"),
+    ("America/Santiago", "Santiago"),
+    ("America/St_Johns", "St. John's"),
+    ("America/Sao_Paulo", "São Paulo"),
+    ("America/Argentina/Buenos_Aires", "Buenos Aires"),
+    ("Etc/UTC", "UTC"),
+    ("Atlantic/Reykjavik", "Reykjavik"),
+    ("Europe/London", "London"),
+    ("Europe/Lisbon", "Lisbon"),
+    ("Europe/Paris", "Paris"),
+    ("Europe/Berlin", "Berlin"),
+    ("Europe/Madrid", "Madrid"),
+    ("Europe/Rome", "Rome"),
+    ("Europe/Warsaw", "Warsaw"),
+    ("Africa/Lagos", "Lagos"),
+    ("Europe/Athens", "Athens"),
+    ("Europe/Kyiv", "Kyiv"),
+    ("Africa/Cairo", "Cairo"),
+    ("Africa/Johannesburg", "Johannesburg"),
+    ("Asia/Jerusalem", "Jerusalem"),
+    ("Europe/Istanbul", "Istanbul"),
+    ("Africa/Nairobi", "Nairobi"),
+    ("Asia/Riyadh", "Riyadh"),
+    ("Asia/Dubai", "Dubai"),
+    ("Asia/Karachi", "Karachi"),
+    ("Asia/Kolkata", "Mumbai / Delhi"),
+    ("Asia/Kathmandu", "Kathmandu"),
+    ("Asia/Dhaka", "Dhaka"),
+    ("Asia/Bangkok", "Bangkok"),
+    ("Asia/Jakarta", "Jakarta"),
+    ("Asia/Shanghai", "Beijing / Shanghai"),
+    ("Asia/Hong_Kong", "Hong Kong"),
+    ("Asia/Singapore", "Singapore"),
+    ("Asia/Manila", "Manila"),
+    ("Australia/Perth", "Perth"),
+    ("Asia/Seoul", "Seoul"),
+    ("Asia/Tokyo", "Tokyo"),
+    ("Australia/Adelaide", "Adelaide"),
+    ("Australia/Brisbane", "Brisbane"),
+    ("Australia/Sydney", "Sydney"),
+    ("Pacific/Auckland", "Auckland"),
+];
+
+/// The city of a zone id, as the face says it ("Mumbai / Delhi" -> "Mumbai").
+fn city(zone: &str) -> &'static str {
+    ZONES.iter().find(|(z, _)| *z == zone).map_or("", |(_, name)| name.split(" / ").next().unwrap_or(name))
+}
+
+/// The time now in `zone`; None for the computer's own time ("" or a zone this version does not know).
+fn in_zone(zone: &str, now: chrono::DateTime<chrono::Utc>) -> Option<chrono::NaiveDateTime> {
+    zone.parse::<chrono_tz::Tz>().ok().map(|tz| now.with_timezone(&tz).naive_local())
+}
+
+/// What fits on a key's second line; longer text ends in "…", and on the first try that was the hour
+/// ("New York -1 16…").
+const LINE: usize = 14;
+
+/// `text`, with `+1` when it is already tomorrow there (`-1`: still yesterday) if the line has room for it.
+fn with_day(text: String, there: chrono::NaiveDateTime, here: chrono::NaiveDateTime) -> String {
+    match (there.date() - here.date()).num_days() {
+        d if d != 0 && text.chars().count() + 3 <= LINE => format!("{text} {d:+}"),
+        _ => text,
+    }
+}
+
+/// A clock face that may show another place (`zone`) and a second one under it (`zone2`); either may be
+/// "" = none. `local` is the computer's own time.
+pub fn world_clock(now: chrono::DateTime<chrono::Utc>, local: chrono::NaiveDateTime, show: &str, hours: &str, zone: &str, zone2: &str) -> (String, Option<String>) {
+    let there = in_zone(zone, now);
+    let (main, line) = clock_text(there.unwrap_or(local), show, hours);
+    // the second place takes the second line; the first one's city then has no room
+    if let Some(other) = in_zone(zone2, now) {
+        return (main, Some(with_day(format!("{} {}", clock_text(other, "time", hours).0, city(zone2)), other, there.unwrap_or(local))));
+    }
+    match there {
+        Some(t) if show == "timeDate" || show == "seconds" => (main, Some(format!("{} · {}", city(zone), t.format("%a %-d")))),
+        Some(t) if !matches!(show, "date" | "week") => (main, Some(with_day(city(zone).to_string(), t, local))),
+        _ => (main, line),
+    }
+}
+
 /// A pomodoro on one control (owner's pick P1, 2026-10-14): focus, a short break, again; after
 /// `rounds` focus sessions a long break. A phase that ends rings and waits for a press.
 #[derive(Debug, Clone, PartialEq)]
@@ -285,6 +378,43 @@ pub fn ring() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clock_shows_other_places() {
+        use chrono::TimeZone;
+        let utc = |m, d, h, min| chrono::Utc.with_ymd_and_hms(2026, m, d, h, min, 0).unwrap();
+        // a December evening in Warsaw
+        let now = utc(12, 15, 20, 5);
+        let local = in_zone("Europe/Warsaw", now).unwrap();
+        let face = |show, hours, zone, zone2| world_clock(now, local, show, hours, zone, zone2);
+        assert_eq!(face("time", "24", "", ""), ("21:05".into(), None), "as before without a zone");
+        assert_eq!(face("timeDate", "24", "", "").1.as_deref(), Some("Tue 15 Dec"));
+        assert_eq!(face("time", "24", "America/New_York", ""), ("15:05".into(), Some("New York".into())));
+        assert_eq!(face("time", "12", "Asia/Kolkata", ""), ("1:35AM".into(), Some("Mumbai +1".into())), "half an hour off, and tomorrow");
+        assert_eq!(face("timeDate", "24", "Asia/Tokyo", ""), ("05:05".into(), Some("Tokyo · Wed 16".into())));
+        // two places on one key
+        assert_eq!(face("time", "24", "", "Asia/Tokyo"), ("21:05".into(), Some("05:05 Tokyo +1".into())));
+        assert_eq!(face("time", "24", "America/New_York", "Europe/London"), ("15:05".into(), Some("20:05 London".into())));
+        // the hour is never what a narrow key cuts off: it comes first, the day's mark only where it fits
+        assert_eq!(face("time", "24", "Asia/Tokyo", "America/New_York").1.as_deref(), Some("15:05 New York"));
+        assert_eq!(face("time", "24", "", "America/Argentina/Buenos_Aires").1.as_deref(), Some("17:05 Buenos Aires"));
+        // a date or the week stays what it says, there
+        assert_eq!(face("date", "24", "Asia/Tokyo", "").0, "Wed 16");
+        // summer time: New York is 5 h behind London in winter, 4 h in the weeks between their changes
+        let march = utc(3, 20, 12, 0);
+        assert_eq!(world_clock(march, local, "time", "24", "America/New_York", "").0, "08:00");
+        // a zone from a newer version's profile: the computer's own time, never a wrong one
+        assert_eq!(face("time", "24", "Mars/Olympus", ""), ("21:05".into(), None));
+    }
+
+    #[test]
+    fn every_zone_offered_is_known_and_named_once() {
+        let mut names = std::collections::HashSet::new();
+        for (zone, name) in ZONES {
+            assert!(in_zone(zone, chrono::Utc::now()).is_some(), "{zone}");
+            assert!(names.insert(*name), "{name} twice");
+        }
+    }
 
     #[test]
     fn a_pomodoro_goes_focus_break_and_a_long_break_after_its_rounds() {

@@ -50,11 +50,14 @@ pub fn image_names(profile: &Profile) -> BTreeSet<String> {
     if let Some(PanelContent::Picture { image }) = &profile.panel {
         names.insert(image.clone());
     }
+    if let Some(image) = profile.saver.as_ref().and_then(|s| super::saver::picture(&s.effect)) {
+        names.insert(image.to_string());
+    }
     names
 }
 
 /// Picture names HubDeck makes: letters, digits and one dot; never a path.
-fn safe_name(name: &str) -> bool {
+pub(super) fn safe_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_') && !name.starts_with('.') && name.contains('.')
 }
 
@@ -143,6 +146,13 @@ pub fn unpack(bytes: &[u8], store: &mut dyn FnMut(&[u8], &str) -> Option<String>
         match renamed.get(image).cloned().flatten() {
             Some(new) => profile.panel = Some(PanelContent::Picture { image: new }),
             None => profile.panel = None,
+        }
+    }
+    // its own screensaver's picture; one that did not come along: the screensaver all profiles share
+    if let Some(image) = profile.saver.as_ref().and_then(|s| super::saver::picture(&s.effect)).map(str::to_string) {
+        match (renamed.get(&image).cloned().flatten(), &mut profile.saver) {
+            (Some(new), Some(saver)) => saver.effect = format!("picture:{new}"),
+            _ => profile.saver = None,
         }
     }
     Ok(profile)
@@ -379,19 +389,20 @@ mod tests {
         p.controls.insert("pg1/keys.3:hold".into(), key(Some("cccc.jpg"), None));
         p.controls.insert("keys.1".into(), key(None, None));
         p.panel = Some(PanelContent::Picture { image: "dddd.webp".into() });
+        p.saver = serde_json::from_value(serde_json::json!({ "effect": "picture:eeee.gif" })).unwrap();
         p
     }
 
     #[test]
     fn finds_every_picture() {
         let names: Vec<_> = image_names(&profile()).into_iter().collect();
-        assert_eq!(names, ["aaaa.png", "bbbb.gif", "cccc.jpg", "dddd.webp"]);
+        assert_eq!(names, ["aaaa.png", "bbbb.gif", "cccc.jpg", "dddd.webp", "eeee.gif"]);
     }
 
     #[test]
     fn round_trip_keeps_profile_and_pictures() {
         let p = profile();
-        let files: HashMap<&str, Vec<u8>> = [("aaaa.png", vec![1, 2, 3]), ("bbbb.gif", vec![4]), ("cccc.jpg", vec![5, 6]), ("dddd.webp", vec![7])].into_iter().collect();
+        let files: HashMap<&str, Vec<u8>> = [("aaaa.png", vec![1, 2, 3]), ("bbbb.gif", vec![4]), ("cccc.jpg", vec![5, 6]), ("dddd.webp", vec![7]), ("eeee.gif", vec![8])].into_iter().collect();
         let bytes = pack(&p, &mut |n| files.get(n).cloned()).unwrap();
         assert!(is_package(&bytes));
         let mut stored: Vec<(Vec<u8>, String)> = Vec::new();
@@ -400,7 +411,7 @@ mod tests {
             Some(format!("new{}.{ext}", stored.len()))
         })
         .unwrap();
-        assert_eq!(stored.len(), 4);
+        assert_eq!(stored.len(), 5);
         // each picture came back with its bytes, under the name the store gave it
         for binding in back.controls.values() {
             for l in [Some(&binding.look), binding.look_on.as_ref()].into_iter().flatten() {
@@ -416,6 +427,7 @@ mod tests {
         assert_eq!(back.controls.len(), 3);
         assert!(back.controls["keys.1"].look.image.is_none());
         assert!(matches!(&back.panel, Some(PanelContent::Picture { image }) if image.starts_with("new")));
+        assert!(back.saver.as_ref().is_some_and(|s| s.effect.starts_with("picture:new") && s.effect.ends_with(".gif")));
     }
 
     #[test]

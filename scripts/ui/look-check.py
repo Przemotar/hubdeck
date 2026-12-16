@@ -37,7 +37,12 @@ KW, KH, DX, DY, W, H = 79, 75, 100, 99, 480, 272
 
 def binary() -> pathlib.Path:
     # Windows: the .exe; Linux and macOS: the executable without an extension (a cloud session, 2026-10-29)
-    found = sorted([f for f in glob.glob(str(ROOT / "target" / "release" / "deps" / "hubdeck_lib-*"))
+    # a copy made for a long run of makers: Windows locks a running exe, so a rebuild beside them would fail
+    if os.environ.get("HUBDECK_RENDERER"):
+        return pathlib.Path(os.environ["HUBDECK_RENDERER"])
+    # cargo 1.100 puts it under build/<package>/<hash>/out, older ones under deps
+    built = [g for part in ("deps", "build/hubdeck/*/out") for g in glob.glob(str(ROOT / "target" / "release" / part / "hubdeck_lib-*"))]
+    found = sorted([f for f in built
                     if f.endswith(".exe") or (os.name != "nt" and "." not in os.path.basename(f) and os.access(f, os.X_OK))],
                    key=os.path.getmtime)
     if not found:

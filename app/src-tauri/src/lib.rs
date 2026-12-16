@@ -354,6 +354,19 @@ pub fn run() {
             }
             deck.spawn(app.handle().clone());
             system::watch_power(deck);
+            // Windows ends the process at a shutdown without `RunEvent::Exit`
+            #[cfg(windows)]
+            {
+                let handle = app.handle().clone();
+                system::at_session_end(move || {
+                    handle.state::<Deck>().end_session();
+                    deck::mark_released(&handle);
+                    engine::usage::flush();
+                    engine::presses::flush();
+                    guard::leaving();
+                    log::info!("HubDeck stopped with the session");
+                });
+            }
             tray::create(app.handle())?;
             update::check_at_start(app.handle());
             // started by a double click on a plugin file

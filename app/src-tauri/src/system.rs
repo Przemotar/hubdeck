@@ -9,6 +9,14 @@ pub fn watch_power(deck: Deck) {
     platform::watch_power(deck);
 }
 
+/// Call `then` once when the session ends (shutdown, restart, sign-out), before Windows closes the app.
+#[cfg(windows)]
+pub fn at_session_end(then: impl FnOnce() + Send + 'static) {
+    if platform::session_window(Box::new(then)).is_none() {
+        log::warn!("the end of the session is not noticed; the deck keeps its lights at shutdown");
+    }
+}
+
 /// Restart the USB device of every attached module of `kind` (Windows: `pnputil /restart-device`,
 /// elevated, so the user sees a UAC prompt). Blocks until it is done; call from a blocking thread.
 pub fn restart_module(kind: mh_protocol::ModuleKind) -> Result<(), String> {
@@ -31,11 +39,14 @@ mod platform {
     use std::ffi::c_void;
 
     use base64::Engine as _;
-    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::Power::{DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, PowerRegisterSuspendResumeNotification};
     use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
     use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
-    use windows::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, SW_HIDE, SW_SHOWNORMAL};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DEVICE_NOTIFY_CALLBACK, DefWindowProcW, DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
+        RegisterClassW, SW_HIDE, SW_SHOWNORMAL, SetWindowLongPtrW, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    };
     use windows::core::{HSTRING, PCWSTR, w};
 
     use crate::deck::Deck;
@@ -61,6 +72,57 @@ mod platform {
         if err != ERROR_SUCCESS {
             log::warn!("sleep/resume notifications unavailable ({err:?}); the deck is not released before sleep");
         }
+    }
+
+    type AtEnd = std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>;
+
+    unsafe extern "system" fn session_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match msg {
+            WM_QUERYENDSESSION => LRESULT(1),
+            WM_ENDSESSION => {
+                // wparam 0: another app stopped the shutdown
+                if wparam.0 != 0 {
+                    // SAFETY: the pointer set right after the window was made; it is never freed.
+                    let then = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const AtEnd).as_ref() };
+                    if let Some(then) = then.and_then(|t| t.lock().unwrap_or_else(|e| e.into_inner()).take()) {
+                        then();
+                    }
+                }
+                LRESULT(0)
+            }
+            // SAFETY: the window's own message, passed on as it came.
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    /// A window nobody sees on a thread of its own: Windows tells only top-level windows that the session
+    /// ends, and HubDeck's window is freed while it sits in the tray. Returns its handle.
+    pub fn session_window(then: Box<dyn FnOnce() + Send>) -> Option<isize> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let run = move || {
+            // SAFETY: plain Win32 calls; the class name and procedure live as long as the process, and
+            // the callback is leaked for the window's life.
+            unsafe {
+                let class = w!("HubDeckSession");
+                RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(session_proc), lpszClassName: class, ..Default::default() });
+                let hwnd = match CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("HubDeck"), WS_OVERLAPPED, 0, 0, 0, 0, None, None, None, None) {
+                    Ok(hwnd) => hwnd,
+                    Err(e) => {
+                        log::warn!("session window: {e}");
+                        return;
+                    }
+                };
+                let then: &'static AtEnd = Box::leak(Box::new(std::sync::Mutex::new(Some(then))));
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, then as *const AtEnd as isize);
+                let _ = tx.send(hwnd.0 as isize);
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    DispatchMessageW(&msg);
+                }
+            }
+        };
+        std::thread::Builder::new().name("session-end".into()).spawn(run).ok()?;
+        rx.recv().ok()
     }
 
     pub fn shell_open(target: &str) -> Result<(), String> {
@@ -163,6 +225,32 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
+    /// The messages Windows sends at a shutdown, sent to our window alone: the work runs once, and only
+    /// when the session really ends.
+    #[cfg(windows)]
+    #[test]
+    fn the_end_of_the_session_is_noticed_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, SendMessageW, WM_ENDSESSION, WM_QUERYENDSESSION};
+        let ran = Arc::new(AtomicU32::new(0));
+        let count = ran.clone();
+        let window = super::platform::session_window(Box::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }))
+        .expect("a window");
+        let hwnd = HWND(window as *mut _);
+        let send = |msg, ending: usize| unsafe { SendMessageW(hwnd, msg, Some(WPARAM(ending)), Some(LPARAM(0))).0 };
+        assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+        assert_eq!(send(WM_QUERYENDSESSION, 0), 1, "never holds a shutdown up");
+        send(WM_ENDSESSION, 0);
+        assert_eq!(ran.load(Ordering::SeqCst), 0, "the shutdown was cancelled");
+        send(WM_ENDSESSION, 1);
+        send(WM_ENDSESSION, 1);
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn unknown_program_says_what_was_not_found() {
         let e = super::shell_open("hubdeck-no-such-program-42").unwrap_err();

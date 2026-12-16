@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type R
 import "../deck.css";
 import { controlKey, type ControlRef, type LiveState, type ModuleInfo, type ModuleKind } from "../deck";
 import { FADER_COLORS, KNOB_COLORS } from "../identify";
-import { api, themeTitle, controlId, FX_TINT, fxName, layersOf, WEBKIT_WINDOW, SAVER_SCENES, SAVER_FROM_LOOK, saverPreset, saverOf, useLightSettings, useScreens, useDialFrame, useKeysFrame, useLeds, useLiveLooks, usePreview, useSaverShown, type Binding, type LedsShown, type LedView, type Look, type Profile } from "../engine";
+import { api, themeTitle, controlId, FX_TINT, fxName, layersOf, WEBKIT_WINDOW, SAVER_SCENES, SAVER_FROM_LOOK, saverPicture, saverPreset, saverOf, useLightSettings, useScreens, useDialFrame, useKeysFrame, useLeds, useLiveLooks, usePreview, useSaverShown, type Binding, type LedsShown, type LedView, type Look, type Profile } from "../engine";
 import { localizeError, t, useLanguage, type Key } from "../i18n";
 import { clampToGrid, detachedKinds, detachedModule, FOOTPRINT, GRID_COLS, GRID_ROWS, keysOfKind, MODULE_KINDS, ownedKey, placeModules, placementKey, rotatedSize, type Placed, type Placement, type Rotation } from "../layout";
 
@@ -1240,7 +1240,7 @@ function LedStrip({ live, profile, leds, edge, placed, selected, onSelect, onEdg
   if (onSaver) {
     const tint = SAVER_SCENES.find((s) => s.id === saver.effect)?.color || "#c4b5fd";
     const preset = saverPreset(saver.effect);
-    const name = !saver.effect ? t("deck.off") : saver.effect === SAVER_FROM_LOOK ? t("saver.fromLook") : preset ? themeTitle(preset) : SAVER_SCENES.some((s) => s.id === saver.effect) ? t(`saver.scene.${saver.effect}` as Key) : t("saver.scene.aurora");
+    const name = !saver.effect ? t("deck.off") : saver.effect === SAVER_FROM_LOOK ? t("saver.fromLook") : saverPicture(saver.effect) ? t("saver.picture") : preset ? themeTitle(preset) : SAVER_SCENES.some((s) => s.id === saver.effect) ? t(`saver.scene.${saver.effect}` as Key) : t("saver.scene.aurora");
     chips.push(
       <button key="saver" data-guide="saver" className="dk-chip" onClick={onSaver} title={t("deck.saverOpen")}>
         <i style={{ background: saver.effect ? tint : "var(--tx3, #6c6b7b)", color: saver.effect ? tint : "transparent" }} />

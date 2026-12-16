@@ -61,10 +61,17 @@ try {
   const SAMPLE = ["play", "music", "star", "heart", "mic", "camera", "folder", "globe", "mail", "moon", "sun", "zap", "rocket", "gamepad-2", "headphones"];
   const sample = { ...controls };
   SAMPLE.forEach((icon, i) => (sample[`keys.${i}`] = { action: "core.media", params: {}, look: { icon, bg: "#1b1a20", fg: "#e6e4ee", iconColor: "#d9d6ea" } }));
+  const save = (effects, keys) => win.evaluate((profile) => window.__TAURI_INTERNALS__.invoke("profile_save", { profile }), { ...base, controls: keys, effects });
   for (const it of ITEMS) {
+    // a still, empty deck first: the item is on when the picture changes. A new scene's program can take
+    // seconds to compile, and three seconds later the pictures still showed the look before it (2026-12-15)
+    await save(undefined, controls);
+    await sleep(2000);
+    const plain = (await api("deck/keys"))?.jpeg;
     // a key style (film, glitch, neon, glass, pumpkin) is worn by every sample key, with its motion
     const keys = it.skin ? Object.fromEntries(Object.entries(sample).map(([id, b]) => [id, id.startsWith("keys.") ? { ...b, look: { ...b.look, skin: it.skin, motion: it.motion } } : b])) : it.icons ? sample : controls;
-    await win.evaluate((profile) => window.__TAURI_INTERNALS__.invoke("profile_save", { profile }), { ...base, controls: keys, effects: it.layers.length ? { layers: it.layers, theme: it.theme } : undefined });
+    await save(it.layers.length ? { layers: it.layers, theme: it.theme } : undefined, keys);
+    for (let i = 0; i < 60 && (await api("deck/keys"))?.jpeg === plain; i++) await sleep(500);
     await sleep(3000);
     const to = path.join(out, it.id);
     fs.rmSync(to, { recursive: true, force: true });

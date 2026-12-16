@@ -6,6 +6,8 @@ import { controlId, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, 
 import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
 import type { ModuleInfo } from "./deck";
+import { installedMatches } from "./installed";
+import { pageSources } from "./pages";
 
 const mod = (kind: ModuleInfo["kind"], slot: string | null): ModuleInfo => ({ id: `${kind}:x`, kind, serial: "x", firmware: null, slot });
 
@@ -264,6 +266,13 @@ describe("seasons (owner, 2026-11-27: out of season a preset folds, it does not 
     expect(outOfSeason("poland-autumn", new Date(2027, 8, 1))).toBe(false);
     expect(outOfSeason("christmas-first-star", new Date(2026, 11, 1))).toBe(false);
     expect(outOfSeason("winter-aurora", nov27)).toBe(true);
+    // Christmas to Jan 6, New Year's Eve from Dec 27 to Jan 2
+    expect(outOfSeason("christmas-gingerbread", nov27)).toBe(true);
+    expect(outOfSeason("christmas-gingerbread", new Date(2027, 0, 6))).toBe(false);
+    expect(outOfSeason("newyear-midnight", new Date(2026, 11, 26))).toBe(true);
+    expect(outOfSeason("newyear-midnight", new Date(2026, 11, 27))).toBe(false);
+    expect(outOfSeason("newyear-midnight", new Date(2027, 0, 2))).toBe(false);
+    expect(outOfSeason("newyear-midnight", new Date(2027, 0, 3))).toBe(true);
   });
   it("puts the presets in their season first, the rest in their order (owner, 2026-11-28)", () => {
     const list = ["japan-tokyo-rain", "matrix-rain", "christmas-first-star", "winter-aurora", "halloween-hill"].map((id) => ({ id }));
@@ -274,5 +283,32 @@ describe("seasons (owner, 2026-11-27: out of season a preset folds, it does not 
   it("says a season's dates in the window's language", () => {
     expect(seasonDates("halloween", "en")).toBe("Oct 1 – Nov 5");
     expect(seasonDates("christmas", "pl")).toMatch(/^1 gru – 6 sty$/);
+  });
+});
+
+describe("the lists of installed apps (#28: they ended at H)", () => {
+  const apps = Array.from({ length: 400 }, (_, i) => ({ name: `${String.fromCharCode(65 + Math.floor((i * 26) / 400))} app ${i}`, target: `C:/a${i}.exe`, exe: `C:/a${i}.exe`, source: "startMenu" }));
+  it("show every app, to the last letter", () => {
+    const shown = installedMatches(apps, "");
+    expect(shown).toHaveLength(400);
+    expect(shown[399].name).toMatch(/^Z/);
+  });
+  it("narrow by the search and leave out the apps listed above them", () => {
+    const z = installedMatches(apps, "  z APP ");
+    expect(z.length > 0 && z.every((i) => i.name.startsWith("Z"))).toBe(true);
+    expect(installedMatches(apps, "", (i) => i.name.startsWith("A")).some((i) => i.name.startsWith("A"))).toBe(false);
+    expect(installedMatches(null, "")).toEqual([]);
+  });
+});
+
+describe("a new page copied from another (#20)", () => {
+  it("offers the pages that have keys, the main one called like its profile", () => {
+    const b = { action: "core.launch", params: {}, look: {} };
+    const p = { id: "d", name: "Everyday desk", version: 1, apps: [], pages: [{ id: "t", name: "Tools" }, { id: "e", name: "Empty" }], controls: { "keys.0": b, dial: b, "t/keys.3:hold": b } } as unknown as Parameters<typeof pageSources>[0];
+    expect(pageSources(p).map((s) => [s.key, s.page, s.name])).toEqual([
+      ["d/", null, "Everyday desk"],
+      ["d/t", "t", "Tools"],
+    ]);
+    expect(pageSources({ ...p, controls: { dial: b } } as unknown as typeof p)).toEqual([]);
   });
 });

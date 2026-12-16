@@ -46,6 +46,8 @@ tauri-plugin-autostart = "2"
 tauri-plugin-log = "2"
 base64 = "0.22"
 chrono = "0.4.40"
+# the clock's other time zones (#25): the IANA database, so summer time is right everywhere
+chrono-tz = { version = "0.10", default-features = false }
 iana-time-zone = "0.1.65"
 sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
 nvml-wrapper = "0.13.0"

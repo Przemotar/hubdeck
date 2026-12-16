@@ -102,6 +102,11 @@ fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect()
 }
 
+/// A clock's places: `none` first (the computer's own time, or no second one).
+fn zones(none: &str) -> ParamKind {
+    ParamKind::Select { options: std::iter::once((String::new(), none.to_string())).chain(super::timer::ZONES.iter().map(|(zone, city)| (zone.to_string(), city.to_string()))).collect() }
+}
+
 pub fn catalog() -> Vec<ActionDef> {
     use InputKind::*;
     vec![
@@ -1022,7 +1027,7 @@ pub fn catalog() -> Vec<ActionDef> {
             id: CLOCK,
             name: "Clock",
             group: "HubDeck",
-            description: "Shows the time, the date or both on a key or the dial. Turning flips through time and date, seconds, the date and the week; a press can run a stopwatch.",
+            description: "Shows the time, the date or both on a key or the dial, here or in another time zone, or two places at once. Turning flips through time and date, seconds, the date and the week; a press can run a stopwatch.",
             inputs: vec![Press, Turn],
             params: vec![
                 p(
@@ -1032,6 +1037,8 @@ pub fn catalog() -> Vec<ActionDef> {
                     json!("time"),
                 ),
                 p("hours", "Hours", ParamKind::Select { options: options(&[("24", "24-hour"), ("12", "12-hour")]) }, json!("24")),
+                p("zone", "Time zone", zones("This computer's"), json!("")),
+                ParamDef { help: Some("A second place's time on the line under the first."), ..p("zone2", "Also show", zones("Nothing"), json!("")) },
                 p(
                     "press",
                     "A press",

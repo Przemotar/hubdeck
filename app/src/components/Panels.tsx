@@ -2,7 +2,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { askInWindow, confirmed, open, save, told } from "../confirm";
 import { invoke } from "@tauri-apps/api/core";
 import type { ControlRef, LiveState, ModuleKind } from "../deck";
-import { api, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
+import { pageSources } from "../pages";
+import { api, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPicture, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
 import { AssistantPanel, refreshNudge, useNudge, useSetUp } from "./Assistant";
@@ -1560,6 +1561,8 @@ export const FX_ORDER: FxKind[] = [
   "hollowhill",
   "lanternhollow",
   "tokyorain",
+  "midnightriver",
+  "gingerbread",
   "christmastree",
   "frostpane",
   "auroraspruce",
@@ -1706,6 +1709,8 @@ export const FX_COST: Record<FxKind, { ms: number; moves: boolean }> = withUprig
   hollowhill: { ms: 1.9, moves: true },
   lanternhollow: { ms: 1.9, moves: true },
   tokyorain: { ms: 1.9, moves: true },
+  midnightriver: { ms: 2.0, moves: true },
+  gingerbread: { ms: 3.7, moves: true },
   christmastree: { ms: 2.6, moves: true },
   frostpane: { ms: 3.0, moves: true },
   auroraspruce: { ms: 2.6, moves: true },
@@ -1792,6 +1797,20 @@ export function FrameCostView({ cost }: { cost: FrameCost | null }) {
 /** Presets that make no screensaver: the spectrum follows what plays, and nothing plays while you are away. */
 const SAVER_NOT_PRESETS = ["music-spectrum", "music-spectrum-up"];
 
+/** The user's own screensaver picture on its tile; a plus until one is picked. */
+function SaverPictureThumb({ name }: { name: string | null }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setSrc(null);
+    if (name) api.imageThumb(name).then((s) => live && setSrc(s), () => {});
+    return () => {
+      live = false;
+    };
+  }, [name]);
+  return <span className="dl-thumb saver-own">{src ? <img src={src} alt="" /> : <Icon name={name ? "image" : "plus"} />}</span>;
+}
+
 export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () => void }) {
   useLanguage();
   const profile = view.profile;
@@ -1827,9 +1846,17 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
     else commitShared({ ...shared, saver: effect, saverAfterMinutes: afterMinutes, saverLayers: layers });
   };
   const own = (on: boolean) => commitProfile({ ...draft, saver: on ? { effect: now.effect, afterMinutes: now.afterMinutes, layers: nowLayers } : undefined });
-  const name = (id: string) => (id === SAVER_FROM_LOOK ? t("saver.fromLook") : saverPreset(id) ? themeTitle(saverPreset(id)!) : t(`saver.scene.${id}` as Key));
+  const name = (id: string) => (id === SAVER_FROM_LOOK ? t("saver.fromLook") : saverPicture(id) ? t("saver.picture") : saverPreset(id) ? themeTitle(saverPreset(id)!) : t(`saver.scene.${id}` as Key));
   const saverPresets = THEMES.filter((th) => !PRESETS_HIDDEN.has(th.id) && !SAVER_NOT_PRESETS.includes(th.id) && layersOf({ layers: th.layers }).length);
   const seasonal = [...SAVER_SCENES.filter((sc) => !sc.hidden && outOfSeason(sc.id)).map((sc) => sc.id), ...saverPresets.filter((th) => outOfSeason(th.id)).map((th) => `preset:${th.id}`)];
+  // the user's own picture: the tile asks for a file; picked already, a click shows it and a button changes it
+  const picture = saverPicture(now.effect);
+  const ownPicture = () =>
+    pickImage().then((image) => {
+      if (!image) return;
+      pick(`picture:${image}`);
+      return api.saverTry(`picture:${image}`);
+    }).catch((e) => setMessage(localizeError(String(e))));
   // the profile's own look from Deck look, as its thumbnail
   const lookTheme = draft.effects?.theme ?? null;
   // a moving thumbnail as the deck shows it, as the presets have (owner, 2026-10-30); scripts/ui/look-loops.mjs makes them as `saver-<id>`
@@ -1896,7 +1923,19 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
             {/* "off" first (owner, 2026-10-30) */}
             {tile("")}
             {SAVER_SCENES.filter((sc) => !sc.hidden && !outOfSeason(sc.id)).map((sc) => tile(sc.id, sc.color || undefined))}
+            <button role="radio" aria-checked={!!picture} className={`dl-tile${picture ? " is-sel" : ""}`} title={t("saver.pictureHelp")} onClick={() => (picture ? void api.saverTry(now.effect).catch((e) => setMessage(String(e))) : void ownPicture())}>
+              <SaverPictureThumb name={picture} />
+              <span className="dl-row">
+                <span className="dl-name">{t("saver.picture")}</span>
+              </span>
+            </button>
           </div>
+          {picture && (
+            <button className="tool align-start" onClick={() => void ownPicture()}>
+              <Icon name="image" />
+              {t("look.changePicture")}
+            </button>
+          )}
         </div>
         {/* the presets too, without their answer to presses, since a press wakes the deck (owner,
             2026-10-30) */}
@@ -2966,11 +3005,35 @@ export function ShareArrangement({ live, saved }: { live: LiveState; saved: Reco
 }
 
 /** Key pages of the active profile: the deck shows the selected one. */
+/** A page a new one can be copied from; `name` is what the copy is called. */
+type PageSource = { key: string; profile: string; page: string | null; name: string };
+
+/** Every profile's pages that have keys, the shown profile first; read while `open` (a new page is named). */
+function usePageSources(view: EngineView, open: boolean) {
+  const [sources, setSources] = useState<{ profile: string; name: string; pages: PageSource[] }[]>([]);
+  const shown = view.profile?.id;
+  const list = (view.state?.profiles ?? []).filter((p) => !p.draft);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const sorted = [...list].sort((a, b) => Number(b.id === shown) - Number(a.id === shown));
+    Promise.all(sorted.map((s) => api.profile(s.id).catch(() => null))).then((all) => {
+      if (live) setSources(all.filter((p) => p !== null).map((p) => ({ profile: p.id, name: p.name, pages: pageSources(p) })).filter((s) => s.pages.length));
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, shown, list.map((p) => p.id).join()]);
+  return sources;
+}
+
 export function PageBar({ view }: { view: EngineView }) {
   useLanguage();
   const profile = view.profile;
   const current = view.state?.page ?? null;
-  const [naming, setNaming] = useState<{ id: string | null; name: string } | null>(null);
+  const [naming, setNaming] = useState<{ id: string | null; name: string; from?: PageSource } | null>(null);
+  const sources = usePageSources(view, naming?.id === null);
   if (!profile) return null;
   const pages = profile.pages ?? [];
   const currentPage = pages.find((p) => p.id === current);
@@ -2981,7 +3044,7 @@ export function PageBar({ view }: { view: EngineView }) {
     setNaming(null);
     if (!name) return;
     if (editing.id) api.renamePage(profile.id, editing.id, name).catch((e) => console.error(e));
-    else api.createPage(profile.id, name).then((p) => api.setPage(p.id)).catch((e) => console.error(e));
+    else api.createPage(profile.id, name, editing.from ?? null).then((p) => api.setPage(p.id)).catch((e) => told(t("pages.copyFailed"), localizeError(String(e))));
   };
   return (
     <nav
@@ -2992,8 +3055,11 @@ export function PageBar({ view }: { view: EngineView }) {
         if (e.deltaY) e.currentTarget.scrollLeft += e.deltaY;
       }}
     >
-      <span className="label">{t("pages.keys")}</span>
-      <span className="seg">
+      {/* a new page being named takes the whole bar: beside the tabs its list and button had no room */}
+      <span className="label" hidden={naming?.id === null}>
+        {t("pages.keys")}
+      </span>
+      <span className="seg" hidden={naming?.id === null}>
         <button className={`tab${current === null ? " is-active" : ""}`} onClick={() => api.setPage(null)}>
           {t("pages.main")}
         </button>
@@ -3004,8 +3070,44 @@ export function PageBar({ view }: { view: EngineView }) {
         ))}
       </span>
       {naming ? (
-        <form onSubmit={(e) => (e.preventDefault(), submit())}>
-          <input className="input tab-input" autoFocus placeholder={t("pages.name")} value={naming.name} onChange={(e) => setNaming({ ...naming, name: e.target.value })} onBlur={submit} />
+        <form
+          className="row page-new"
+          onSubmit={(e) => (e.preventDefault(), submit())}
+          // leaving the name for the list beside it is not the end of naming
+          onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && submit()}
+          onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), e.stopPropagation(), setNaming(null))}
+        >
+          <input className="input tab-input" autoFocus placeholder={t("pages.name")} value={naming.name} onChange={(e) => setNaming({ ...naming, name: e.target.value })} />
+          {naming.id === null && sources.length > 0 && (
+            <select
+              className="input page-from"
+              aria-label={t("pages.from")}
+              title={t("pages.fromHelp")}
+              value={naming.from ? `${naming.from.profile}/${naming.from.page ?? ""}` : ""}
+              onChange={(e) => {
+                const from = sources.flatMap((s) => s.pages).find((p) => p.key === e.target.value);
+                // the copied page's name, unless one was typed
+                const typed = naming.name.trim() && naming.name !== naming.from?.name;
+                setNaming({ ...naming, from, name: typed ? naming.name : (from?.name ?? "") });
+              }}
+            >
+              <option value="">{t("pages.fromEmpty")}</option>
+              {sources.map((s) => (
+                <optgroup key={s.profile} label={s.name}>
+                  {s.pages.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {t("pages.fromOne", { page: p.page === null ? t("pages.main") : p.name, profile: s.name })}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          )}
+          {naming.id === null && (
+            <button className="tool small" type="submit" disabled={!naming.name.trim()}>
+              {t("pages.create")}
+            </button>
+          )}
         </form>
       ) : (
         <button className="tab icon-only" aria-label={t("pages.new")} title={t("pages.newHelp")} onClick={() => setNaming({ id: null, name: "" })}>

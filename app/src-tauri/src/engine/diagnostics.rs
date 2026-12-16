@@ -66,7 +66,7 @@ pub fn settings_view(v: &serde_json::Value) -> serde_json::Value {
 /// A short version for the bug form on GitHub (owner's pick 2a, 2026-10-16): version, system,
 /// modules and the last warnings and errors, scrubbed like the file, short enough for the form's
 /// address; the person sees it in the form and can change it before sending.
-pub fn brief(log_file: &Path, version: &str, deck: &DeckSnapshot) -> String {
+pub fn brief(log_file: &Path, version: &str, deck: &DeckSnapshot, heard: &[String]) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "HubDeck {version}, {} ({}, {})", sysinfo::System::long_os_version().unwrap_or_default(), std::env::consts::OS, std::env::consts::ARCH);
     let modules: Vec<String> = deck.modules.iter().map(|m| format!("{} {}", m.kind, m.firmware.as_deref().unwrap_or("?"))).collect();
@@ -74,6 +74,7 @@ pub fn brief(log_file: &Path, version: &str, deck: &DeckSnapshot) -> String {
     if !deck.unresponsive.is_empty() {
         let _ = writeln!(out, "Not responding: {}", deck.unresponsive.join(", "));
     }
+    let _ = writeln!(out, "{}", input_line(heard, super::idle::system_idle()));
     let log = std::fs::read_to_string(log_file).unwrap_or_default();
     let problems: Vec<String> = log.lines().filter(|l| l.contains("][WARN][") || l.contains("][ERROR][")).filter_map(scrub).map(|l| l.chars().take(220).collect()).collect();
     let _ = writeln!(out, "Last warnings and errors ({} of {}):", problems.len().min(BRIEF_LINES), problems.len());
@@ -85,7 +86,14 @@ pub fn brief(log_file: &Path, version: &str, deck: &DeckSnapshot) -> String {
 
 const BRIEF_LINES: usize = 20;
 
-pub fn write(dir: &Path, log_file: &Path, version: &str, deck: &DeckSnapshot, settings: &serde_json::Value, plugins: &[super::plugins::PluginInfo]) -> std::io::Result<PathBuf> {
+/// What the modules sent (`Deck::heard`) beside how long the computer has been idle: a module that
+/// reports while nobody touches it keeps the idle time at zero and the screen on (#26).
+fn input_line(heard: &[String], idle: Option<std::time::Duration>) -> String {
+    let idle = idle.map_or("not known".to_string(), |d| format!("{:.1} s", d.as_secs_f32()));
+    format!("Input reports since attached: {}; computer idle: {idle}", if heard.is_empty() { "none".to_string() } else { heard.join(", ") })
+}
+
+pub fn write(dir: &Path, log_file: &Path, version: &str, deck: &DeckSnapshot, heard: &[String], settings: &serde_json::Value, plugins: &[super::plugins::PluginInfo]) -> std::io::Result<PathBuf> {
     let mut out = String::new();
     let _ = writeln!(out, "HubDeck {version} diagnostics, {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
     let _ = writeln!(out, "System: {} ({}, {})", sysinfo::System::long_os_version().unwrap_or_default(), std::env::consts::OS, std::env::consts::ARCH);
@@ -96,6 +104,7 @@ pub fn write(dir: &Path, log_file: &Path, version: &str, deck: &DeckSnapshot, se
     if !deck.unresponsive.is_empty() {
         let _ = writeln!(out, "  not responding: {}", deck.unresponsive.join(", "));
     }
+    let _ = writeln!(out, "  {}", input_line(heard, super::idle::system_idle()));
     let _ = writeln!(out, "\nSettings: {settings}");
     let _ = writeln!(out, "\nPlugins:");
     for p in plugins {
@@ -150,7 +159,8 @@ mod tests {
             );
         }
         std::fs::write(&log, text).unwrap();
-        let b = brief(&log, "0.1.0", &DeckSnapshot::default());
+        let b = brief(&log, "0.1.0", &DeckSnapshot::default(), &["base 240 (120 in the last minute)".into()]);
+        assert!(b.contains("Input reports since attached: base 240 (120 in the last minute); computer idle: "), "{b}");
         assert!(b.starts_with("HubDeck 0.1.0") && b.contains("Modules: none") && b.contains("(20 of 30)"), "{b}");
         assert!(
             !b.contains("fine")

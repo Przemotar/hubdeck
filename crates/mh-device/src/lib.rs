@@ -27,6 +27,7 @@ mod overlapped;
 #[doc(hidden)]
 pub mod pictures;
 pub mod recover;
+mod steady;
 
 pub use events::{Event, ModuleId};
 pub use hub::Hub;

@@ -74,7 +74,7 @@ impl Device {
     fn setup(&self) -> Result<(), String> {
         self.ioctl(UI_SET_EVBIT, u64::from(EV_KEY))?;
         self.ioctl(UI_SET_EVBIT, u64::from(EV_REL))?;
-        for code in KEY_CODES.iter().map(|(_, code)| *code) {
+        for code in registered_codes() {
             self.ioctl(UI_SET_KEYBIT, u64::from(code))?;
         }
         self.ioctl(UI_SET_RELBIT, u64::from(REL_WHEEL))?;
@@ -292,6 +292,12 @@ const KEY_LEFTCTRL: u16 = 29;
 const KEY_LEFTALT: u16 = 56;
 const KEY_LEFTMETA: u16 = 125;
 
+/// Every key code the device may send: the kernel drops, with no error, an event whose code was not
+/// registered. The modifiers are not in `KEY_CODES`, so Ctrl+F arrived as F (#23, found by CatJak).
+fn registered_codes() -> impl Iterator<Item = u16> {
+    KEY_CODES.iter().map(|(_, code)| *code).chain([KEY_LEFTCTRL, SHIFT, KEY_LEFTALT, KEY_LEFTMETA])
+}
+
 /// The Linux input event code of a key name (the names the hotkey field and the US layout use).
 fn code(name: &str) -> Option<u16> {
     KEY_CODES.iter().find(|(n, _)| *n == name).map(|(_, code)| *code)
@@ -418,3 +424,19 @@ const KEY_CODES: &[(&str, u16)] = &[
     ("f23", 193),
     ("f24", 194),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_of_a_hotkey_or_a_text_is_registered() {
+        let registered: Vec<u16> = registered_codes().collect();
+        for combo in ["Ctrl+F", "Control+Shift+M", "Alt+F4", "Super+L", "Ctrl+Alt+Delete"] {
+            for code in combo_codes(combo).unwrap() {
+                assert!(registered.contains(&code), "{combo}: {code} would be dropped");
+            }
+        }
+        assert!(registered.contains(&SHIFT), "capitals are typed with Shift");
+    }
+}

@@ -310,9 +310,12 @@ thumbnail moves when you point at it) and your deck as it really is, live: the d
 while you try it, a click on a key in the preview presses it, and nothing is kept until you click
 **Apply** (it is saved in the profile). The presets:
 
-- Christmas: **First Star Window** (Christmas Eve from inside a warm cottage; snow settles on your
-  icons and a press knocks it off) and **The Tree in the Room** (a lit spruce in a dark room, snow
-  past the window)
+- Christmas: **Gingerbread Village** (gingerbread people skating in a village baked for Christmas,
+  while somebody slowly eats the cookie moon), **First Star Window** (Christmas Eve from inside a
+  warm cottage; snow settles on your icons and a press knocks it off) and **The Tree in the Room** (a
+  lit spruce in a dark room, snow past the window)
+- New Year: **Midnight over the River** (fireworks over an old town and its river; a press sends up a
+  rocket of your own)
 - Winter: **Aurora over the Spruces** (a slow green aurora over a snowy forest) and **Frost Pane**
   (twilight through frosted glass; a press melts the frost on its key)
 - Halloween: **Hollow Hill** (a crooked manor on a knoll, a harvest moon, a graveyard in the fog)
@@ -327,7 +330,7 @@ while you try it, a click on a key in the preview presses it, and nothing is kep
   nothing)
 
 Seasonal presets come first in their season, each with its season's mark; outside their dates
-(autumn Sep 1 - Nov 30, Halloween Oct 1 - Nov 5, Christmas Dec 1 - Jan 6, winter Dec 1 - Feb 29)
+(autumn Sep 1 - Nov 30, Halloween Oct 1 - Nov 5, Christmas Dec 1 - Jan 6, New Year Dec 27 - Jan 2, winter Dec 1 - Feb 29)
 they wait in a closed "Out of season" row, still there to pick.
 
 Mushroom hunt, Fuji and sakura and Koi pond are drawn as one picture for a deck lying flat or

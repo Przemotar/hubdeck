@@ -167,7 +167,7 @@ pub fn diagnostics_save(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn diagnostics_brief(app: AppHandle) -> Result<String, String> {
     let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
-    Ok(crate::engine::diagnostics::brief(&dir.join("hubdeck.log"), &app.package_info().version.to_string(), &app.state::<Deck>().snapshot()))
+    Ok(crate::engine::diagnostics::brief(&dir.join("hubdeck.log"), &app.package_info().version.to_string(), &app.state::<Deck>().snapshot(), &app.state::<Deck>().heard()))
 }
 
 /// Write the diagnostics file into the log folder and show it.
@@ -181,7 +181,8 @@ fn save_diagnostics(app: &AppHandle) -> Result<(), String> {
     };
     let deck = app.state::<Deck>().snapshot();
     let path =
-        crate::engine::diagnostics::write(&dir, &dir.join("hubdeck.log"), &app.package_info().version.to_string(), &deck, &settings, &crate::engine::plugins::list()).map_err(|e| e.to_string())?;
+        crate::engine::diagnostics::write(&dir, &dir.join("hubdeck.log"), &app.package_info().version.to_string(), &deck, &app.state::<Deck>().heard(), &settings, &crate::engine::plugins::list())
+            .map_err(|e| e.to_string())?;
     if crate::automation::blocks_opening(&path.to_string_lossy()) {
         return Ok(());
     }

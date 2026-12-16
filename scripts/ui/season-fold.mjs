@@ -100,9 +100,9 @@ try {
   await sleep(1500);
   const decTiles = win.locator(".dl-tiles").first().locator(".dl-tile");
   const decNames = await decTiles.locator(".dl-name").allTextContents();
-  // the first tile is "No look", then the four in their season, each with its mark, then the rest without
+  // the first tile is "No look", then those in their season (five since the gingerbread village), each with its mark, then the rest without
   const marks = await decTiles.evaluateAll((ts) => ts.map((t) => !!t.querySelector(".dl-season-mark")));
-  check("on Dec 2 the four new seasonal presets lead the list", !marks[0] && marks.slice(1, 5).every(Boolean) && marks.slice(5).every((m) => !m), decNames.slice(0, 6).join(", "));
+  check("on Dec 2 the five seasonal presets lead the list", !marks[0] && marks.slice(1, 6).every(Boolean) && marks.slice(6).every((m) => !m), decNames.slice(0, 6).join(", "));
   const decFold = (await win.locator("details.dl-season .dl-tile .dl-name").allTextContents()).join(", ");
   check("on Dec 2 autumn and Halloween are folded", /autumn|jesie/i.test(decFold) && /hollow|hill/i.test(decFold), decFold);
   await win.screenshot({ path: path.join(shots, "4-deck-look-december.png") });

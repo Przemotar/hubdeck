@@ -98,6 +98,12 @@ pub fn led_brightness(kind: ModuleKind, target: LedTarget, percent: u8) -> Optio
     Some(Report::Output(vec![0x02, 0x2E, group, index, clamp_percent(percent)]))
 }
 
+/// Every light of a knobs, faders or base module black and still (not saved in the module); nothing for
+/// modules without lights. What a deck that is left alone for the night gets last.
+pub fn lights_off(kind: ModuleKind) -> Vec<Report> {
+    led_color(kind, LedTarget::All, [0, 0, 0], false).into_iter().chain(led_mode(kind, LedTarget::All, LedMode::Static, false)).collect()
+}
+
 /// Speed of animated LED modes, 0..=100.
 pub fn led_speed(kind: ModuleKind, percent: u8) -> Option<Report> {
     kind.is_m0().then(|| Report::Output(vec![0x02, 0x30, clamp_percent(percent)]))
@@ -306,6 +312,17 @@ mod tests {
         assert_eq!(r.bytes(), &[0x02, 0x2C, 0, 0, 1, 0], "base has a single edge LED, index forced to 0");
         assert!(led_color(ModuleKind::Knobs, LedTarget::Index(3), [0; 3], false).is_none());
         assert!(led_color(ModuleKind::Rollers, LedTarget::All, [0; 3], false).is_none());
+    }
+
+    #[test]
+    fn lights_off_is_black_and_still_and_never_saved() {
+        let bytes = |k| lights_off(k).iter().map(|r| r.bytes().to_vec()).collect::<Vec<_>>();
+        assert_eq!(bytes(ModuleKind::Knobs), [vec![0x02, 0x2D, 2, 0xFF, 0, 0, 0, 0], vec![0x02, 0x2C, 2, 0xFF, 1, 0]]);
+        assert_eq!(bytes(ModuleKind::Base), [vec![0x02, 0x2D, 0, 0, 0, 0, 0, 0], vec![0x02, 0x2C, 0, 0, 1, 0]]);
+        assert_eq!(bytes(ModuleKind::Faders)[0][2..4], [1, 0xFF]);
+        for kind in [ModuleKind::Rollers, ModuleKind::Keys, ModuleKind::Dial] {
+            assert!(lights_off(kind).is_empty(), "{}", kind.name());
+        }
     }
 
     #[test]

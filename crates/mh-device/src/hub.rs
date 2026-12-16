@@ -36,6 +36,8 @@ struct Shared {
     paths: Mutex<HashMap<CString, ModuleId>>,
     readers: Mutex<Vec<JoinHandle<()>>>,
     stop: AtomicBool,
+    /// Turn the lights off when the modules are let go ([`Hub::leave_dark`]).
+    dark: AtomicBool,
     tx: Sender<Event>,
 }
 
@@ -53,7 +55,14 @@ impl Hub {
     /// Start the hub; returns after the first scan, so already attached modules are ready.
     pub fn start() -> Result<Self> {
         let (tx, events) = unbounded();
-        let shared = Arc::new(Shared { modules: Mutex::new(BTreeMap::new()), paths: Mutex::new(HashMap::new()), readers: Mutex::new(Vec::new()), stop: AtomicBool::new(false), tx });
+        let shared = Arc::new(Shared {
+            modules: Mutex::new(BTreeMap::new()),
+            paths: Mutex::new(HashMap::new()),
+            readers: Mutex::new(Vec::new()),
+            stop: AtomicBool::new(false),
+            dark: AtomicBool::new(false),
+            tx,
+        });
         let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<()>>(1);
         let scanner_shared = shared.clone();
         let scanner = std::thread::Builder::new().name("mh-scan".into()).spawn(move || scan_loop(scanner_shared, ready_tx)).expect("spawn scanner thread");
@@ -78,6 +87,12 @@ impl Hub {
         lock(&self.shared.modules).values().find(|m| m.kind() == kind).cloned()
     }
 
+    /// When this hub closes, knobs, faders and the base go dark instead of keeping their last colour:
+    /// for a computer that sleeps or shuts down while USB keeps its power (#22).
+    pub fn leave_dark(&self) {
+        self.shared.dark.store(true, Ordering::SeqCst);
+    }
+
     /// Stop all threads and hand keys and dial back to hardware mode.
     pub fn close(mut self) {
         self.shutdown();
@@ -98,13 +113,14 @@ impl Hub {
             let _ = r.join();
         }
         let readers = started.elapsed();
+        let dark = self.shared.dark.load(Ordering::SeqCst);
         for (id, m) in std::mem::take(&mut *lock(&self.shared.modules)) {
             let t = Instant::now();
-            if let Err(e) = m.release() {
+            if let Err(e) = m.release(dark) {
                 warn!("release {id}: {e} (after {:?})", t.elapsed());
             }
         }
-        log::info!("hub closed: scanner {scanner:?}, readers {:?}, hand-back {:?}", readers - scanner, started.elapsed() - readers);
+        log::info!("hub closed{}: scanner {scanner:?}, readers {:?}, hand-back {:?}", if dark { ", lights off" } else { "" }, readers - scanner, started.elapsed() - readers);
     }
 }
 

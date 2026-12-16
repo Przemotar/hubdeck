@@ -20,7 +20,7 @@ const ORDER: Cat[] = ["scene", "canvas", "blocks", "light", "inhabitant", "react
 const DEPTH: Record<Cat, [number, number, number]> = { scene: [0, 0, 1], canvas: [1, 0, 0], blocks: [0, 1, 0], light: [0, 1, 0], inhabitant: [1, 0, 0], reaction: [1, 0, 0], page: [1, 0, 0], finish: [1, 0, 0], skin: [0, 1, 0] };
 /** Each preset's mark: its icon on its own colour (a grey line icon did not read, UX review). */
 const MARK: Record<string, [string, string]> = {
-  "halloween-hill": ["ghost", "#7c4dff"], "halloween-hollow": ["flame", "#f97316"], "japan-tokyo-rain": ["cloud-rain", "#db2777"], "christmas-tree": ["trees", "#16a34a"], "winter-frost-pane": ["trees", "#60a5fa"], "winter-aurora": ["mountain-snow", "#34d399"], "christmas-first-star": ["sparkles", "#f59e0b"],
+  "halloween-hill": ["ghost", "#7c4dff"], "halloween-hollow": ["flame", "#f97316"], "japan-tokyo-rain": ["cloud-rain", "#db2777"], "newyear-midnight": ["party-popper", "#d4a017"], "christmas-gingerbread": ["cookie", "#c2703d"], "christmas-tree": ["trees", "#16a34a"], "winter-frost-pane": ["trees", "#60a5fa"], "winter-aurora": ["mountain-snow", "#34d399"], "christmas-first-star": ["sparkles", "#f59e0b"],
   "halloween-night": ["ghost", "#7c4dff"], "halloween-lanterns": ["flame", "#f97316"], "halloween-spooky": ["skull", "#22a35a"],
   "poland-autumn": ["leaf", "#d4a017"], "poland-hunt": ["trees", "#8a5a2b"], "japan-sakura": ["mountain-snow", "#e0607e"], "japan-koi": ["fish", "#1f8fbf"],
   "matrix-rain": ["binary", "#16a34a"], "dev-editor": ["code", "#3b82f6"], "neon-synthwave": ["sunset", "#ec4899"], "neon-circuit": ["cpu", "#06b6d4"],
