@@ -324,6 +324,11 @@ pub fn is_sd_action(action_id: &str) -> bool {
     action_id.split_once('/').is_some_and(|(_, uuid)| action(uuid).is_some())
 }
 
+/// Can this Stream Deck plugin's action sit on a key (`Keypad` among its `Controllers`)?
+pub fn sits_on_keys(action_id: &str) -> bool {
+    action_id.split_once('/').and_then(|(_, uuid)| action(uuid)).is_some_and(|a| a.keypad)
+}
+
 /// The picture and title Stream Deck would show for a state when the plugin set none.
 /// `state` is the index into the action's `States` (0 when the plugin has not set one).
 pub fn state_look(action_id: &str, state: Option<u8>) -> Option<(Option<String>, Option<String>)> {

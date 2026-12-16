@@ -195,6 +195,8 @@ pub fn handle(app: &AppHandle, method: &str, path: &str, body: &str) -> Option<(
         ("POST", ["preview"]) => engine().and_then(|e| preview(&e, &body_json(body)?)),
         ("POST", ["notify"]) => engine().and_then(|e| notify(&e, &body_json(body)?)),
         ("POST", ["status"]) => engine().and_then(|e| status(&e, &body_json(body)?)),
+        // run a stored binding or an action: checked here, so a wrong one answers 400 or 404
+        ("POST", ["run"]) => engine().and_then(|e| run(&e, &body_json(body)?)),
         ("POST", ["ask"]) => engine().and_then(|e| ask(&e, &body_json(body)?)),
         ("GET", ["ask", id]) => engine().and_then(|e| ask_answer(&e, id)),
         ("GET", ["controls"]) => engine().map(|e| controls(&e)),
@@ -776,6 +778,19 @@ fn status(engine: &Engine, body: &Value) -> Answer {
         (!text.is_empty()).then(|| super::DeckStatus { main: text.chars().take(40).collect(), detail: body.get("detail").and_then(Value::as_str).map(|d| d.chars().take(60).collect()), until: None });
     engine.deck_ui();
     Ok(json!({"ok": true, "cleared": text.is_empty()}))
+}
+
+/// `{profile?, control}` or `{action, params?}`, with `kind?` and `value?` (see `run.rs`): checked
+/// against the profiles here, then run by the engine as the same message over the WebSocket is.
+fn run(engine: &Engine, body: &Value) -> Answer {
+    {
+        let s = engine.lock();
+        super::run::check(&s.store, s.active.as_deref(), body)?;
+    }
+    let mut message = body.clone();
+    message["event"] = json!("run");
+    let _ = engine.sender().send(super::Msg::FromPlugin { plugin: "http".into(), message });
+    Ok(json!({"ok": true}))
 }
 
 /// Ask the user on the deck: `{question, options: [up to 14], seconds?}` -> `{id}`; the answer comes
