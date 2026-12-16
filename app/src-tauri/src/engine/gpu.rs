@@ -461,6 +461,9 @@ impl ShaderLayer {
         let (step, under, over) = (pipeline("step"), pipeline("under"), pipeline("over"));
         if let Some(e) = pollster::block_on(device.pop_error_scope()) {
             log::warn!("living deck: GPU layer {name} does not compile: {e}");
+            // a test has no log: without this the CI named the layer and not the reason (2026-12-16)
+            #[cfg(test)]
+            eprintln!("GPU layer {name} does not compile: {e}");
             return None;
         }
         Some((layout, step, under, over))

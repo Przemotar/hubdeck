@@ -495,9 +495,9 @@ fn material(i: i32, p: vec3<f32>, t: f32) -> Mat {
             m.alb = mix(RED * 0.6 + 0.02, ICING * 0.7, step(0.82, max(br.x, br.y)));
         } else if (mt == 8.0) {
             // a gumdrop on the roof: light goes through it and it keeps a wet glint
-            let gl = length(vec2<f32>(o.b.x, o.b.w));
-            let gs = dot(vec2<f32>(abs(cq.x), cq.y - o.b.z - o.b.w), vec2<f32>(o.b.x, -o.b.w)) / gl;
-            let gr = clamp(floor((gs - 0.14) / 0.3), 0.0, floor((gl - 0.30) / 0.3));
+            let glen = length(vec2<f32>(o.b.x, o.b.w));
+            let gs = dot(vec2<f32>(abs(cq.x), cq.y - o.b.z - o.b.w), vec2<f32>(o.b.x, -o.b.w)) / glen;
+            let gr = clamp(floor((gs - 0.14) / 0.3), 0.0, floor((glen - 0.30) / 0.3));
             let gz = round((cq.z - 0.21 * (gr - 2.0 * floor(gr * 0.5))) / 0.42);
             let h = fract(gz * 0.37 + gr * 0.61 + seed + 0.3 * step(0.0, cq.x));
             var sweet = vec3<f32>(0.80, 0.06, 0.07);
@@ -1258,8 +1258,8 @@ fn sweet(s: vec2<f32>, q: vec2<f32>, R: f32, i: i32, c0: vec3<f32>, above: f32) 
     let warm = max(dot(n, normalize(vec3<f32>(0.2, -0.55, 0.6))), 0.0);
     let cold = max(dot(n, normalize(vec3<f32>(0.5, -0.8, -0.1))), 0.0);
     var l = alb * (vec3<f32>(1.0, 0.72, 0.45) * warm * 1.05 + MOON_C * cold * 0.9 + vec3<f32>(0.10, 0.10, 0.17));
-    let gl = length(n.xy - vec2<f32>(-0.25, -0.42));
-    l += vec3<f32>(0.8, 0.7, 0.6) * smoothstep(0.24, 0.05, gl) * select(0.7, 0.0, k == 2);
+    let glen = length(n.xy - vec2<f32>(-0.25, -0.42));
+    l += vec3<f32>(0.8, 0.7, 0.6) * smoothstep(0.24, 0.05, glen) * select(0.7, 0.0, k == 2);
     return mix(c0, l, clamp(0.5 - d, 0.0, 1.0) * above);
 }
 

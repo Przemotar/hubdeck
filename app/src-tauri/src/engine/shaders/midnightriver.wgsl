@@ -922,12 +922,12 @@ fn fan_spark(cm: Cam, bx: Box, s: Shell, j: i32) {
         let ta = min(tt - 1.5 * k / 8.0, top);
         let tb = clamp(tt - 1.5 * (k + 1.0) / 8.0, 0.0, top);
         if (ta <= tb) { return; }
-        let gl = 0.65 + 0.7 * h1(f32(j) + s.seed, floor(s.age * 8.0));
+        let lit_run = 0.65 + 0.7 * h1(f32(j) + s.seed, floor(s.age * 8.0));
         let u = k / 8.0;
         let a = shed_pos(q, v, ta, 5.0);
         let b = shed_pos(q, v, tb, 5.0);
         let on = 1.2 * smoothstep(0.0, 0.2, tt);
-        both(cm, bx, a, b, mix(GOLD, EMBER, u * 0.7), on * pow(1.0 - u, 1.4) * gl, on * pow(0.875 - u, 1.4) * gl, 0.95, 3.0, true, (j & 1) == 0);
+        both(cm, bx, a, b, mix(GOLD, EMBER, u * 0.7), on * pow(1.0 - u, 1.4) * lit_run, on * pow(0.875 - u, 1.4) * lit_run, 0.95, 3.0, true, (j & 1) == 0);
         return;
     }
     let a = tt - top + 0.06;
@@ -1496,8 +1496,8 @@ fn under(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_id) wg
         let ln_ = floor(lx / stp);
         let lc = lx - (ln_ + 0.5 + 0.5 * (h1(ln_, 92.0) - 0.5)) * stp;
         let run = p.y - ywq;
-        let gl = smoothstep(-0.16, 0.36, r3 + r2 * 0.8);
-        wc += AMBER * lamp(ln_, t) * 0.66 * exp(-lc * lc / (2.2 + run * 0.10)) * exp(-run / 24.0) * (0.25 + 1.1 * gl);
+        let lit_run = smoothstep(-0.16, 0.36, r3 + r2 * 0.8);
+        wc += AMBER * lamp(ln_, t) * 0.66 * exp(-lc * lc / (2.2 + run * 0.10)) * exp(-run / 24.0) * (0.25 + 1.1 * lit_run);
         // and the bursts' paths: long, broken by every ripple, whole only right under the burst
         let gln = clamp(0.5 + r3 * 0.85 + r2 * 0.35 + (sw2 - 0.5) * 0.35, 0.0, 1.0);
         for (var k = 0; k < NL; k++) {
