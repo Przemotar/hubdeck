@@ -42,12 +42,20 @@ pub struct Gpu {
     /// that a frame can miss its read-back.
     #[cfg_attr(not(test), allow(dead_code))]
     software: bool,
+    /// Opened through DirectX 12, which wgpu takes only where Windows has no Vulkan driver.
+    dx12: bool,
 }
 
 impl Gpu {
     fn is_lost(&self) -> bool {
         self.lost.load(Ordering::SeqCst)
     }
+}
+
+/// Whether the card is opened through DirectX 12 (a PC without a Vulkan driver, CI's software card):
+/// its shader compiler takes minutes over the biggest scenes (`canvas::left_out`).
+pub fn on_dx12() -> bool {
+    get().is_some_and(|g| g.dx12)
 }
 
 /// A real card to compare pictures frame by frame on: none, or a software one, skips such tests.
@@ -168,6 +176,7 @@ fn make() -> Option<Gpu> {
     let info = adapter.get_info();
     let name = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
     let software = info.device_type == wgpu::DeviceType::Cpu;
+    let dx12 = info.backend == wgpu::Backend::Dx12;
     let lost = Arc::new(AtomicBool::new(false));
     let flag = lost.clone();
     device.set_device_lost_callback(move |reason, message| {
@@ -180,7 +189,7 @@ fn make() -> Option<Gpu> {
     // wgpu's default handler panics, and a panic ends HubDeck: an error is logged instead
     device.on_uncaptured_error(Box::new(move |e| log::warn!("living deck: GPU error: {e}")));
     log::info!("living deck: GPU {name} ready in {} ms", started.elapsed().as_millis());
-    Some(Gpu { device, queue, lost, pictures: AtomicU64::new(0), software })
+    Some(Gpu { device, queue, lost, pictures: AtomicU64::new(0), software, dx12 })
 }
 
 /// Maps `buffer` for reading and waits for it; false when the card did not answer or the map

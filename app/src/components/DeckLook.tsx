@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, baseKind, DISCORD, inSeasonFirst, outOfSeason, SEASON_ICON, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, seasonDates, seasonOf, themeTitle, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
+import { api, baseKind, canRun, DISCORD, inSeasonFirst, outOfSeason, SEASON_ICON, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, seasonDates, seasonOf, themeTitle, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
 import { getLanguage, t, useLanguage, type Key } from "../i18n";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
@@ -211,11 +211,13 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
   const [cost, setCost] = useState<FrameCost | null>(null);
   const [rate, setRate] = useState<{ fps: number; cpu: number | null } | null>(null);
   const [gpu, setGpu] = useState(true);
+  const [leftOut, setLeftOut] = useState<FxKind[]>([]);
   const [trials, setTrials] = useState<Trial[]>([]);
 
   useEffect(() => {
     api.looksList().then((l) => setMine(Array.isArray(l) ? l : [])).catch(() => {});
     api.livingGpu().then(setGpu).catch(() => {});
+    api.livingLeftOut().then((l) => setLeftOut(Array.isArray(l) ? l : [])).catch(() => {});
     api
       .livingTrials()
       .then((list) => {
@@ -446,7 +448,7 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
   const ghost = hover && !isOn(hover) ? msOf(hover) : 0;
   const focusLayer = focus ? draft.layers.find((l) => l.kind === focus) : undefined;
   const title = draft.own ?? (draft.changed || !draft.theme ? (draft.theme ? t("look.own") : t("look.none")) : themeName(draft.theme));
-  const offered = [...THEMES.filter((th) => !HIDDEN.has(th.id) || draft.theme === th.id), ...trials];
+  const offered = [...THEMES.filter((th) => (!HIDDEN.has(th.id) && canRun(th, leftOut)) || draft.theme === th.id), ...trials];
   const presetTile = (th: { id: string }) => {
     const sel = draft.theme === th.id && !draft.changed && !draft.own;
     const season = seasonOf(th.id);
@@ -470,7 +472,7 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
   };
 
   const rail = ORDER.map((g) => {
-    const kinds = g === "skin" ? [] : (FX_GROUPS.find((x) => x.group === g)?.kinds ?? []).filter((k) => (!FX_RETIRED.includes(k) && !FX_PENDING.includes(k) && !GONE.includes(k)) || isOn(k));
+    const kinds = g === "skin" ? [] : (FX_GROUPS.find((x) => x.group === g)?.kinds ?? []).filter((k) => (!FX_RETIRED.includes(k) && !FX_PENDING.includes(k) && !GONE.includes(k) && !leftOut.includes(k)) || isOn(k));
     const count = g === "skin" ? SKINS.length : kinds.length;
     const n = g === "skin" ? (skin ? 1 : 0) : kinds.filter(isOn).length;
     return { g, kinds, count, n };

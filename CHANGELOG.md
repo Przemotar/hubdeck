@@ -9,6 +9,8 @@
   - **New Year: Midnight over the River**: fireworks over an old town, shining in its winter river;
     once a round the windows go dark for one great golden willow. A press sends up a rocket of your
     own. It leads the list from Dec 27 to Jan 2 and waits in "Out of season" until then.
+  - On a Windows PC without a Vulkan graphics driver these two are not offered: DirectX 12 takes
+    minutes to prepare them.
 - **The living deck moves more smoothly in its richest presets.** The parts of the picture hidden
   behind the key frames are sent plain, so a picture is 12-20 % smaller and more of them fit through
   the keys' USB each second (Aurora over the Spruces: about 23 instead of 19.5). Nothing you can see

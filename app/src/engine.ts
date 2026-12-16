@@ -329,6 +329,8 @@ export interface FrameCost {
   encodeMs: number;
   sendMs: number;
 }
+/** A preset this computer's card can run: none of its layers is in `leftOut` (`api.livingLeftOut`). */
+export const canRun = (th: { layers: { kind: string }[] }, leftOut: readonly string[]) => !th.layers.some((l) => leftOut.includes(l.kind));
 /** Layers drawn on the graphics card (`canvas::GPU_KINDS`). */
 export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
 /**
@@ -1492,6 +1494,8 @@ export const api = {
   deckRate: () => invoke<{ fps: number; cpu: number | null }>("deck_rate"),
   frameCost: () => invoke<FrameCost>("frame_cost"),
   livingGpu: () => invoke<boolean>("living_gpu"),
+  /** The scenes this computer's card cannot run (a Windows PC without a Vulkan driver): `canRun`. */
+  livingLeftOut: () => invoke<FxKind[]>("living_left_out"),
   livingTrials: () => invoke<[string, string][]>("living_trials"),
   saverTry: (effect: string, layers?: FxLayer[]) => invoke("saver_try", { effect, layers: layers ?? null }),
   /** Try a look on the deck without saving it (the Deck look view); null goes back. */

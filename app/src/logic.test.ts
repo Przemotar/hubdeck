@@ -2,7 +2,7 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { controlId, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates } from "./engine";
+import { canRun, controlId, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates, THEMES } from "./engine";
 import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
 import type { ModuleInfo } from "./deck";
@@ -310,5 +310,14 @@ describe("a new page copied from another (#20)", () => {
       ["d/t", "t", "Tools"],
     ]);
     expect(pageSources({ ...p, controls: { dial: b } } as unknown as typeof p)).toEqual([]);
+  });
+});
+
+describe("presets a card cannot run (DirectX 12 without Vulkan)", () => {
+  it("leaves out only the presets with such a layer", () => {
+    const ids = (out: string[]) => THEMES.filter((th) => canRun(th, out)).map((th) => th.id);
+    const gone = THEMES.map((th) => th.id).filter((id) => !ids(["midnightriver", "gingerbread"]).includes(id));
+    expect(gone.sort()).toEqual(["christmas-gingerbread", "newyear-midnight"]);
+    expect(ids([])).toHaveLength(THEMES.length);
   });
 });

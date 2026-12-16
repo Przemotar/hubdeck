@@ -385,6 +385,7 @@ pub fn run() {
             engine::commands::deck_rate,
             engine::commands::frame_cost,
             engine::commands::living_gpu,
+            engine::commands::living_left_out,
             engine::commands::living_trials,
             engine::commands::names_list,
             deck_snapshot,

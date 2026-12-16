@@ -42,6 +42,13 @@ pub async fn living_gpu() -> bool {
     tauri::async_runtime::spawn_blocking(|| super::gpu::get().is_some()).await.unwrap_or(false)
 }
 
+/// The scenes this computer's card cannot run (`canvas::left_out`): the window leaves their presets
+/// out of its lists.
+#[tauri::command]
+pub async fn living_left_out() -> Vec<&'static str> {
+    tauri::async_runtime::spawn_blocking(|| super::canvas::left_out().to_vec()).await.unwrap_or_default()
+}
+
 /// The looks being tried (`x-<name>.wgsl`, A/B branches) the shader folder holds, as (kind, name):
 /// the Deck look view lists one test preset for each, so a new one needs no build (owner,
 /// 2026-10-29). None in a release.

@@ -2044,6 +2044,18 @@ const WARM: &[&str] = &[
     "ghost",
 ];
 
+/// Scenes too big for DirectX 12's shader compiler: Midnight over the River takes minutes there and
+/// Gingerbread Village 100 s (Vulkan: 2 s each; RTX 3060 Ti, 2026-12-16), and on Windows' software card
+/// the first never gave a picture. The deck would stand still that long.
+const NOT_ON_DX12: &[&str] = &["midnightriver", "gingerbread"];
+
+/// The scenes that cannot run on this computer's card: the window does not offer their presets, and a
+/// profile that has one (shared from another computer) shows its keys without it. Empty nearly
+/// everywhere: wgpu takes DirectX 12 only where Windows has no Vulkan driver.
+pub fn left_out() -> &'static [&'static str] {
+    if super::gpu::on_dx12() { NOT_ON_DX12 } else { &[] }
+}
+
 pub fn warm_up() {
     std::thread::Builder::new()
         .name("shader warm-up".into())
@@ -2161,6 +2173,10 @@ fn moon_place(keys: &[KeyPlace], mask: &[u8]) -> [f32; 4] {
 
 impl OnGpu {
     fn new(kind: &str) -> Option<Self> {
+        if left_out().contains(&kind) {
+            log::info!("living deck: {kind} is left out, it is too big for DirectX 12 (no Vulkan driver here)");
+            return None;
+        }
         // an upright copy is its original with another body
         let up = base_kind(kind) != kind;
         let (kind, body, state): (&'static str, &str, (u32, u32)) = match base_kind(kind) {
@@ -3524,7 +3540,11 @@ mod tests {
         // the GPU layers only where there is a graphics card (not on CI)
         let gpu = crate::engine::gpu::get().is_some();
         for rotation in [0, 90, 180, 270] {
-            for kind in KINDS.iter().filter(|k| gpu || !GPU_KINDS.contains(k)) {
+            for kind in KINDS.iter().filter(|k| gpu || !GPU_KINDS.contains(k)).filter(|k| !left_out().contains(k)) {
+                // CI's software card takes over an hour for all four turns; the GPU layers get two there
+                if rotation > 90 && GPU_KINDS.contains(kind) && !crate::engine::gpu::frames_comparable() {
+                    continue;
+                }
                 for (speed, density, wind) in [(0u8, 0u8, -100i8), (100, 100, 100), (50, 50, 0)] {
                     let layer = Layer {
                         kind: kind.to_string(),
@@ -3584,7 +3604,7 @@ mod tests {
         if crate::engine::gpu::get().is_none() {
             return;
         }
-        let broken: Vec<&str> = GPU_KINDS.iter().copied().filter(|k| OnGpu::new(k).is_none()).collect();
+        let broken: Vec<&str> = GPU_KINDS.iter().copied().filter(|k| !left_out().contains(k) && OnGpu::new(k).is_none()).collect();
         assert!(broken.is_empty(), "GPU layers that do not compile: {broken:?}");
     }
 

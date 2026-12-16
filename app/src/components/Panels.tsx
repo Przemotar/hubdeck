@@ -3,7 +3,7 @@ import { askInWindow, confirmed, open, save, told } from "../confirm";
 import { invoke } from "@tauri-apps/api/core";
 import type { ControlRef, LiveState, ModuleKind } from "../deck";
 import { pageSources } from "../pages";
-import { api, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPicture, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
+import { api, canRun, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPicture, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
 import { AssistantPanel, refreshNudge, useNudge, useSetUp } from "./Assistant";
@@ -1821,6 +1821,10 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
   useEffect(() => {
     api.screens().then(setShared, (e) => setMessage(String(e)));
   }, []);
+  const [leftOut, setLeftOut] = useState<FxKind[]>([]);
+  useEffect(() => {
+    api.livingLeftOut().then((l) => setLeftOut(Array.isArray(l) ? l : [])).catch(() => {});
+  }, []);
   if (!profile || !draft) return null;
   // the panel's place stays taken while the settings are read, so the deck does not jump
   if (!shared) return <aside className="inspector sectioned living-panel"><PanelHead title={t("saver.title")} crumb={draft.name} icon="moon" onClose={onClose} /></aside>;
@@ -1847,7 +1851,7 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
   };
   const own = (on: boolean) => commitProfile({ ...draft, saver: on ? { effect: now.effect, afterMinutes: now.afterMinutes, layers: nowLayers } : undefined });
   const name = (id: string) => (id === SAVER_FROM_LOOK ? t("saver.fromLook") : saverPicture(id) ? t("saver.picture") : saverPreset(id) ? themeTitle(saverPreset(id)!) : t(`saver.scene.${id}` as Key));
-  const saverPresets = THEMES.filter((th) => !PRESETS_HIDDEN.has(th.id) && !SAVER_NOT_PRESETS.includes(th.id) && layersOf({ layers: th.layers }).length);
+  const saverPresets = THEMES.filter((th) => !PRESETS_HIDDEN.has(th.id) && canRun(th, leftOut) && !SAVER_NOT_PRESETS.includes(th.id) && layersOf({ layers: th.layers }).length);
   const seasonal = [...SAVER_SCENES.filter((sc) => !sc.hidden && outOfSeason(sc.id)).map((sc) => sc.id), ...saverPresets.filter((th) => outOfSeason(th.id)).map((th) => `preset:${th.id}`)];
   // the user's own picture: the tile asks for a file; picked already, a click shows it and a button changes it
   const picture = saverPicture(now.effect);
