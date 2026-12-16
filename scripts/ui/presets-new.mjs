@@ -4,6 +4,7 @@
 // English, Polish and Japanese uncut; picked, the deck draws it; applied, the profile wears it.
 // Screenshots in logs/presets-new/.
 //   node scripts/ui/presets-new.mjs [path to hubdeck.exe]
+//   node scripts/ui/presets-new.mjs --no-vulkan   # a Windows PC with DirectX 12 only: neither preset is offered
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -13,7 +14,8 @@ import { clipped } from "./clipped.mjs";
 import { screenClean } from "./screen.mjs";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", "..");
-const exe = process.argv[2] ?? path.join(root, "target", "test-build", "release", "hubdeck.exe");
+const noVulkan = process.argv.includes("--no-vulkan");
+const exe = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? path.join(root, "target", "test-build", "release", "hubdeck.exe");
 const dir = path.join(os.tmpdir(), "hubdeck-presets-new");
 const real = path.join(process.env.APPDATA, "dev.hubdeck.app");
 const shots = path.join(root, "logs", "presets-new");
@@ -27,7 +29,7 @@ const settings = JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "ut
 settings.autoSwitch = false;
 fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify(settings, null, 2));
 
-const app = spawn(exe, [], { env: { ...process.env, HUBDECK_AUTOMATION: dir, HUBDECK_CDP_PORT: "9497" }, stdio: "ignore" });
+const app = spawn(exe, [], { env: { ...process.env, HUBDECK_AUTOMATION: dir, HUBDECK_CDP_PORT: "9497", ...(noVulkan ? { WGPU_BACKEND: "dx12" } : {}) }, stdio: "ignore" });
 for (let i = 0; i < 60 && !fs.existsSync(path.join(dir, "api-http-port")); i++) await sleep(500);
 await sleep(1500);
 const results = [];
@@ -79,6 +81,34 @@ try {
     await sleep(1800);
   };
   const list = () => win.locator(".dl-tiles").first().locator(".dl-tile");
+  if (noVulkan) {
+    await open(new Date(2026, 11, 30, 12), "en");
+    await sleep(4000);
+    const left = await inv("living_left_out");
+    check("the card is opened through DirectX 12 and leaves the two scenes out", left.length === 2, left.join(", "));
+    const all = await win.locator(".dl-tile .dl-name").allTextContents();
+    check("Deck look offers neither, in the season or out of it", all.length > 10 && !all.some((n) => NEW.some((p) => p.name.test(n))), `${all.length} tiles: ${all.slice(0, 8).join(", ")}`);
+    await win.screenshot({ path: path.join(shots, "no-vulkan.png") });
+    // the warm-up compiles the other big scenes first (The Tree in the Room alone 37 s through DirectX 12),
+    // and a look picked meanwhile waits for the card
+    const lines = () => fs.readFileSync(path.join(dir, "logs", "hubdeck.log"), "utf8").split("\n");
+    for (let i = 0; i < 150 && !lines().some((l) => /scene programs compiled ahead/.test(l)); i++) await sleep(1000);
+    const other = win.locator(".dl-tile", { hasText: /Frost Pane/ }).first();
+    await other.click();
+    await sleep(6000);
+    const pictures = [];
+    for (let i = 0; i < 4; i++) (pictures.push((await api("deck/keys"))?.jpeg ?? ""), await sleep(300));
+    check("another preset runs there", new Set(pictures).size > 2, `${Math.round((pictures[3].length * 3) / 4 / 1024)} KB`);
+    await win.reload();
+    await sleep(3000);
+    await win.getByRole("button", { name: /Screensaver/ }).first().click();
+    await win.locator(".saver-tiles .dl-tile").first().waitFor({ timeout: 8000 });
+    await sleep(1500);
+    const savers = await win.locator(".saver-tiles .dl-tile").allTextContents();
+    check("the Screensaver panel offers neither", savers.length > 10 && !savers.some((n) => NEW.some((p) => p.name.test(n))), `${savers.length} tiles`);
+    const log = lines();
+    check("the log says so and has no error", log.some((l) => /is left out, it is too big for DirectX 12/.test(l)) && !log.some((l) => /panicked|ERROR/.test(l)), log.find((l) => /living deck: GPU/.test(l))?.slice(-90));
+  } else {
   // his trial slots (shader-dir.txt) may wear the same names: theirs have no season's mark
   await open(new Date(2026, 11, 15, 12), "en");
   const dec15 = await list().locator(".dl-name").allTextContents();
@@ -115,6 +145,7 @@ try {
   check("applied: the profile wears New Year's Eve", saved.effects?.theme === "newyear-midnight" && saved.effects.layers.some((l) => l.kind === "midnightriver"), JSON.stringify(saved.effects)?.slice(0, 160));
   const log = fs.readFileSync(path.join(dir, "logs", "hubdeck.log"), "utf8").split("\n").filter((l) => /does not compile|panicked|ERROR/.test(l));
   check("no error in the log", log.length === 0, log.slice(-3).join(" / "));
+  }
 } finally {
   await browser?.close().catch(() => {});
   app.kill();
