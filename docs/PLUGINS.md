@@ -139,9 +139,10 @@ timer are the key's own, and its plugin hears the control as `context`. Anything
 control, as `run.<profile id>/<control>` or `run.<action>`: a toggle there keeps a side apart from
 its key's, and a timer, clock, pomodoro or system monitor is refused (they show only on their own
 control). A Stream Deck plugin's action run by `action` is pressed as a key if it can sit on one
-(`run.<action>/keys.0`) and turned as a knob (`run.<action>/knobs.0`; what it shows then goes to the
-dial, as a knob's does): two places, as on a Stream Deck. Page actions turn the pages of the active
-profile.
+(`run.<action>/keys.0`) and turned as a knob (`run.<action>/knobs.0`): two places, as on a Stream
+Deck. What a Stream Deck plugin sets for a place on no control (a title, a picture, a state, what a
+knob shows on the dial) is not drawn, as for a control that is not on screen, and a two-state action
+there stays in its first state. Page actions turn the pages of the active profile.
 
 A run is not a touch: it wakes no screen, ends no screensaver, counts no press, and API clients do
 not hear it as `input`. A message HubDeck cannot run is answered with `error`; what the action then

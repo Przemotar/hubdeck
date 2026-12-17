@@ -38,8 +38,8 @@ fn not_found(message: impl Into<String>) -> (u16, String) {
 
 /// Where an action run with its own settings runs: `run.<action>`. A Stream Deck plugin tells a key
 /// from a dial by the control's name (`place` in sdplugins.rs), so its action gets one after that:
-/// pressed, a key if it can sit on one, else the knob it is also turned on (a knob, not the dial:
-/// what the plugin then shows goes to the dial, as a knob's does, and the dial's face stays its own).
+/// pressed, a key if it can sit on one, else the knob it is also turned on. What the plugin then
+/// sets for that place is not drawn: it is on no control on screen (`late` in sdplugins.rs).
 fn action_place(action: &str, input: InputKind) -> String {
     if !sdplugins::is_sd_action(action) {
         return format!("run.{action}");
