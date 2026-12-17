@@ -1151,6 +1151,15 @@ pub fn actions_list() -> Catalog {
     for a in &mut actions {
         a.params.retain(|p| super::volume::POPUP_AVAILABLE || p.key != "popup");
     }
+    // the monitors by name where the system gives them (Linux: the model, "DELL U2720Q (DP-1)")
+    super::brightness::refresh_names();
+    let monitors = super::brightness::names();
+    if !monitors.is_empty()
+        && let Some(param) = actions.iter_mut().filter(|a| a.id == "core.brightness").flat_map(|a| a.params.iter_mut()).find(|p| p.key == "monitor")
+    {
+        let all = std::iter::once(("all".to_string(), "All monitors".to_string()));
+        param.kind = actions::ParamKind::Select { options: all.chain(monitors.into_iter().enumerate().map(|(i, name)| ((i + 1).to_string(), name))).collect() };
+    }
     Catalog { actions, special_keys: hotkey::SPECIAL_KEYS.to_vec(), group_icons: super::sdplugins::group_icons() }
 }
 

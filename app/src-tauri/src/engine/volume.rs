@@ -715,6 +715,12 @@ mod platform {
     }
 }
 
+/// One `pactl` call in the C locale; its output, or what it wrote as the error.
+#[cfg(target_os = "linux")]
+pub(crate) fn pactl(args: &[&str]) -> Result<String, String> {
+    platform::pactl(args)
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     use std::process::Command;
@@ -722,7 +728,7 @@ mod platform {
     use super::Target;
 
     /// The PulseAudio/PipeWire server through `pactl`, which every desktop with sound has.
-    fn pactl(args: &[&str]) -> Result<String, String> {
+    pub(super) fn pactl(args: &[&str]) -> Result<String, String> {
         // pactl speaks the session's language: "Mute: tak" on a Polish desktop, and a decimal
         // comma in the level. The parser below reads the C locale.
         let out = Command::new("pactl").env("LC_ALL", "C").args(args).output().map_err(|e| format!("pactl: {e}"))?;

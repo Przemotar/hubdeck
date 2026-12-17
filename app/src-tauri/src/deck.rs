@@ -307,7 +307,7 @@ pub struct Deck {
     /// Paused by the user (tray menu).
     paused: Arc<AtomicBool>,
     /// The computer is going to sleep, or has just woken up and USB is settling.
-    suspended: Arc<AtomicBool>,
+    suspended: Arc<Sleep>,
     /// The session ends (shutdown, restart, sign-out).
     ending: Arc<AtomicBool>,
     /// True while a hub owns the modules (keys and dial in software mode).
@@ -315,6 +315,36 @@ pub struct Deck {
     hub: Arc<Mutex<Option<Arc<Hub>>>>,
     engine: Arc<Mutex<Option<crossbeam_channel::Sender<EngineMsg>>>>,
     app: Arc<Mutex<Option<AppHandle>>>,
+}
+
+/// Whether the computer sleeps, for the deck: `times` counts the sleeps, so a wake-up's wait does not end the
+/// next sleep (a wake-up for a moment took the deck back while the computer was going to sleep again).
+#[derive(Default)]
+struct Sleep {
+    on: AtomicBool,
+    times: std::sync::atomic::AtomicU32,
+}
+
+impl Sleep {
+    fn asleep(&self) -> bool {
+        self.on.load(Ordering::SeqCst)
+    }
+
+    fn begins(&self) {
+        self.times.fetch_add(1, Ordering::SeqCst);
+        self.on.store(true, Ordering::SeqCst);
+    }
+
+    /// Which sleep the computer wakes from, for [`Sleep::over`] once USB has settled.
+    fn this(&self) -> u32 {
+        self.times.load(Ordering::SeqCst)
+    }
+
+    fn over(&self, sleep: u32) {
+        if self.this() == sleep {
+            self.on.store(false, Ordering::SeqCst);
+        }
+    }
 }
 
 /// How long to wait after resume before opening the modules again; USB devices come back one by
@@ -419,24 +449,25 @@ impl Deck {
     /// The computer is about to sleep: release keys and dial before USB goes down, and turn the
     /// lights off (they kept their colour through the whole sleep, #22). Blocks until they are
     /// released (Windows gives the callback about two seconds).
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub fn suspend(&self) {
         log::info!("system suspend: releasing the deck");
-        self.suspended.store(true, Ordering::SeqCst);
+        self.suspended.begins();
         self.wait_released(Duration::from_millis(1500));
     }
 
     /// The computer woke up: open the modules again once USB has settled.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub fn resume(&self) {
-        if !self.suspended.load(Ordering::SeqCst) {
+        if !self.suspended.asleep() {
             return;
         }
         log::info!("system resume: opening the deck in {RESUME_SETTLE:?}");
         let suspended = self.suspended.clone();
+        let sleep = suspended.this();
         std::thread::spawn(move || {
             std::thread::sleep(RESUME_SETTLE);
-            suspended.store(false, Ordering::SeqCst);
+            suspended.over(sleep);
         });
     }
 
@@ -450,7 +481,7 @@ impl Deck {
     }
 
     fn held(&self) -> bool {
-        self.paused.load(Ordering::SeqCst) || self.suspended.load(Ordering::SeqCst)
+        self.paused.load(Ordering::SeqCst) || self.suspended.asleep()
     }
 
     fn wait_released(&self, timeout: Duration) {
@@ -529,6 +560,9 @@ impl Deck {
         let delta = value.clamp(-10, 10) as i8;
         let events = match (kind, gesture) {
             ("keys", "press") => vec![UiEvent::KeyDown { module: module.clone(), index }, UiEvent::KeyUp { module, index }],
+            // one half of a press, to look at what is held meanwhile
+            ("keys", "down") => vec![UiEvent::KeyDown { module, index }],
+            ("keys", "up") => vec![UiEvent::KeyUp { module, index }],
             ("knobs", "press") => vec![UiEvent::KnobDown { module: module.clone(), index }, UiEvent::KnobUp { module, index }],
             ("dial", "press") => vec![UiEvent::DialDown { module: module.clone(), index }, UiEvent::DialUp { module, index }],
             ("knobs", "turn") => vec![UiEvent::Knob { module, index, delta }],
@@ -569,7 +603,7 @@ impl Deck {
             self.running.store(true, Ordering::SeqCst);
             *self.hub.lock().unwrap_or_else(|e| e.into_inner()) = Some(hub.clone());
             self.serve(&app, &hub);
-            if self.suspended.load(Ordering::SeqCst) || self.ending.load(Ordering::SeqCst) {
+            if self.suspended.asleep() || self.ending.load(Ordering::SeqCst) {
                 hub.leave_dark();
             }
             // the last Arc drops here: the hub hands keys and dial back to hardware mode
@@ -760,6 +794,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_wake_up_for_a_moment_does_not_take_the_deck_in_the_next_sleep() {
+        let sleep = Sleep::default();
+        sleep.begins();
+        let first = sleep.this();
+        sleep.begins();
+        sleep.over(first);
+        assert!(sleep.asleep(), "asleep again before the first wake-up's wait ended");
+        sleep.over(sleep.this());
+        assert!(!sleep.asleep());
+    }
 
     #[test]
     fn base_turn_follows_the_sensor_unless_overridden() {

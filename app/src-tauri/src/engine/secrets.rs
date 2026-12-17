@@ -1,5 +1,5 @@
 //! Passwords and tokens for integrations (OBS, Home Assistant) live in the system's credential
-//! store (Windows Credential Manager, macOS Keychain), never in the settings file.
+//! store (Windows Credential Manager, macOS Keychain, the Secret Service on Linux), never in the settings file.
 
 const SERVICE: &str = "HubDeck";
 
