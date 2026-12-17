@@ -58,10 +58,11 @@ enum Cmd {
 
 static WORKER: OnceLock<Sender<Cmd>> = OnceLock::new();
 
-pub fn start(engine: Sender<Msg>, url: String, token: Option<String>) {
+/// The token is read on the worker's thread: the store can wait for the user (`secrets.rs`).
+pub fn start(engine: Sender<Msg>, url: String) {
     let (tx, rx) = unbounded();
     if WORKER.set(tx).is_ok() {
-        std::thread::Builder::new().name("streamlabs".into()).spawn(move || Worker::new(engine, url, token).run(rx)).expect("spawn streamlabs thread");
+        std::thread::Builder::new().name("streamlabs".into()).spawn(move || Worker::new(engine, url, super::secrets::get("streamlabs")).run(rx)).expect("spawn streamlabs thread");
     }
 }
 
@@ -253,7 +254,7 @@ impl Worker {
         let Some(token) = self.token.clone() else {
             if !self.queued.is_empty() {
                 self.queued.clear();
-                self.error("set the Streamlabs API token first (Streamlabs: Settings > Remote Control)".into());
+                self.error(super::secrets::missing("streamlabs", "set the Streamlabs API token first (Streamlabs: Settings > Remote Control)"));
             }
             return;
         };

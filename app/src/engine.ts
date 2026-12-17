@@ -306,6 +306,7 @@ type BaseKind =
   | "hollowhill"
   | "lanternhollow"
   | "tokyorain"
+  | "clockwork"
   | "midnightriver"
   | "gingerbread"
   | "christmastree"
@@ -332,7 +333,7 @@ export interface FrameCost {
 /** A preset this computer's card can run: none of its layers is in `leftOut` (`api.livingLeftOut`). */
 export const canRun = (th: { layers: { kind: string }[] }, leftOut: readonly string[]) => !th.layers.some((l) => leftOut.includes(l.kind));
 /** Layers drawn on the graphics card (`canvas::GPU_KINDS`). */
-export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
+export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
 /**
  * The layer kinds by what they do, as the panel offers them; "blocks" are built on the keys being
  * windows onto one screen (owner, 2026-10-26).
@@ -342,7 +343,7 @@ export const FX_GROUPS: { group: "canvas" | "reaction" | "page" | "inhabitant" |
   { group: "reaction", kinds: ["ripple", "water", "burst", "springs", "heart", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "batburst", "ghostrise"] },
   { group: "page", kinds: ["flip"] },
   { group: "inhabitant", kinds: ["bats", "hop", "eyes", "ghost", "spider", "storks"] },
-  { group: "scene", kinds: ["scene", "aurora", "aquarium", "cover", "lava", "caustics", "haunt", "goldlight", "woodland", "fuji", "ukiyo", "lanterns", "koi", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"] },
+  { group: "scene", kinds: ["scene", "aurora", "aquarium", "cover", "lava", "caustics", "haunt", "goldlight", "woodland", "fuji", "ukiyo", "lanterns", "koi", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"] },
   { group: "blocks", kinds: ["glass", "frames", "liquid", "frost", "pumpkins", "webs", "carved", "stone", "slime", "mushrooms"] },
   { group: "light", kinds: ["light", "holo", "relief", "gold", "chrome", "crystal", "candle", "spectral"] },
   { group: "finish", kinds: ["finish"] },
@@ -433,6 +434,7 @@ export const FX_OPTIONS: Record<FxKind, ("strength" | "speed" | "density" | "win
   hollowhill: [],
   lanternhollow: [],
   tokyorain: [],
+  clockwork: [],
   midnightriver: [],
   gingerbread: [],
   christmastree: [],
@@ -517,6 +519,7 @@ export const FX_TINT: Record<FxKind, string> = withUpright({
   hollowhill: "#ff8a2a",
   lanternhollow: "#ffa03a",
   tokyorain: "#ff3c9a",
+  clockwork: "#e6b45a",
   midnightriver: "#ffcf6b",
   gingerbread: "#ffb26b",
   christmastree: "#ffb85a",
@@ -611,6 +614,11 @@ export const THEMES: { id: string; layers: FxLayer[] }[] = [
     id: "japan-tokyo-rain",
     layers: [{ kind: "tokyorain" }],
   },
+  // the show-piece (owner, 2026-12-17): the watch runs by itself at the windows' edges, the dial gets its balance
+  {
+    id: "clockwork",
+    layers: [{ kind: "clockwork" }],
+  },
   // Midnight over the River, New Year's Eve: a first version and a fresh maker's second pass; a written show of 48 s, the town turns its windows out for the great willow (session 51, 2026-12-15)
   {
     id: "newyear-midnight",
@@ -691,9 +699,8 @@ export const THEMES: { id: string; layers: FxLayer[] }[] = [
 const UPRIGHT_THEMES = ["poland-autumn", "poland-hunt", "japan-sakura", "japan-koi", "matrix-rain", "neon-synthwave", "neon-circuit", "space-nebula", "music-spectrum"];
 /** The upright copies whose scene draws its own falling things (Fuji's petals off its branches, the
  * mushroom hunt's leaves off its canopy; the koi pond has none, owner 2026-10-29): that layer is left
- * out of the copy. Fuji keeps the falling petals: its own stay by the branches at the edges, so a press in
- * the middle did nothing (owner, 2026-10-30). */
-const OWN_FALL: Record<string, FxKind> = { "japan-koi": "sakura" };
+ * out of the copy. Fuji's new scene (2026-12-16) throws a press's petals itself, anywhere on the deck. */
+const OWN_FALL: Record<string, FxKind> = { "japan-koi": "sakura", "japan-sakura": "sakura" };
 for (const id of UPRIGHT_THEMES) {
   // right after its original, so the two stand side by side
   const at = THEMES.findIndex((x) => x.id === id);
@@ -719,7 +726,7 @@ export const themeTitle = (id: string): string => {
   return REDRAWN_THEMES.includes(base) ? name : t("effects.upright", { name });
 };
 /** The kinds named by `effects.kind.<kind>` (the ones added in session 33). */
-const NAMED_KINDS: FxKind[] = ["fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
+const NAMED_KINDS: FxKind[] = ["fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
 export const fxGroup = (kind: FxKind) => FX_GROUPS.find((g) => g.kinds.includes(baseKind(kind)))?.group ?? "canvas";
 
 /** A layer kind's name as the window shows it. */
@@ -1018,6 +1025,9 @@ export interface Screens {
   appIcons?: "icon" | "fill" | "fillLabel";
   /** The font for text on the deck, a family on this computer ("" = HubDeck's own). */
   deckFont?: string;
+  /** Dates and hours the deck writes by itself; "" = as this computer. */
+  dateOrder?: "" | "dmy" | "mdy";
+  clockHours?: "" | "24" | "12";
   /** The screensaver all profiles share ("" = none) and after how many idle minutes it starts. */
   saver?: string;
   saverAfterMinutes?: number;
@@ -1143,6 +1153,7 @@ export const PRESET_LIGHTS: Record<string, string[]> = {
   "matrix-rain": ["#26ff78"],
   "neon-synthwave": ["#a726ff", "#ff7e26"],
   "neon-circuit": ["#26ffe4", "#ff26e0"],
+  clockwork: ["#ff9d26", "#265eff"],
   "space-nebula": ["#a126ff", "#ff7c26"],
   "music-spectrum": ["#26ff9e"],
 };
@@ -1482,12 +1493,43 @@ export interface LedView {
 export type LedsShown = Record<string, LedView[] | null>;
 
 /** The last time HubDeck ended without quitting (written by its guard process). */
+/** The weekly usage report (`engine/insights.rs`): off until the user says yes. */
+export interface InsightsView {
+  /** This build has a server for the reports. */
+  available: boolean;
+  on: boolean;
+  ask: boolean;
+  sent: string | null;
+}
 export interface CrashReport {
   at: string;
   restarted: boolean;
   panic: string | null;
   log: string[];
 }
+
+/**
+ * One edit after another, each made on what is stored at that moment: a panel that stays open keeps a copy
+ * from when it was opened, and saving the whole copy wiped what others changed meanwhile (2026-12-17: "Fill
+ * empty keys" and then a new name took the keys away; a click on a screensaver put the brightness back).
+ */
+export function editor<T>(read: () => Promise<T>, write: (value: T) => Promise<unknown>) {
+  let last: Promise<unknown> = Promise.resolve();
+  return (change: (value: T) => T): Promise<void> => {
+    const next = last.catch(() => {}).then(async () => void (await write(change(await read()))));
+    last = next;
+    return next;
+  };
+}
+const profileEditors = new Map<string, ReturnType<typeof editor<Profile>>>();
+/** Change some fields of a stored profile; the rest stays as it is stored now. */
+export function editProfile(id: string, change: (p: Profile) => Profile): Promise<void> {
+  let edit = profileEditors.get(id);
+  if (!edit) profileEditors.set(id, (edit = editor(() => api.profile(id), (p) => api.saveProfile(p))));
+  return edit(change);
+}
+/** Change some of the screen settings, as [`editProfile`] does for a profile. */
+export const editScreens = editor<Screens>(() => api.screens(), (s) => api.setScreens(s));
 
 export const api = {
   /** The key screen's pictures a second and HubDeck's CPU since the last call. */
@@ -1514,6 +1556,10 @@ export const api = {
   autoSeen: () => invoke("auto_seen"),
   crashReport: () => invoke<CrashReport | null>("crash_report"),
   crashSeen: () => invoke("crash_seen"),
+  insights: () => invoke<InsightsView>("insights_get"),
+  insightsReport: () => invoke<unknown>("insights_report"),
+  insightsSet: (on: boolean) => invoke<InsightsView>("insights_set", { on }),
+  insightsCrash: (text: string) => invoke<void>("insights_crash", { text }),
   timerStop: (profile: string, control: string) => invoke("timer_stop", { profile, control }),
   appsSeen: () => invoke("apps_seen"),
   callSwitchSet: (on: boolean) => invoke("call_switch_set", { on }),
@@ -1666,7 +1712,12 @@ export const api = {
   profilesDir: () => invoke<[string, boolean]>("profiles_dir_get"),
   setProfilesDir: (dir: string | null) => invoke("profiles_dir_set", { dir }),
   screens: () => invoke<Screens>("screens_get"),
+  /** The official MasterHUB app runs now: two apps cannot drive the deck at once. */
+  officialRunning: () => invoke<boolean>("official_running"),
   setScreens: (screens: Screens) => invoke("screens_set", { screens }).then(() => screensChanged(screens)),
+  /** macOS: no icon in the Dock. */
+  dockHidden: () => invoke<boolean>("dock_hidden"),
+  dockHide: (hide: boolean) => invoke("dock_hide", { hide }),
   deckFonts: () => invoke<string[]>("deck_fonts"),
   restoreBackup: (id: string) => invoke("backup_restore", { id }),
   playGames: (on: boolean) => invoke("games_play", { on }),
@@ -1740,6 +1791,20 @@ export function useEngine(): EngineView {
   }, [state]);
 
   return { state, profile, catalog, icons, error, reloadProfile };
+}
+
+/** A monitor as `names_list` gives it: its number (from 1) and its own name, empty when it gives none. */
+export type MonitorName = { value: string; label: string };
+/** The monitor choices with the monitors' own names beside their numbers; a monitor past the ones
+ * listed gets a line of its own. */
+export function withMonitorNames(options: [string, string][], names: MonitorName[]): [string, string][] {
+  const word = options.find(([v]) => v === "1")?.[1] ?? "Monitor 1";
+  const out = new Map(options);
+  for (const { value, label } of names) {
+    const base = out.get(value) ?? word.replace("1", value);
+    out.set(value, label ? `${base}: ${label}` : base);
+  }
+  return [...out];
 }
 
 /** How long HubDeck's rainbow takes to go round (the same as `leds::RAINBOW_MS`). */

@@ -466,6 +466,12 @@ pub struct Screens {
     /// The font for text on the deck (empty = HubDeck's own).
     #[serde(default)]
     deck_font: String,
+    /// Dates and hours the deck writes by itself: `dmy`/`mdy`, `24`/`12`; empty = as the computer;
+    /// None = leave them (a window that does not know them).
+    #[serde(default)]
+    date_order: Option<String>,
+    #[serde(default)]
+    clock_hours: Option<String>,
     /// The screensaver's effect (empty = none) and its idle minutes.
     #[serde(default)]
     saver: String,
@@ -481,6 +487,32 @@ pub struct Screens {
     saver_lights: String,
 }
 
+/// Whether the official MasterHUB app runs now: two apps cannot drive the deck at once, and somebody who
+/// comes from it usually has it starting with the computer. By the program's name, nothing else is read.
+#[tauri::command]
+pub async fn official_running() -> bool {
+    tauri::async_runtime::spawn_blocking(|| {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        sys.processes().values().any(|p| is_official(&p.name().to_string_lossy()))
+    })
+    .await
+    .unwrap_or(false)
+}
+
+fn is_official(program: &str) -> bool {
+    let name = program.to_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name) == "masterhub"
+}
+
+#[cfg(test)]
+#[test]
+fn the_official_app_is_known_by_its_name() {
+    assert!(is_official("MasterHUB.exe") && is_official("MasterHUB"));
+    assert!(!is_official("hubdeck.exe") && !is_official("MasterHUB-Setup_1.0.0.113.exe"));
+}
+
 #[tauri::command]
 pub fn screens_get(engine: State<'_, Engine>) -> Screens {
     let s = &engine.lock().store.settings;
@@ -490,6 +522,8 @@ pub fn screens_get(engine: State<'_, Engine>) -> Screens {
         blank_when_locked: s.blank_when_locked,
         app_icons: s.app_icons.clone(),
         deck_font: s.deck_font.clone().unwrap_or_default(),
+        date_order: Some(s.date_order.clone().unwrap_or_default()),
+        clock_hours: Some(s.clock_hours.clone().unwrap_or_default()),
         saver: s.saver.clone(),
         saver_after_minutes: s.saver_after_minutes,
         saver_layers: s.saver_layers.clone(),
@@ -528,12 +562,41 @@ pub fn screens_set(engine: State<'_, Engine>, screens: Screens) -> Res<()> {
             s.store.settings.deck_font = font;
             changed = true;
         }
+        let one_of = |v: &str, known: [&str; 2]| known.contains(&v).then(|| v.to_string());
+        let before = (s.store.settings.date_order.clone(), s.store.settings.clock_hours.clone());
+        if let Some(order) = &screens.date_order {
+            s.store.settings.date_order = one_of(order, ["dmy", "mdy"]);
+        }
+        if let Some(hours) = &screens.clock_hours {
+            s.store.settings.clock_hours = one_of(hours, ["24", "12"]);
+        }
+        if before != (s.store.settings.date_order.clone(), s.store.settings.clock_hours.clone()) {
+            super::when::set(s.store.settings.date_order.as_deref().unwrap_or_default(), s.store.settings.clock_hours.as_deref().unwrap_or_default());
+            changed = true;
+        }
         s.store.save_settings().map_err(io)?;
         changed
     };
     if icons_changed {
         engine.changed(); // redraw the keys
     }
+    Ok(())
+}
+
+/// macOS: whether HubDeck hides its icon in the Dock (it stays in the menu bar).
+#[tauri::command]
+pub fn dock_hidden(engine: State<'_, Engine>) -> bool {
+    engine.lock().store.settings.hide_dock
+}
+
+#[tauri::command]
+pub fn dock_hide(app: tauri::AppHandle, engine: State<'_, Engine>, hide: bool) -> Res<()> {
+    {
+        let mut s = engine.lock();
+        s.store.settings.hide_dock = hide;
+        s.store.save_settings().map_err(io)?;
+    }
+    crate::tray::dock(&app, hide);
     Ok(())
 }
 
@@ -762,21 +825,22 @@ pub struct Integrations {
     streamlabs_token_set: bool,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn integrations_get(engine: State<'_, Engine>) -> Integrations {
-    let s = engine.lock();
+    // not under the engine's lock: a locked password store waits for the user
+    let settings = engine.lock().store.settings.clone();
     Integrations {
-        obs_url: s.store.settings.obs_url.clone().unwrap_or_else(|| super::obs::DEFAULT_URL.into()),
+        obs_url: settings.obs_url.clone().unwrap_or_else(|| super::obs::DEFAULT_URL.into()),
         obs_password_set: super::secrets::get("obs").is_some(),
-        ha_url: s.store.settings.ha_url.clone().unwrap_or_default(),
+        ha_url: settings.ha_url.clone().unwrap_or_default(),
         ha_token_set: super::secrets::get("homeassistant").is_some(),
-        streamlabs_url: s.store.settings.streamlabs_url.clone().unwrap_or_else(|| super::streamlabs::DEFAULT_URL.into()),
+        streamlabs_url: settings.streamlabs_url.clone().unwrap_or_else(|| super::streamlabs::DEFAULT_URL.into()),
         streamlabs_token_set: super::secrets::get("streamlabs").is_some(),
     }
 }
 
 /// Streamlabs Desktop: its remote-control address and, if given, the API token (empty = remove).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn streamlabs_set(engine: State<'_, Engine>, url: String, token: Option<String>) -> Res<()> {
     let url = url.trim();
     let url = if url.is_empty() { super::streamlabs::DEFAULT_URL } else { url };
@@ -810,9 +874,10 @@ pub fn music_test(engine: State<'_, Engine>) -> Res<()> {
 }
 
 /// Spotify: (Client ID, signed in).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn spotify_status(engine: State<'_, Engine>) -> (String, bool) {
-    (engine.lock().store.settings.spotify_client_id.clone().unwrap_or_default(), super::secrets::get("spotify").is_some())
+    let client_id = engine.lock().store.settings.spotify_client_id.clone().unwrap_or_default();
+    (client_id, super::secrets::get("spotify").is_some())
 }
 
 /// Sign in to Spotify in the browser with the user's own app (PKCE); waits up to three minutes.
@@ -845,7 +910,7 @@ pub fn macro_record_stop() -> Vec<serde_json::Value> {
 }
 
 /// Twitch: (this build can sign in, signed in).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn twitch_status() -> (bool, bool) {
     super::twitch::status()
 }
@@ -862,18 +927,18 @@ pub async fn twitch_connect() -> Res<()> {
     .map_err(io)?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn twitch_disconnect() -> Res<()> {
     super::twitch::disconnect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn spotify_disconnect() -> Res<()> {
     super::secrets::set("spotify", "")
 }
 
 /// Home Assistant address and, if given, its long-lived token (empty = remove it).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn homeassistant_set(engine: State<'_, Engine>, url: String, token: Option<String>) -> Res<()> {
     let url = url.trim().trim_end_matches('/');
     if !(url.is_empty() || url.starts_with("http://") || url.starts_with("https://")) {
@@ -893,7 +958,7 @@ pub fn homeassistant_set(engine: State<'_, Engine>, url: String, token: Option<S
 
 /// Change the OBS address and, if given, its password (empty = no password). The password goes to
 /// the system's credential store.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn integrations_set(engine: State<'_, Engine>, obs_url: String, obs_password: Option<String>) -> Res<()> {
     let url = obs_url.trim();
     if !(url.starts_with("ws://") || url.starts_with("wss://")) {
@@ -928,10 +993,15 @@ pub fn onboarding_done(engine: State<'_, Engine>) -> Res<()> {
 /// service has not answered (not connected): the window keeps a typed field. Asking also starts a
 /// fresh read where the list comes from the network; the window asks again a moment later.
 #[tauri::command]
-pub fn names_list(what: String, arg: Option<String>) -> Option<Vec<super::names::Name>> {
+pub async fn names_list(what: String, arg: Option<String>) -> Option<Vec<super::names::Name>> {
     use super::names::{Name, get};
     let arg = arg.unwrap_or_default();
     match what.as_str() {
+        #[cfg(windows)]
+        "monitor.physical" => {
+            let models = tauri::async_runtime::spawn_blocking(super::brightness::platform::descriptions).await.ok()?;
+            Some(models.into_iter().enumerate().map(|(index, label)| Name { value: (index + 1).to_string(), label }).collect())
+        }
         w if w.starts_with("obs.") => {
             let all = super::obs::names()?;
             let kind = match &w[4..] {
@@ -1145,6 +1215,15 @@ pub fn actions_list() -> Catalog {
     // options this system does not have are not offered (Windows' volume popup on a Mac)
     for a in &mut actions {
         a.params.retain(|p| super::volume::POPUP_AVAILABLE || p.key != "popup");
+    }
+    // the monitors by name where the system gives them (Linux: the model, "DELL U2720Q (DP-1)")
+    super::brightness::refresh_names();
+    let monitors = super::brightness::names();
+    if !monitors.is_empty()
+        && let Some(param) = actions.iter_mut().filter(|a| a.id == "core.brightness").flat_map(|a| a.params.iter_mut()).find(|p| p.key == "monitor")
+    {
+        let all = std::iter::once(("all".to_string(), "All monitors".to_string()));
+        param.kind = actions::ParamKind::Select { options: all.chain(monitors.into_iter().enumerate().map(|(i, name)| ((i + 1).to_string(), name))).collect() };
     }
     Catalog { actions, special_keys: hotkey::SPECIAL_KEYS.to_vec(), group_icons: super::sdplugins::group_icons() }
 }

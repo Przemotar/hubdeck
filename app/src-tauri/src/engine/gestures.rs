@@ -129,9 +129,66 @@ impl Gestures {
     }
 }
 
+/// What each control held down now was pressed for. The release belongs to that, whatever the control stands
+/// for when it comes: a page or a profile that changed meanwhile, or dark screens, left a microphone on
+/// ("talk while held") and told the new page's plugin about the end of a press it never had, and most
+/// Stream Deck plugins act at that end (2026-12-17).
+pub struct Held<T>(HashMap<String, T>);
+
+impl<T> Default for Held<T> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<T> Held<T> {
+    pub fn down(&mut self, control: &str, pressed: T) {
+        self.0.insert(control.to_string(), pressed);
+    }
+
+    /// The control came up: what it was pressed for; None for a press that nothing here heard.
+    pub fn up(&mut self, control: &str) -> Option<T> {
+        self.0.remove(control)
+    }
+
+    /// The controls that are `gone` (their module came off) while held: they come up now, nobody else will say so.
+    pub fn lost(&mut self, gone: impl Fn(&str) -> bool) -> Vec<T> {
+        let names: Vec<String> = self.0.keys().filter(|c| gone(c)).cloned().collect();
+        names.iter().filter_map(|c| self.0.remove(c)).collect()
+    }
+}
+
+/// Whether one of these modules (kind, number of its first control) has this key, knob or dial.
+pub fn attached(modules: &[(&str, u16)], control: &str) -> bool {
+    let (kind, number) = control.split_once('.').unwrap_or((control, "0"));
+    let Ok(number) = number.parse::<u16>() else { return false };
+    let count = match kind {
+        "keys" => 15,
+        "knobs" => 3,
+        _ => 1,
+    };
+    modules.iter().any(|(k, first)| *k == kind && (*first..*first + count).contains(&number))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_goes_to_what_was_pressed() {
+        let mut held = Held::default();
+        held.down("keys.3", "talk while held");
+        assert_eq!(held.up("keys.4"), None, "a key that only woke the deck");
+        assert_eq!(held.up("keys.3"), Some("talk while held"));
+        assert_eq!(held.up("keys.3"), None, "once");
+        // the module drops off USB for two seconds in the middle of it
+        held.down("keys.3", "talk while held");
+        held.down("knobs.4", "note");
+        let left = [("base", 0), ("keys", 15), ("knobs", 3), ("dial", 0)];
+        assert_eq!(held.lost(|c| !attached(&left, c)), ["talk while held"]);
+        assert_eq!(held.up("knobs.4"), Some("note"), "another module's press goes on");
+        assert!(attached(&left, "dial") && attached(&left, "keys.29") && !attached(&left, "keys.14") && !attached(&left, "dial.1"));
+    }
 
     const HOLD: Bound = Bound { hold: true, double: false };
     const DOUBLE: Bound = Bound { hold: false, double: true };

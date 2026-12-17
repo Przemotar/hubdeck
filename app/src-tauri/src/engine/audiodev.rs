@@ -1,6 +1,7 @@
 //! The default speakers and microphone: list them and make one the default. Windows has no public
 //! call for setting the default; every tool (SoundSwitch, EarTrumpet, NirCmd) uses the same
-//! undocumented `IPolicyConfig` interface of the audio service, and so do we.
+//! undocumented `IPolicyConfig` interface of the audio service, and so do we. Linux asks the
+//! PulseAudio/PipeWire server through `pactl`.
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -185,7 +186,55 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod platform {
+    use super::Device;
+    use crate::engine::volume::pactl;
+
+    /// The sinks or sources of the PulseAudio/PipeWire server. A device's id is its `pactl` name
+    /// (`alsa_output.pci-0000_00_1f.3.analog-stereo`), its name the description the desktop's
+    /// own sound settings show.
+    pub fn list(input: bool) -> Result<Vec<Device>, String> {
+        let json = pactl(&["--format=json", "list", if input { "sources" } else { "sinks" }])?;
+        let default = pactl(&[if input { "get-default-source" } else { "get-default-sink" }]).unwrap_or_default();
+        parse(&json, default.trim(), input)
+    }
+
+    pub fn set_default(id: &str) -> Result<(), String> {
+        pactl(&[if id_is_source(id)? { "set-default-source" } else { "set-default-sink" }, id]).map(|_| ())
+    }
+
+    /// `set_default` gets only the id: a source is what `list sources short` names.
+    fn id_is_source(id: &str) -> Result<bool, String> {
+        let sources = pactl(&["list", "sources", "short"])?;
+        Ok(sources.lines().any(|l| l.split('\t').nth(1) == Some(id)))
+    }
+
+    /// `pactl --format=json list sinks|sources` (PulseAudio 16 or newer, and PipeWire's
+    /// pipewire-pulse, whose `pactl` is PulseAudio's). Every sink has a source that records what
+    /// it plays, its monitor: that is no microphone and is left out.
+    pub(super) fn parse(json: &str, default: &str, input: bool) -> Result<Vec<Device>, String> {
+        let all: Vec<serde_json::Value> = serde_json::from_str(json.trim()).map_err(|e| format!("pactl's device list was not understood: {e}"))?;
+        let text = |v: &serde_json::Value, key: &str| v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        Ok(all
+            .iter()
+            .filter(|d| {
+                let monitor = !text(d, "monitor_source").is_empty() || text(d, "name").ends_with(".monitor") || d.pointer("/properties/device.class").and_then(|c| c.as_str()) == Some("monitor");
+                !(input && monitor)
+            })
+            .filter_map(|d| {
+                let id = text(d, "name");
+                if id.is_empty() {
+                    return None;
+                }
+                let name = Some(text(d, "description")).filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone());
+                Some(Device { default: id == default, id, name })
+            })
+            .collect())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
     use super::Device;
 
@@ -195,6 +244,53 @@ mod platform {
 
     pub fn set_default(_id: &str) -> Result<(), String> {
         Err("switching audio devices is not available on this system yet".into())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::platform::parse;
+
+    // the fields `pactl --format=json` writes (PulseAudio src/utils/pactl.c), cut to what is read
+    const SINKS: &str = r#"[{"index":54,"state":"SUSPENDED","name":"alsa_output.pci-0000_00_1f.3.analog-stereo","description":"Built-in Audio Analog Stereo","monitor_source":"alsa_output.pci-0000_00_1f.3.analog-stereo.monitor","properties":{"device.class":"sound"}},
+        {"index":70,"state":"RUNNING","name":"alsa_output.usb-FiiO_DAC-E10-00.iec958-stereo","description":"FiiO USB DAC-E10 Digital Stereo (IEC958)","monitor_source":"alsa_output.usb-FiiO_DAC-E10-00.iec958-stereo.monitor","properties":{}}]"#;
+    const SOURCES: &str = r#"[{"index":54,"name":"alsa_output.pci-0000_00_1f.3.analog-stereo.monitor","description":"Monitor of Built-in Audio Analog Stereo","monitor_source":"alsa_output.pci-0000_00_1f.3.analog-stereo","properties":{"device.class":"monitor"}},
+        {"index":55,"name":"alsa_input.pci-0000_00_1f.3.analog-stereo","description":"Built-in Audio Analog Stereo","monitor_source":"","properties":{"device.class":"sound"}},
+        {"index":71,"name":"alsa_input.usb-fifine_Microphone-00.mono-fallback","description":"","monitor_source":"","properties":{}}]"#;
+
+    #[test]
+    fn sinks_are_listed_with_the_default_marked() {
+        let d = parse(SINKS, "alsa_output.usb-FiiO_DAC-E10-00.iec958-stereo", false).unwrap();
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].name, "Built-in Audio Analog Stereo");
+        assert_eq!(d[0].id, "alsa_output.pci-0000_00_1f.3.analog-stereo");
+        assert!(!d[0].default && d[1].default);
+        assert_eq!(super::find(&d, "fiio").unwrap().id, "alsa_output.usb-FiiO_DAC-E10-00.iec958-stereo");
+    }
+
+    #[test]
+    fn a_monitor_is_no_microphone() {
+        let d = parse(SOURCES, "alsa_input.pci-0000_00_1f.3.analog-stereo", true).unwrap();
+        assert_eq!(d.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Built-in Audio Analog Stereo", "alsa_input.usb-fifine_Microphone-00.mono-fallback"]);
+        assert!(d[0].default);
+    }
+
+    #[test]
+    fn what_is_no_list_is_an_error() {
+        assert!(parse("Invalid format value", "", false).is_err());
+        assert!(parse("[]", "", false).unwrap().is_empty());
+    }
+
+    /// Lists (never changes) the audio devices: `cargo test -p hubdeck list_audio -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn list_audio_devices() {
+        println!("outputs: {:?}", super::list(false));
+        println!("inputs: {:?}", super::list(true));
+        // setting the device that already is the default changes nothing but proves the call works
+        let current = super::list(false).unwrap().into_iter().find(|d| d.default).expect("a default output");
+        super::platform::set_default(&current.id).expect("pactl set-default-sink works");
+        assert!(super::list(false).unwrap().iter().any(|d| d.default && d.id == current.id));
     }
 }
 

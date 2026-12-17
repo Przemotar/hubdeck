@@ -586,7 +586,7 @@ pub fn personal_tour(app: &AppHandle, polish: bool) -> Result<String, String> {
     p.id = uuid::Uuid::new_v4().to_string();
     p.name = if polish { "Twoja wycieczka po HubDecku".into() } else { "Your HubDeck tour".into() };
     let launch = |target: &str, label: &str, image: Option<String>| -> super::profile::Binding {
-        let short: String = label.chars().take(12).collect();
+        let short = super::apps::key_label(label);
         serde_json::from_value(json!({"action": "core.launch", "params": {"target": target}, "look": {"label": short, "image": image}})).unwrap_or_else(|_| super::profile::Binding {
             action: String::new(),
             params: json!({}),

@@ -118,6 +118,13 @@ pub const PREVIOUS_PAGE: &str = ":previous";
 const TEST_COPY_RUNS: [&str; 11] =
     ["core.page", "core.nextPage", "core.previousPage", "core.profile", "core.clock", "core.timer", "core.lighting", "core.deckBrightness", "core.dialGallery", "core.saver", "core.pet"];
 
+/// Whether this is a test copy that must not run `action`. Asked by every way an action can run: calls to
+/// the user's own apps went round [`Executor::run`], and a walk's press could have taken a song off his
+/// list (2026-12-17; his app was off).
+pub fn test_copy_holds(action: &str) -> bool {
+    crate::automation::get().is_some() && !crate::automation::real_deck() && !TEST_COPY_RUNS.contains(&action)
+}
+
 /// The app, to send keys, clicks and text from its main thread: on macOS 26 enigo's keyboard
 /// layout lookup (TSMGetInputSourceProperty) stops the app when called from any other thread
 /// (the owner's deck test, session 9: a shortcut key crashed HubDeck).
@@ -177,7 +184,7 @@ impl Executor {
         // HubDeck (no media keys, volume, shortcuts, programs, smart home...)
         // The film copy (`automation::real_deck`) drives the real deck for the owner's hands, so its
         // actions run (2026-10-15: his dial turn on the film changed nothing)
-        if crate::automation::get().is_some() && !crate::automation::real_deck() && !TEST_COPY_RUNS.contains(&binding.action.as_str()) {
+        if test_copy_holds(&binding.action) {
             log::info!("test copy: {} not run (it would act on this computer)", binding.action);
             return Ok(Outcome::default());
         }
@@ -224,33 +231,10 @@ impl Executor {
                 midi::cc(&port, ch, cc, param_f64(p, "value", 127.0) as u8)?;
             }
 
-            ("core.launch", InputEvent::Press(true)) => {
-                let target = param_str(p, "target").trim();
-                if target.is_empty() {
-                    return Err("nothing to open: set a target".into());
-                }
-                // a key may name an installed app instead of its program ("Visual Studio Code",
-                // as the assistant wrote them, session 6): open that app
-                if let Err(e) = crate::system::shell_open(target) {
-                    match super::installed::target_named(target).or_else(|| super::apps::seen_named(target)) {
-                        Some(t) if t != target => crate::system::shell_open(&t)?,
-                        _ => return Err(e),
-                    }
-                }
-            }
-
             (super::actions::HTTP, InputEvent::Press(true)) => {
                 let (code, text) = http_request(param_str(p, "method"), param_str(p, "url"), param_str(p, "body"), param_str(p, "headers"))?;
                 let short: String = text.trim().chars().take(40).collect();
                 out.feedback = Some(Feedback { value: None, caption: if short.is_empty() { format!("{code}") } else { format!("{code} {short}") } });
-            }
-
-            ("core.game", InputEvent::Press(true)) => {
-                let target = param_str(p, "game").trim();
-                if target.is_empty() {
-                    return Err("pick a game first".into());
-                }
-                crate::system::shell_open(target)?;
             }
 
             ("core.hotkey", InputEvent::Press(true)) if param_str(p, "mode") == "game" => {
@@ -581,8 +565,14 @@ impl Executor {
             ("core.monitor", InputEvent::Turn(d)) => out.monitor_step = Some(d as i32),
             ("core.monitor", InputEvent::Press(true)) if param_str(p, "press") == "next" => out.monitor_step = Some(1),
             ("core.monitor", InputEvent::Press(true)) => {
-                let tool = if cfg!(target_os = "macos") { "/System/Applications/Utilities/Activity Monitor.app" } else { "taskmgr.exe" };
-                crate::system::shell_open(tool)?;
+                let tool = if cfg!(target_os = "macos") {
+                    "/System/Applications/Utilities/Activity Monitor.app".to_string()
+                } else if cfg!(target_os = "linux") {
+                    linux_system_monitor()?
+                } else {
+                    "taskmgr.exe".to_string()
+                };
+                crate::system::shell_open(&tool)?;
             }
 
             ("core.brightness", InputEvent::Turn(_) | InputEvent::Slide(_)) => {
@@ -595,6 +585,24 @@ impl Executor {
                 let value = value.clamp(0.0, 100.0);
                 brightness::set(which, value);
                 out.feedback = Some(Feedback { value: Some(value / 100.0), caption: "Brightness".into() });
+            }
+
+            #[cfg(windows)]
+            ("core.monitorInput", InputEvent::Press(true) | InputEvent::Turn(_)) => super::monitor_input::run(p, input)?,
+
+            #[cfg(windows)]
+            ("core.monitorVolume", InputEvent::Turn(_) | InputEvent::Slide(_)) => {
+                use super::monitor_volume;
+
+                let which = brightness::Which::from_param(param_str(p, "monitor"));
+                let value = match input {
+                    InputEvent::Turn(d) => monitor_volume::get(which)? + param_f64(p, "step", 5.0) as f32 * d as f32,
+                    InputEvent::Slide(v) => v as f32,
+                    InputEvent::Press(_) => unreachable!("matched above"),
+                };
+                let value = value.clamp(0.0, 100.0);
+                monitor_volume::set(which, value);
+                out.feedback = Some(Feedback { value: Some(value / 100.0), caption: "Monitor volume".into() });
             }
 
             ("obs.scene", InputEvent::Press(true)) => obs::request(obs::Request::Scene(param_str(p, "scene").trim().to_string())),
@@ -751,6 +759,44 @@ pub fn split_args(text: &str) -> Vec<String> {
     out
 }
 
+/// Whether a press opens a program, a game, a file or an address: [`open`] does it, beside the deck.
+pub fn opens(action: &str) -> bool {
+    matches!(action, "core.launch" | "core.game")
+}
+
+/// Opens what the key names, on a thread of its own: the system takes 30-160 ms to start a program and 2.5 s
+/// to give up on a network folder that is not there (measured 2026-12-17), and the deck's pictures stood
+/// still that long.
+pub fn open(action: &str, p: &serde_json::Value) -> Result<(), String> {
+    use crate::system::shell_open_beside;
+    if action == "core.game" {
+        let target = param_str(p, "game").trim();
+        return if target.is_empty() { Err("pick a game first".into()) } else { shell_open_beside(target) };
+    }
+    let target = param_str(p, "target").trim();
+    if target.is_empty() {
+        return Err("nothing to open: set a target".into());
+    }
+    // a key may name an installed app instead of its program ("Visual Studio Code",
+    // as the assistant wrote them, session 6): open that app
+    shell_open_beside(target).or_else(|e| match super::installed::target_named(target).or_else(|| super::apps::seen_named(target)) {
+        Some(t) if t != target => shell_open_beside(&t),
+        _ => Err(e),
+    })
+}
+
+/// A started program goes its own way. Elsewhere than on Windows one that has ended stays in the system's
+/// list until somebody asks how it ended: a thread of its own does.
+fn let_run(child: std::process::Child) {
+    #[cfg(not(windows))]
+    {
+        let mut child = child;
+        let _ = std::thread::Builder::new().name("started program".into()).stack_size(64 * 1024).spawn(move || child.wait());
+    }
+    #[cfg(windows)]
+    drop(child);
+}
+
 /// Start a program or script; scripts go through their interpreter. Never waits for it.
 fn run_command(command: &str, args: &str, folder: &str, hidden: bool) -> Result<(), String> {
     let command = command.trim().trim_matches('"');
@@ -784,7 +830,7 @@ fn run_command(command: &str, args: &str, folder: &str, hidden: bool) -> Result<
     }
     #[cfg(not(windows))]
     let _ = hidden;
-    cmd.spawn().map(|_| ()).map_err(|e| format!("cannot run {command}: {e}"))
+    cmd.spawn().map(let_run).map_err(|e| format!("cannot run {command}: {e}"))
 }
 
 /// The `entity` param of a Home Assistant action, e.g. `light.desk`.
@@ -868,7 +914,7 @@ fn mac_screenshot(combo: &str) -> Option<Result<(), String>> {
         let home = std::env::var("HOME").unwrap_or_default();
         format!("{home}/Desktop/Screenshot {}.png", chrono::Local::now().format("%Y-%m-%d at %H.%M.%S"))
     };
-    let spawn = |cmd: &str, args: Vec<String>| std::process::Command::new(cmd).args(args).spawn().map(|_| ()).map_err(|e| e.to_string());
+    let spawn = |cmd: &str, args: Vec<String>| std::process::Command::new(cmd).args(args).spawn().map(let_run).map_err(|e| e.to_string());
     match key.as_str() {
         "3" => Some(spawn("/usr/sbin/screencapture", vec![file()])),
         "4" => Some(spawn("/usr/sbin/screencapture", vec!["-i".into(), file()])),
@@ -899,9 +945,99 @@ fn open_closed_app(target: &volume::Target) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Linux system monitors: the desktop's own first (`XDG_CURRENT_DESKTOP` is a list such as
+/// `ubuntu:GNOME`, `X-Cinnamon` or `KDE`), then the others, for a desktop not listed here.
+const LINUX_MONITORS: &[(&str, &[&str])] = &[
+    ("kde", &["plasma-systemmonitor", "ksysguard"]),
+    ("gnome", &["gnome-system-monitor"]),
+    ("cinnamon", &["gnome-system-monitor"]),
+    ("budgie", &["gnome-system-monitor"]),
+    ("unity", &["gnome-system-monitor"]),
+    ("pantheon", &["gnome-system-monitor"]),
+    ("xfce", &["xfce4-taskmanager"]),
+    ("mate", &["mate-system-monitor"]),
+    ("lxqt", &["qps"]),
+    ("lxde", &["lxtask"]),
+];
+
+/// The system monitors to try on a desktop, best first, each once.
+fn linux_monitor_candidates(desktop: &str) -> Vec<&'static str> {
+    let names: Vec<String> = desktop.split(':').map(|d| d.trim().to_ascii_lowercase()).map(|d| d.strip_prefix("x-").map(str::to_string).unwrap_or(d)).collect();
+    let own = LINUX_MONITORS.iter().filter(|(d, _)| names.iter().any(|n| n == d)).flat_map(|(_, m)| m.iter());
+    let mut out: Vec<&'static str> = Vec::new();
+    for m in own.chain(LINUX_MONITORS.iter().flat_map(|(_, m)| m.iter())) {
+        if !out.contains(m) {
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// The first of `programs` found in the folders of `path` (a `PATH` value).
+fn first_installed(programs: &[&'static str], path: &std::ffi::OsStr) -> Option<&'static str> {
+    let dirs: Vec<std::path::PathBuf> = std::env::split_paths(path).collect();
+    programs.iter().copied().find(|p| dirs.iter().any(|d| d.join(p).is_file()))
+}
+
+/// The desktop's system monitor (KDE's, GNOME's...), or the first one installed.
+fn linux_system_monitor() -> Result<String, String> {
+    let candidates = linux_monitor_candidates(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default());
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    first_installed(&candidates, &path).map(str::to_string).ok_or_else(|| format!("no system monitor is installed (looked for {})", candidates.join(", ")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_picks_the_desktop_s_own_system_monitor() {
+        assert_eq!(linux_monitor_candidates("KDE")[..2], ["plasma-systemmonitor", "ksysguard"]);
+        assert_eq!(linux_monitor_candidates("ubuntu:GNOME")[0], "gnome-system-monitor");
+        assert_eq!(linux_monitor_candidates("X-Cinnamon")[0], "gnome-system-monitor");
+        assert_eq!(linux_monitor_candidates("sway")[0], "plasma-systemmonitor", "an unknown desktop tries them all");
+        assert_eq!(linux_monitor_candidates("XFCE")[0], "xfce4-taskmanager");
+        let all = linux_monitor_candidates("");
+        assert_eq!(all.len(), 7, "every program once: {all:?}");
+    }
+
+    #[test]
+    fn linux_takes_the_first_installed_system_monitor() {
+        let dir = std::env::temp_dir().join(format!("hubdeck-monitors-{}", std::process::id()));
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(b.join("ksysguard"), "").unwrap();
+        std::fs::write(b.join("qps"), "").unwrap();
+        let path = std::env::join_paths([&a, &b]).unwrap();
+        let kde = linux_monitor_candidates("KDE");
+        assert_eq!(first_installed(&kde, &path), Some("ksysguard"), "plasma-systemmonitor is not there");
+        assert_eq!(first_installed(&linux_monitor_candidates("LXQt"), &path), Some("qps"));
+        assert_eq!(first_installed(&kde, &std::env::join_paths([&a]).unwrap()), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A press opens its program from a thread that ends right after: a script without a window leaves a file.
+    /// `cargo test -p hubdeck a_thread_of_its_own_opens -- --ignored`
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn a_thread_of_its_own_opens_the_program() {
+        let dir = std::env::temp_dir().join(format!("hubdeck-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (script, mark) = (dir.join("opened.vbs"), dir.join("opened.txt"));
+        std::fs::write(&script, format!("CreateObject(\"Scripting.FileSystemObject\").CreateTextFile(\"{}\").Close", mark.display())).unwrap();
+        let target = script.to_string_lossy().into_owned();
+        std::thread::spawn(move || open("core.launch", &json!({"target": target}))).join().unwrap().unwrap();
+        for _ in 0..50 {
+            if mark.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(mark.exists(), "the program did not run");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn date_and_time_are_filled_in_typed_text() {
@@ -971,7 +1107,7 @@ mod tests {
 
     #[test]
     fn launch_without_target_explains() {
-        let mut x = Executor::default();
-        assert!(x.run(&binding("core.launch", json!({})), InputEvent::Press(true)).unwrap_err().contains("target"));
+        assert!(open("core.launch", &json!({})).unwrap_err().contains("target"));
+        assert!(open("core.game", &json!({})).unwrap_err().contains("pick a game"));
     }
 }

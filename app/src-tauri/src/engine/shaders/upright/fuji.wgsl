@@ -1,868 +1,827 @@
-// Fuji as one picture in the 480x480 world square (`world()`, as the Halloween scenes): lying the
-// deck shows its band y 104..376, upright its column x 104..376. Three zones (owner, 2026-10-29): the centre 3x3, seen both ways, holds what makes the
-// scene (the mountain, the sun, the torii, the banner); the sides, seen lying only, a black pine on
-// the left shore and a pagoda on a hill on the right, reeds in the water; the top and the bottom,
-// seen upright only, cranes in the sky and the branches coming down, a boatman on the lake and
-// reeds in front; the corners are never seen.
-// Japan A, after the owner's reference picture (2026-10-26, the Japanese mood): a bright,
-// flat, saturated day held dark by design. The top row: a blue sky with soft clouds, a big
-// red-orange sun low in the middle behind the mountain, cherry branches with dense pink blossom
-// and dark red buds coming in from both top corners; the middle row: Mount Fuji, deep blue with a
-// wide snow cap and shaded ridges, a vermilion torii standing in the water on the right; the bottom
-// row: the calm lake mirroring the mountain, the sun and the torii, a thin line of trees on the
-// shore. On the left a red banner hangs from a string with 日本 in black.
-// Laid out on the key windows (owner, 2026-10-29): the centre 3x3 windows stand at x and y 100..180, 200..280, 300..380 of the square
-// in both turns (within 4 px), the gaps between them at 180..200 and 280..300. The horizon runs
-// through the middle of the middle row, the sun and the peak sit in the row above, their mirror in
-// the row below; every line that matters (the shore, the torii's beams and feet, the waterline under
-// the boat) lies inside a window, and only trunks, pillars and slopes cross a gap.
-const SHORE = 240.0;
-const TORII_FOOT = 342.0;
-const TORII_TOP = 224.0;
-const TORII_X = 340.0;
-// the sun centred in its window (the row above the horizon runs y 104..179 lying, 101..180 upright),
-// the peak just under its middle
-const SUN_C = vec2<f32>(240.0, 141.0);
-const SUN_R = 24.0;
-const PEAK = vec2<f32>(240.0, 148.0);
-const BANNER_X = 118.0;
-const BANNER_Y = 14.0;
-fn fbm(p: vec2<f32>) -> f32 {
-    var v = 0.0;
-    var a = 0.5;
-    var q = p;
-    for (var i = 0; i < 4; i++) {
-        v += a * vnoise(q);
-        q = q * 2.03 + vec2<f32>(17.1, 9.3);
-        a *= 0.5;
-    }
-    return v;
+// Fuji and sakura: the mirror lake. The horizon runs through the middle of the middle row of keys, so every
+// window above it has its mirror below. One backdrop function serves the sky and the water.
+
+const T0: f32 = 0.0;      // seconds added to the clock (for looking at other hours)
+const DAY: f32 = 900.0;   // a day, in seconds
+
+// the scene's state for this pixel's frame
+var<private> T: f32;
+var<private> V: vec2<f32>;
+var<private> tall: bool;
+var<private> hz: f32;       // horizon
+var<private> fx: f32;       // Fuji's axis
+var<private> dusk: f32;
+var<private> dawn: f32;
+var<private> day: f32;
+var<private> c_zen: vec3<f32>;
+var<private> c_mid: vec3<f32>;
+var<private> c_hor: vec3<f32>;
+var<private> c_sun: vec3<f32>;
+var<private> c_lit: vec3<f32>;   // the sun's light
+var<private> c_amb: vec3<f32>;   // the sky's light, in the shadows
+var<private> lamp: f32;
+var<private> c_mist: vec3<f32>;
+var<private> c_haze: vec3<f32>;
+var<private> pagx: f32;
+
+fn aa(d: f32) -> f32 { return clamp(0.5 - d, 0.0, 1.0); }
+fn aaw(d: f32, w: f32) -> f32 { return clamp(0.5 - d / w, 0.0, 1.0); }
+fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
+fn sat3(x: vec3<f32>) -> vec3<f32> { return clamp(x, vec3<f32>(0.0), vec3<f32>(1.0)); }
+fn hex(v: u32) -> vec3<f32> {
+    return vec3<f32>(f32((v >> 16u) & 255u), f32((v >> 8u) & 255u), f32(v & 255u)) / 255.0;
 }
-fn seg(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+fn bump(x: f32) -> f32 { return exp(-x * x); }
+fn press_at(i: i32) -> vec4<f32> { return f.aux[i]; }
+// value noise on whole numbers: the prelude's float hash can wrap (0 to 1) along a cell's edge, a visible seam
+fn ih(x: i32, y: i32) -> f32 {
+    var n = (bitcast<u32>(x) * 1597334677u) ^ (bitcast<u32>(y) * 3812015801u);
+    n = (n ^ (n >> 15u)) * 2246822519u;
+    n = n ^ (n >> 13u);
+    return f32(n & 65535u) / 65535.0;
+}
+fn vn(p: vec2<f32>) -> f32 {
+    let fl = floor(p);
+    let t = p - fl;
+    let u = t * t * (3.0 - 2.0 * t);
+    let x = i32(fl.x);
+    let y = i32(fl.y);
+    return mix(mix(ih(x, y), ih(x + 1, y), u.x), mix(ih(x, y + 1), ih(x + 1, y + 1), u.x), u.y);
+}
+fn fbm3(p: vec2<f32>) -> f32 {
+    let q = vec2<f32>(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) * 2.03 + 17.3;
+    let r = vec2<f32>(0.8 * q.x - 0.6 * q.y, 0.6 * q.x + 0.8 * q.y) * 2.01 + 5.1;
+    return vn(p) * 0.56 + vn(q) * 0.29 + vn(r) * 0.15;
+}
+fn seg(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, ta: f32, tb: f32) -> f32 {
     let pa = p - a;
     let ba = b - a;
     let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
-    return vec2<f32>(length(pa - ba * h), h);
+    return length(pa - ba * h) - mix(ta, tb, h);
 }
-fn box(p: vec2<f32>, c: vec2<f32>, r: vec2<f32>) -> f32 {
-    let d = abs(p - c) - r;
+fn box(p: vec2<f32>, h: vec2<f32>) -> f32 {
+    let d = abs(p) - h;
     return length(max(d, vec2<f32>(0.0))) + min(max(d.x, d.y), 0.0);
 }
-// the mountain's top edge at x: concave flanks, a small flat crater with notches
-fn fuji_top(x: f32) -> f32 {
-    let t = clamp(abs(x - PEAK.x) / 215.0, 0.0, 1.0);
-    let h = (SHORE - PEAK.y) * pow(1.0 - t, 1.9);
-    let crater = 1.2 * sin(x * 0.9) * smoothstep(9.0, 0.0, abs(x - PEAK.x));
-    return SHORE - h + crater;
+
+fn hour() {
+    let c = fract((T + T0) / DAY + 0.11);
+    day = smoothstep(0.04, 0.30, c) * (1.0 - smoothstep(0.46, 0.70, c));
+    let late = smoothstep(0.35, 0.50, c) * (1.0 - smoothstep(0.86, 0.995, c));
+    dusk = (1.0 - day) * late;
+    dawn = (1.0 - day) * (1.0 - late);
+    c_zen = hex(0x6F8CC6u) * dawn + hex(0x2F80BEu) * day + hex(0x51478Au) * dusk;
+    c_mid = hex(0xDB9FB6u) * dawn + hex(0x78B9D8u) * day + hex(0xC86C74u) * dusk;
+    c_hor = hex(0xF9CFA8u) * dawn + hex(0xDCE6D8u) * day + hex(0xFFA85Eu) * dusk;
+    c_sun = hex(0xEE3F2Cu) * dawn + hex(0xE5341Fu) * day + hex(0xFF4420u) * dusk;
+    c_lit = vec3<f32>(1.12, 0.86, 0.74) * dawn + vec3<f32>(1.08, 1.0, 0.88) * day + vec3<f32>(1.18, 0.74, 0.50) * dusk;
+    c_amb = vec3<f32>(0.56, 0.56, 0.80) * dawn + vec3<f32>(0.52, 0.66, 0.86) * day + vec3<f32>(0.46, 0.40, 0.68) * dusk;
+    c_mist = vec3<f32>(1.0, 0.86, 0.83) * dawn + vec3<f32>(0.92, 0.97, 0.97) * day + vec3<f32>(1.0, 0.72, 0.60) * dusk;
+    c_haze = mix(c_hor, c_mid, 0.45 + 0.30 * dusk);
+    lamp = 0.45 * dawn + 0.22 * day + 1.0 * dusk;
 }
-// the torii at TORII_FOOT: the black curved top beam (kasagi) over a red one, the lower cross beam
-// (nuki), the two pillars and the short middle post; .x distance, .y 1 for black, 0 for red
-fn torii(p: vec2<f32>) -> vec2<f32> {
-    let cx = TORII_X;
-    let top = TORII_TOP;
-    let hgt = TORII_FOOT - TORII_TOP;
-    // the kasagi rises towards both ends; it and the pillars fit one column of windows
-    let ex = (p.x - cx) / 37.0;
-    let lift = 3.6 * ex * ex;
-    let kasagi = box(p + vec2<f32>(0.0, lift), vec2<f32>(cx, top), vec2<f32>(37.0 - 1.6 * ex * ex, 3.2));
-    let shimaki = box(p + vec2<f32>(0.0, lift * 0.6), vec2<f32>(cx, top + 6.0), vec2<f32>(32.0, 2.6));
-    let nuki = box(p, vec2<f32>(cx, top + 28.0), vec2<f32>(30.0, 2.4));
-    let post = box(p, vec2<f32>(cx, top + 17.0), vec2<f32>(2.2, 8.0));
-    // pillars lean in a little towards the top
-    let py = clamp((TORII_FOOT - p.y) / hgt, 0.0, 1.0);
-    let lx = cx - 22.0 + 2.0 * py;
-    let rx = cx + 22.0 - 2.0 * py;
-    let pw = 3.6 - 0.6 * py;
-    let pillars = min(max(abs(p.x - lx) - pw, max(p.y - TORII_FOOT, top - p.y)), max(abs(p.x - rx) - pw, max(p.y - TORII_FOOT, top - p.y)));
-    let red = min(min(shimaki, nuki), min(post, pillars));
-    if (kasagi < red) { return vec2<f32>(kasagi, 1.0); }
-    return vec2<f32>(red, 0.0);
+
+// Fuji's gullies: a = the angle round the cone, v = the way down from the summit
+fn gully(a: f32, v: f32) -> f32 {
+    let w = vn(vec2<f32>(a * 2.0 + 4.0, v * 0.035)) * 0.9;
+    let n1 = 1.0 - abs(vn(vec2<f32>(a * 4.2 + w + 11.0, v * 0.012 + 3.0)) * 2.0 - 1.0);
+    let n2 = 1.0 - abs(vn(vec2<f32>(a * 10.5 + w * 2.2, v * 0.028 + 9.0)) * 2.0 - 1.0);
+    let n3 = vn(vec2<f32>(a * 23.0 + w * 3.0, v * 0.075 + 1.0));
+    return n1 * 0.48 + n2 * 0.32 + n3 * 0.20;
 }
-// the far scene (the sky, the clouds, the sun, the mountain, the trees on the shore): what the lake
-// mirrors
-fn far(p: vec2<f32>, tm: f32) -> vec3<f32> {
-    let v = clamp(p.y / SHORE, 0.0, 1.0);
-    var col = mix(vec3<f32>(0.2, 0.42, 0.74), vec3<f32>(0.56, 0.74, 0.88), smoothstep(0.0, 1.0, v));
-    // soft white clouds drifting, flat-bottomed like in a print
-    let cn = fbm(vec2<f32>(p.x * 0.012 - tm * 0.006, p.y * 0.04));
-    let cloud = smoothstep(0.56, 0.66, cn) * smoothstep(150.0, 20.0, p.y);
-    col = mix(col, vec3<f32>(0.96, 0.97, 1.0) * (0.92 + 0.08 * smoothstep(0.56, 0.75, cn)), cloud * 0.85);
-    // the sun: a flat red-orange disc, a soft warm air round it
-    let ds = length(p - SUN_C);
-    col = mix(col, col + vec3<f32>(0.25, 0.12, 0.0), exp(-max(ds - SUN_R, 0.0) / 30.0) * 0.6);
-    col = mix(col, mix(vec3<f32>(0.96, 0.32, 0.1), vec3<f32>(0.9, 0.18, 0.08), smoothstep(0.0, SUN_R, ds)), smoothstep(SUN_R + 0.8, SUN_R - 0.8, ds));
-    // the mountain
-    let top = fuji_top(p.x);
-    let md = top - p.y;
-    if (md < 1.0) {
-        let dx = p.x - PEAK.x;
-        let h = clamp((SHORE - p.y) / (SHORE - PEAK.y), 0.0, 1.0);
-        // ridges running down from the top, lit on the left, shaded on the right
-        let ang = atan2(dx, (p.y - PEAK.y) + 6.0);
-        let ridge = 0.5 + 0.5 * sin(ang * 26.0 + 2.0 * vnoise(vec2<f32>(ang * 6.0, p.y * 0.05)));
-        var m = mix(vec3<f32>(0.1, 0.17, 0.38), vec3<f32>(0.2, 0.3, 0.55), ridge * 0.6 + 0.2 * smoothstep(40.0, -60.0, dx));
-        m = mix(m, vec3<f32>(0.14, 0.24, 0.44), smoothstep(0.35, 0.0, h) * 0.5);
-        // the snow cap: wide, its lower edge running down the ridges in tongues
-        let snowline = 0.76 - 0.14 * pow(ridge, 3.0) - 0.05 * vnoise(vec2<f32>(p.x * 0.2, 1.0));
-        let snow = smoothstep(snowline - 0.015, snowline + 0.015, h);
-        var s = mix(vec3<f32>(0.96, 0.97, 1.0), vec3<f32>(0.66, 0.74, 0.9), smoothstep(-10.0, 40.0, dx) * 0.8 + (1.0 - ridge) * 0.25);
-        m = mix(m, s, snow);
-        col = mix(col, m, smoothstep(1.0, -1.0, md));
+
+// everything beyond the near water: x from Fuji's axis, h up from the horizon
+fn backdrop(x: f32, h: f32, soft: f32) -> vec3<f32> {
+    let sp = vec2<f32>(-100.0, 99.0 + 2.0 * day - 3.0 * dusk);
+    let ds = length(vec2<f32>(x, h) - sp);
+    // sky
+    var c = mix(c_hor, c_mid, smoothstep(0.0, 78.0, h));
+    c = mix(c, c_zen, smoothstep(52.0, 190.0, h + x * 0.06));
+    c += c_lit * vec3<f32>(0.30, 0.17, 0.09) * exp(-ds / 46.0) * (0.6 + 0.5 * dusk);
+    // sun
+    let disc = aaw(ds - 23.0, 1.0 + soft);
+    c = mix(c, c_sun + vec3<f32>(0.10, 0.16, 0.06) * sat((sp.y - h) / 34.0 + 0.2), disc);
+    // clouds: long, lit from the sun's side
+    let cp = vec2<f32>(x * 0.0100 + h * 0.013 - T * 0.0035, h * 0.036 - x * 0.0035 + 2.0);
+    let cw = vec2<f32>(vn(cp * 2.3 + 7.0) * 0.5, vn(cp * 1.7) * 0.8);
+    let n = fbm3(cp + cw);
+    let n2 = fbm3(cp + cw + vec2<f32>(-0.10 * clamp((x - sp.x) / 90.0, -1.0, 1.0), 0.16));
+    let cl = smoothstep(0.47, 0.70, n) * smoothstep(18.0, 60.0, h);
+    let cs = sat(0.55 + (n - n2) * 3.4);
+    let cc = mix(mix(c_mid, c_amb, 0.35), mix(c_mist, vec3<f32>(1.0, 0.97, 0.95), 0.35), cs);
+    c = mix(c, mix(cc, vec3<f32>(1.0, 0.62, 0.42), disc * 0.8), cl * (0.78 - 0.48 * disc));
+
+    // Fuji
+    let H = 125.0;
+    let wd = select(142.0, 128.0, x < 0.0);
+    let ax = abs(x + 1.0);
+    let ph = H * exp(-max(ax - 8.0, 0.0) / wd) - 1.6 * bump((x - 1.0) / 4.5)
+        + 3.0 * bump((x - 62.0) / 9.0) + (vn(vec2<f32>(x * 0.13, 4.0)) - 0.5) * 1.8;
+    let fin = aaw(h - ph, 1.2 + soft);
+    if (fin > 0.0) {
+        let v = H - h;
+        let hw = 8.0 + wd * log(H / clamp(h, 2.0, H));
+        let u = clamp(x / max(hw, 1.0), -0.98, 0.98);
+        let a = asin(u * 0.84) * 1.2;
+        let eu = u * u * u * u;
+        let g = gully(a, v);
+        let g2 = gully(a + 0.055, v + 1.5);
+        let slope = (g - g2) * 2.8 * (1.0 - 0.6 * eu) * (0.22 + 0.78 * smoothstep(4.0, 46.0, v)) * (1.0 - 0.62 * smoothstep(58.0, 100.0, v)) / (1.0 + soft * 1.1);
+        let li = sat(0.50 - u * 0.66 + slope);
+        let se = 0.12 + 0.3 * eu + 0.22 * soft;
+        let sn = smoothstep(-se, se, (44.0 - v) / 30.0 + (g - 0.50) * (1.7 - eu));
+        var rock = mix(hex(0x55609Au), hex(0x4F8290u), smoothstep(40.0, 112.0, v));
+        rock *= 0.74 + 0.44 * g;
+        // the woods of the lower slopes, in broken belts
+        let wd1 = vn(vec2<f32>(x * 0.075, h * 0.16 + 30.0)) * 0.65 + vn(vec2<f32>(x * 0.21, h * 0.42)) * 0.35;
+        rock = mix(rock, hex(0x2F6478u), smoothstep(0.42, 0.62, wd1) * smoothstep(62.0, 92.0, v) * 0.62);
+        let rl = rock * (c_amb * 0.92 + c_lit * li * 0.78);
+        let sl = mix(mix(vec3<f32>(0.56, 0.62, 0.84), c_amb, 0.45), mix(c_lit, vec3<f32>(1.06, 1.02, 1.04), 0.74 + 0.16 * day), smoothstep(0.12, 0.66, li));
+        var m = mix(rl, sl, sn);
+        // air: the foot dissolves
+        m = mix(m, c_haze, 0.10 + 0.66 * exp(-h / 27.0));
+        c = mix(c, m, fin);
     }
-    // low hills on the far shore at both sides, hazed; the right one carries a pagoda
-    let hill = SHORE - 64.0 * exp(-pow((p.x - 446.0) / 38.0, 2.0)) - 18.0 * exp(-pow((p.x - 392.0) / 30.0, 2.0)) - 14.0 * exp(-pow((p.x - 40.0) / 50.0, 2.0)) - 6.0 * exp(-pow((p.x - 150.0) / 40.0, 2.0));
-    if (p.y > hill - 1.0) {
-        // forested: rounded tree tops along its line, crowns in rows down its face, hazed blue with
-        // distance at the top, greener near the shore
-        let crowns = 1.6 * abs(sin(p.x * 0.55 + 1.7 * vnoise(vec2<f32>(p.x * 0.1, 1.0))));
-        let edge = hill - crowns;
-        let rowsv = 0.6 * vnoise(vec2<f32>(p.x * 0.16, p.y * 0.22)) + 0.4 * vnoise(vec2<f32>(p.x * 0.32, p.y * 0.4) + 5.0);
-        var hc = mix(vec3<f32>(0.22, 0.34, 0.46), vec3<f32>(0.1, 0.24, 0.18), smoothstep(edge, SHORE, p.y));
-        hc *= 0.86 + 0.2 * rowsv;
-        hc += vec3<f32>(0.06, 0.08, 0.03) * smoothstep(0.6, 0.8, rowsv) * smoothstep(SHORE, edge, p.y);
-        col = mix(col, hc, smoothstep(edge - 0.8, edge + 0.8, p.y));
+    // a belt of cloud across the mountain's foot
+    let bn = fbm3(vec2<f32>(x * 0.016 + T * 0.006, h * 0.07 - 3.0));
+    let belt = smoothstep(0.42, 0.72, bn) * bump((h - 37.0) / 13.0);
+    c = mix(c, c_mist, belt * 0.72);
+
+    // far hills
+    let h1 = 12.0 + 13.0 * vn(vec2<f32>(x * 0.026 + 7.0, 1.0)) + 5.0 * vn(vec2<f32>(x * 0.085, 5.0)) + 1.4 * vn(vec2<f32>(x * 0.33, 6.0));
+    let fs1 = vn(vec2<f32>(x * 0.085 + h * 0.10, h * 0.06)) - vn(vec2<f32>(x * 0.085 + h * 0.10 + 0.5, h * 0.06 + 0.1));
+    let far = mix(hex(0x48709Cu) * (c_amb * 0.92 + c_lit * (0.26 + 0.40 * fs1)), c_haze, 0.20 + 0.62 * exp(-h / 8.5));
+    c = mix(c, far, aaw(h - h1, 1.2 + soft));
+    // wooded shores, higher at the sides
+    let el = x + fx;          // from the left edge
+    let er = V.x - el;        // from the right edge
+    let h2 = 4.0 + 15.0 * bump((el - pagx) / 40.0) + 25.0 * bump((er - 8.0) / 52.0) * select(1.0, 0.7, tall)
+        + 4.0 * vn(vec2<f32>(x * 0.06, 2.0)) + 3.4 * vn(vec2<f32>(x * 0.31, 8.0));
+    let wi = aaw(h - h2, 1.2 + soft);
+    if (wi > 0.0) {
+        let tp = vec2<f32>(x * 0.27, h * 0.36);
+        let tr = vn(tp) + 0.5 * vn(tp * 2.1 + 3.0);
+        let tr2 = vn(tp + vec2<f32>(0.45, -0.5)) + 0.5 * vn(tp * 2.1 + vec2<f32>(3.9, 2.0));
+        let l2 = sat(0.42 + (tr - tr2) * 0.9 + (h - h2) * 0.02);
+        var w = mix(hex(0x2C5560u), hex(0x6E9560u), l2) * (c_amb * 0.75 + c_lit * 0.62 * l2);
+        // cherry trees in the woods
+        w = mix(w, hex(0xE59AB0u) * (c_amb * 0.55 + c_lit * 0.55 * (0.4 + l2)), smoothstep(0.56, 0.70, vn(vec2<f32>(x * 0.10 + 2.0, h * 0.15)) + (tr - 0.75) * 0.28) * 0.85);
+        w = mix(w, c_haze, 0.14 + 0.34 * exp(-h / 4.0));
+        // the sun behind catches the crowns
+        w += c_lit * vec3<f32>(0.42, 0.28, 0.14) * smoothstep(-3.2, -0.4, h - h2) * exp(-abs(x - sp.x) / 120.0);
+        c = mix(c, w, wi);
     }
-    let pg = pagoda(p);
-    if (pg.x < 1.0) {
-        col = mix(col, mix(pg.yzw, vec3<f32>(0.42, 0.56, 0.74), 0.22), smoothstep(0.8, -0.8, pg.x));
-    }
-    // the thin line of trees on the shore
-    let trees = SHORE - 3.0 - 3.0 * fbm(vec2<f32>(p.x * 0.18, 4.0)) - 2.0 * smoothstep(0.7, 0.9, vnoise(vec2<f32>(p.x * 0.5, 2.0)));
-    if (p.y > trees) {
-        col = mix(col, mix(vec3<f32>(0.08, 0.26, 0.14), vec3<f32>(0.18, 0.42, 0.2), vnoise(vec2<f32>(p.x * 0.4, p.y))), smoothstep(trees - 0.8, trees + 0.8, p.y));
-    }
-    return col;
+    // the air itself glows round the sun
+    c += c_lit * vec3<f32>(0.24, 0.13 + 0.07 * dusk, 0.05) * exp(-ds / 62.0) * (1.0 - disc) * (0.75 + 0.10 * dusk);
+    return c;
 }
-// a tapered limb from a to b, thickness r0 at a and r1 at b: .x distance, .y 0..1 lit (its upper
-// side faces the light), .z the distance along it (px)
-fn limb(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, r0: f32, r1: f32) -> vec3<f32> {
-    let pa = p - a;
-    let ba = b - a;
-    let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
-    let off = pa - ba * h;
-    let rr = mix(r0, r1, h);
-    let up = clamp(-off.y / max(rr, 0.5), -1.0, 1.0);
-    return vec3<f32>(length(off) - rr, 0.5 + 0.5 * up, h * length(ba));
+
+// the three-storey pagoda on the left shore: u from its axis, v up from its foot
+fn pagoda(u: f32, v: f32) -> vec4<f32> {
+    var c = vec4<f32>(0.0);
+    if (abs(u) > 16.0 || v > 38.0 || v < -2.0) { return c; }
+    let st = clamp(floor(v / 8.5), 0.0, 2.0);
+    let lv = v - st * 8.5;
+    let k = 1.0 - st * 0.14;
+    let au = abs(u);
+    let side = sat(0.62 - u / 16.0);
+    let lt = c_amb * 0.62 + c_lit * 0.62 * side;
+    let wall = box(vec2<f32>(u, lv - 2.0), vec2<f32>(5.6 * k, 3.0));
+    let post = max(aa(abs(au - 5.0 * k) - 0.6), aa(abs(au - 2.0 * k) - 0.35));
+    var wc = mix(hex(0xE4D3C0u) * 0.92, hex(0xB83A2Cu), post) * lt;
+    wc = mix(wc, mix(hex(0x3A2F3Au) * lt, vec3<f32>(1.0, 0.72, 0.34), lamp * 0.9), aa(box(vec2<f32>(u, lv - 2.0), vec2<f32>(1.1, 1.4))));
+    wc = mix(wc, hex(0xA8382Cu) * lt, aa(abs(lv - 0.2) - 0.5));        // the balcony rail
+    wc *= 1.0 - 0.40 * smoothstep(2.6, 4.6, lv);                       // the eaves' shadow
+    c = mix(c, vec4<f32>(wc, 1.0), aa(wall));
+    let ru = au / (12.5 * k);
+    let rtop = 9.0 - 4.2 * pow(sat(ru), 0.6) + 1.7 * ru * ru;
+    let roof = max(lv - rtop, (4.2 + 1.7 * ru * ru * ru) - lv);
+    let ra = aa(max(roof, au - 12.5 * k));
+    c = mix(c, vec4<f32>(mix(hex(0x2F3B50u), hex(0x93A6B2u), sat((lv - 4.6) / 3.2) * side) * (lt + 0.12), 1.0), ra);
+    let fin = min(box(vec2<f32>(u, v - 29.0), vec2<f32>(0.6, 5.0)), box(vec2<f32>(u, v - 29.0), vec2<f32>(1.5, 1.6)));
+    return mix(c, vec4<f32>(hex(0xC49A4Cu) * (lt + 0.1), 1.0), aa(fin));
 }
-// the cherry limbs: from, to (x, y, x, y), and their thickness at each end
-const LIMB_AT = array<vec4<f32>, 30>(
-    vec4<f32>(-20.0, 20.0, 60.0, 62.0), vec4<f32>(60.0, 62.0, 120.0, 84.0), vec4<f32>(120.0, 84.0, 176.0, 92.0), vec4<f32>(176.0, 92.0, 204.0, 88.0),
-    vec4<f32>(-20.0, 128.0, 40.0, 108.0), vec4<f32>(40.0, 108.0, 60.0, 62.0), vec4<f32>(40.0, 108.0, 52.0, 150.0), vec4<f32>(52.0, 150.0, 46.0, 176.0),
-    vec4<f32>(150.0, -20.0, 140.0, 30.0), vec4<f32>(140.0, 30.0, 120.0, 84.0), vec4<f32>(120.0, 84.0, 132.0, 100.0), vec4<f32>(90.0, 74.0, 80.0, 96.0),
-    vec4<f32>(176.0, 92.0, 182.0, 106.0), vec4<f32>(140.0, 30.0, 170.0, 40.0), vec4<f32>(60.0, 62.0, 70.0, 40.0), vec4<f32>(500.0, 20.0, 420.0, 62.0),
-    vec4<f32>(420.0, 62.0, 360.0, 84.0), vec4<f32>(360.0, 84.0, 304.0, 92.0), vec4<f32>(304.0, 92.0, 276.0, 88.0), vec4<f32>(500.0, 128.0, 440.0, 108.0),
-    vec4<f32>(440.0, 108.0, 420.0, 62.0), vec4<f32>(440.0, 108.0, 430.0, 128.0), vec4<f32>(330.0, -20.0, 340.0, 30.0), vec4<f32>(340.0, 30.0, 360.0, 84.0),
-    vec4<f32>(352.0, 86.0, 346.0, 130.0), vec4<f32>(346.0, 130.0, 352.0, 166.0), vec4<f32>(360.0, 84.0, 372.0, 102.0), vec4<f32>(304.0, 92.0, 298.0, 106.0),
-    vec4<f32>(340.0, 30.0, 310.0, 40.0), vec4<f32>(420.0, 62.0, 410.0, 40.0),
-);
-const LIMB_R = array<vec2<f32>, 30>(
-    vec2<f32>(5.0, 4.2), vec2<f32>(4.2, 3.2), vec2<f32>(2.6, 1.6), vec2<f32>(1.5, 0.7),
-    vec2<f32>(3.4, 2.7), vec2<f32>(2.7, 2.4), vec2<f32>(1.4, 0.8), vec2<f32>(0.8, 0.5),
-    vec2<f32>(3.2, 2.6), vec2<f32>(2.6, 2.2), vec2<f32>(1.2, 0.5), vec2<f32>(1.2, 0.5),
-    vec2<f32>(0.9, 0.4), vec2<f32>(1.2, 0.6), vec2<f32>(1.2, 0.5), vec2<f32>(5.0, 4.2),
-    vec2<f32>(4.2, 3.2), vec2<f32>(2.6, 1.6), vec2<f32>(1.5, 0.7), vec2<f32>(3.4, 2.7),
-    vec2<f32>(2.7, 2.4), vec2<f32>(1.2, 0.6), vec2<f32>(3.2, 2.6), vec2<f32>(2.6, 2.2),
-    vec2<f32>(1.6, 1.0), vec2<f32>(1.0, 0.5), vec2<f32>(1.2, 0.5), vec2<f32>(0.9, 0.4),
-    vec2<f32>(1.2, 0.6), vec2<f32>(1.2, 0.5),
-);
-// the cherry branches: gnarled, tapering limbs; .x distance, .y lit, .z along
-fn branches(p: vec2<f32>) -> vec3<f32> {
-    // a slow wander off the straight line, so no limb is a ruled stick
-    let pw = p + (vec2<f32>(vnoise(p * 0.09), vnoise(p * 0.09 + 7.3)) - 0.5) * 3.2;
-    var best = vec3<f32>(1e3, 0.5, 0.0);
-    for (var i = 0; i < 30; i++) {
-        let l = LIMB_AT[i];
-        let r = LIMB_R[i];
-        let e = limb(pw, l.xy, l.zw, r.x, r.y);
-        if (e.x < best.x) { best = e; }
+
+// a fishing village on the far shore: thatched roofs, a lamp in each window; u from its left end, h up
+fn village(c0: vec3<f32>, u: f32, h: f32) -> vec3<f32> {
+    if (u < -10.0 || u > 66.0 || h > 60.0) { return c0; }
+    var c = c0;
+    // smoke from one hearth, leaning with the wind
+    let sh = h - 10.0;
+    if (sh > 0.0) {
+        let sxo = u - 27.0 - sh * 0.22 - sin(sh * 0.15 - T * 0.35) * (0.5 + sh * 0.11);
+        let sm = bump(sxo / (1.0 + sh * 0.085)) * smoothstep(0.0, 5.0, sh) * smoothstep(44.0, 8.0, sh) * (0.65 + 0.5 * vn(vec2<f32>(u * 0.2, sh * 0.16 - T * 0.5)));
+        c = mix(c, c_mist, sm * 0.50);
     }
-    return best;
+    let id = clamp(floor(u / 15.0), 0.0, 3.0);
+    let r = fract(id * 0.618 + 0.37);
+    let s = 0.92 + 0.46 * r;
+    let x = (u - id * 15.0 - 7.5 + (r - 0.5) * 3.0) / s;
+    let y = (h - 0.4 - fract(id * 0.43) * 4.0) / s;
+    let li = sat(0.60 - x * 0.07);
+    let lt = c_amb * 0.55 + c_lit * 0.60 * li;
+    let wall = box(vec2<f32>(x, y - 1.6), vec2<f32>(4.1, 2.4));
+    var w = hex(0xE6D6C0u) * lt * (1.0 - 0.35 * smoothstep(2.0, 4.0, y));
+    w = mix(w, mix(hex(0x4A3A3Cu) * lt, vec3<f32>(1.0, 0.74, 0.36), 0.15 + 0.85 * lamp), aa(box(vec2<f32>(abs(x) - 1.8, y - 1.7), vec2<f32>(0.8, 1.0))));
+    c = mix(c, w, aa(wall * s));
+    let roof = max(max(3.2 - y, (y - 8.8) * 0.75 + max(abs(x) - 1.8 - r, 0.0) * 0.78), y - 8.2);
+    c = mix(c, mix(hex(0x5D4A48u), hex(0xB99A6Au), sat(li * 0.6 + (y - 4.0) * 0.10)) * lt, aa(roof * s));
+    return c;
 }
-// the branches near p: the nearest limb as `branches` gives it, and up to four limbs within 20 px
-// (the blossom looks only at those)
-struct Near {
-    best: vec3<f32>,
-    // the limbs themselves, not their indices: indexing the constant table again for every flower
-    // copied it whole each time (a frame cost 25 times the original's)
-    at: array<vec4<f32>, 4>,
-    r: array<vec2<f32>, 4>,
-    n: i32,
+
+// the gate, whole in one key window: u from its axis, v up from the water
+fn torii(u: f32, v: f32) -> vec4<f32> {
+    var c = vec4<f32>(0.0);
+    if (abs(u) > 42.0 || v > 70.0) { return c; }
+    let red = hex(0xE5402Au);
+    let au = abs(u);
+    let s = sign(u);
+    // the four outrigger legs and their ties
+    let lx = min(abs(au - 12.5), abs(au - 29.5));
+    let legs = max(lx - 1.6, v - 25.0);
+    let ties = min(box(vec2<f32>(au - 21.0, v - 20.0), vec2<f32>(11.0, 1.2)), box(vec2<f32>(au - 21.0, v - 10.5), vec2<f32>(10.5, 1.0)));
+    let caps = box(vec2<f32>(lx, v - 25.6), vec2<f32>(2.5, 0.9));
+    let lc = red * (c_amb * 0.50 + c_lit * 0.38);
+    c = mix(c, vec4<f32>(lc * 0.82, 1.0), aa(min(legs, ties)));
+    c = mix(c, vec4<f32>(hex(0x3A3440u) * (c_amb + 0.3), 1.0), aa(caps));
+    // the two great posts, leaning in a little
+    let px0 = 21.0 - v * 0.035;
+    let hw = 3.5 - v * 0.010;
+    let pu = (au - px0) * s;
+    let post = max(abs(pu) - hw, v - 56.0);
+    let nu = clamp(pu / hw, -1.0, 1.0);
+    var lit = 0.30 + 0.70 * sat(0.62 - nu * 0.85);
+    lit *= 1.0 - 0.45 * smoothstep(47.0, 55.0, v);
+    lit *= 1.0 - 0.35 * bump((v - 39.5) / 2.5);
+    var pc = red * (c_amb * 0.42 + c_lit * 0.80 * lit) + c_mid * 0.16 * smoothstep(0.55, 1.0, nu);
+    pc = mix(pc, hex(0x2C2732u) * (c_amb + 0.5 * lit), smoothstep(6.6, 5.8, v));
+    c = mix(c, vec4<f32>(pc, 1.0), aa(post));
+    // nuki, the lower beam
+    let nk = box(vec2<f32>(u, v - 43.5), vec2<f32>(28.0, 2.3));
+    c = mix(c, vec4<f32>(red * (c_amb * 0.45 + c_lit * mix(0.34, 0.78, smoothstep(42.0, 45.4, v))), 1.0), aa(nk));
+    // the tablet
+    let tb = box(vec2<f32>(u, v - 50.5), vec2<f32>(3.6, 5.4));
+    c = mix(c, vec4<f32>(hex(0xD9A646u) * (c_amb * 0.4 + c_lit * 0.65), 1.0), aa(tb));
+    c = mix(c, vec4<f32>(hex(0x27404Au), 1.0), aa(tb + 1.1));
+    // shimaki and kasagi, rising to the ends
+    let lift = 4.6 * pow(au / 38.0, 2.2);
+    let kv = v - 56.0 - lift;
+    let shi = max(abs(kv - 1.6) - 2.0, au - 34.5 - kv * 0.4);
+    c = mix(c, vec4<f32>(red * (c_amb * 0.45 + c_lit * mix(0.30, 0.85, sat(kv / 3.2))), 1.0), aa(shi));
+    let kas = max(abs(kv - 5.0) - 1.7, au - 37.0 - kv * 0.35);
+    c = mix(c, vec4<f32>(mix(hex(0x2B2833u), hex(0x8D8FA0u), smoothstep(4.6, 6.6, kv)) * (c_amb * 0.6 + c_lit * 0.55), 1.0), aa(kas));
+    return c;
 }
-fn branches_near(p: vec2<f32>) -> Near {
-    let pw = p + (vec2<f32>(vnoise(p * 0.09), vnoise(p * 0.09 + 7.3)) - 0.5) * 3.2;
-    var best = vec3<f32>(1e3, 0.5, 0.0);
-    var at = array<vec4<f32>, 4>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    var rs = array<vec2<f32>, 4>(vec2<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
-    var n = 0;
-    let table = LIMB_AT;
-    let radii = LIMB_R;
-    for (var i = 0; i < 30; i++) {
-        let l = table[i];
-        // a limb whose box is far from here: neither drawn nor near
-        if (pw.x < min(l.x, l.z) - 24.0 || pw.x > max(l.x, l.z) + 24.0 || pw.y < min(l.y, l.w) - 24.0 || pw.y > max(l.y, l.w) + 24.0) { continue; }
-        let r = radii[i];
-        let e = limb(pw, l.xy, l.zw, r.x, r.y);
-        if (e.x < best.x) { best = e; }
-        if (e.x < 20.0 && n < 4) {
-            at[n] = l;
-            rs[n] = r;
-            n += 1;
-        }
-    }
-    return Near(best, at, rs, n);
+
+// the boat, bow to the right: u along it, v up from the water
+fn boat(u: f32, v: f32) -> vec4<f32> {
+    var c = vec4<f32>(0.0);
+    if (abs(u) > 44.0 || v > 42.0) { return c; }
+    let wood = hex(0x8A5A3Cu);
+    let uv = vec2<f32>(u, v);
+    // the pole and the man at the stern
+    let sw = sin(T * 0.55) * 2.0;
+    let pa0 = vec2<f32>(-39.0 - sw, 0.0);
+    let pa1 = vec2<f32>(-25.0 + sw * 0.5, 37.0);
+    let pole = seg(uv, pa0, pa1, 0.95, 0.80);
+    let mu = u + 19.0 + (v - 8.0) * 0.10;        // he leans on it
+    let wa = (v - 15.0) / 9.0;
+    let bw = 3.1 + 1.9 * wa * wa - 2.6 * smoothstep(21.5, 24.5, v);
+    let body = max(abs(mu) - bw, max(v - 24.6, 5.0 - v)) * 0.9;
+    let ml = sat(0.55 - mu / 8.0);
+    let fold = 1.0 - 0.25 * step(0.0, 14.0 - v) * bump((mu + 0.5) / 0.8);
+    c = mix(c, vec4<f32>(hex(0x3A5590u) * fold * (c_amb * 0.55 + c_lit * 0.85 * ml), 1.0), aa(body));
+    let sash = max(abs(mu) - bw, abs(v - 14.8) - 1.0);
+    c = mix(c, vec4<f32>(hex(0xC8402Eu) * (c_amb * 0.5 + c_lit * 0.5), 1.0), aa(sash));
+    c = mix(c, vec4<f32>(hex(0xD0A062u) * (c_amb * 0.5 + c_lit * 0.55), 1.0), aa(pole));
+    let ha = mix(pa0, pa1, 0.62);
+    let hb = mix(pa0, pa1, 0.42);
+    let arm = min(seg(uv, vec2<f32>(-20.6, 21.8), ha + vec2<f32>(2.2, -0.4), 2.0, 1.5), seg(uv, vec2<f32>(-19.6, 20.0), hb + vec2<f32>(2.2, 0.6), 1.9, 1.6));
+    c = mix(c, vec4<f32>(hex(0x5878B4u) * (c_amb * 0.55 + c_lit * 0.75 * ml), 1.0), aa(arm));
+    let hands = min(length(uv - ha), length(uv - hb)) - 1.35;
+    let head = length(vec2<f32>(mu + 0.9, v - 26.6)) - 2.7;
+    c = mix(c, vec4<f32>(hex(0xE3AE88u) * (c_amb * 0.4 + c_lit * 0.65), 1.0), aa(min(head, hands)));
+    let hat = max(27.4 - v + abs(mu + 0.8) * 0.06, (v - 32.6) * 0.82 + abs(mu + 0.8) * 0.62);
+    c = mix(c, vec4<f32>(hex(0xE9CB8Au) * (c_amb * 0.42 + c_lit * (0.30 + 0.62 * ml)), 1.0), aa(hat));
+    // the cabin: a bent-bamboo roof, lit from inside
+    let cu = (u - 0.5) / 14.5;
+    let arch = 6.0 + 15.0 * sqrt(max(0.0, 1.0 - pow(abs(cu), 2.7)));
+    let cab = max(max(v - arch, abs(u - 0.5) - 14.5), 5.0 - v);
+    let weave = 0.86 + 0.14 * sin(u * 2.1) * sin(v * 2.1);
+    let cl = sat(0.50 - cu * 0.45 + (v - 13.0) * 0.045);
+    c = mix(c, vec4<f32>(hex(0xC79B5Eu) * weave * (c_amb * 0.42 + c_lit * 0.80 * cl), 1.0), aa(cab));
+    let ribs = abs(abs(u - 0.5) - 8.5) - 0.6;
+    c = mix(c, vec4<f32>(hex(0x7A5230u) * (c_amb * 0.5 + c_lit * 0.6 * cl), 1.0), aa(max(ribs, cab)));
+    let win = max(box(vec2<f32>(u - 0.5, v - 11.5), vec2<f32>(6.0, 3.6)), cab);
+    let shoji = 0.72 + 0.28 * step(0.22, abs(fract((u - 0.5) / 4.0) - 0.5) * 2.0);
+    c = mix(c, vec4<f32>(mix(hex(0xB9A58Cu) * c_amb, vec3<f32>(1.0, 0.74, 0.38), 0.35 + 0.6 * lamp) * shoji, 1.0), aa(win));
+    // hull: low amidships, a long raised bow
+    let t = clamp((u + 30.0) / 66.0, 0.0, 1.0);
+    let sheer = 6.2 + 12.0 * pow(t, 5.0) + 4.0 * pow(1.0 - t, 4.0);
+    let ends = max(u - 25.5 - v * 0.75, -u - 28.5 - v * 0.28);
+    let hull = max(max(v - sheer, ends), -v - 0.5);
+    let hl = 0.45 + 0.55 * sat(v / sheer);
+    var hc = wood * (c_amb * 0.5 + c_lit * 0.62 * hl);
+    hc *= 1.0 - 0.28 * bump((v - sheer * 0.52) / 0.6);
+    hc = mix(hc, hex(0xD6A871u) * (c_amb * 0.45 + c_lit * 0.65), smoothstep(-2.1, -1.5, v - sheer));
+    c = mix(c, vec4<f32>(hc, 1.0), aa(hull));
+    // lantern on a bent rod at the bow
+    let rod = min(seg(uv, vec2<f32>(23.0, 8.0), vec2<f32>(23.5, 26.0), 0.6, 0.5), seg(uv, vec2<f32>(23.5, 26.0), vec2<f32>(30.0, 27.5), 0.5, 0.4));
+    c = mix(c, vec4<f32>(hex(0x4A3428u), 1.0), aa(rod));
+    let lp = vec2<f32>(u - 30.0, v - 21.0);
+    let ln = length(lp / vec2<f32>(3.9, 5.0)) - 1.0;
+    let lcx = mix(vec3<f32>(0.96, 0.44, 0.20), vec3<f32>(1.0, 0.90, 0.60), sat(-ln * 1.3)) * (0.80 + 0.25 * lamp) * (0.93 + 0.07 * step(0.4, fract(lp.y * 0.5)));
+    c = mix(c, vec4<f32>(lcx, 1.0), aa(ln * 3.9));
+    c = mix(c, vec4<f32>(hex(0x3A2A24u), 1.0), aa(box(vec2<f32>(lp.x, abs(lp.y) - 5.0), vec2<f32>(2.0, 0.7))));
+    return c;
 }
-// how near a point is to the limbs listed (no wander: a flower's place, not a pixel)
-fn near_limbs(c: vec2<f32>, nb: Near) -> f32 {
-    var d = 1e3;
-    for (var k = 0; k < nb.n; k++) {
-        let l = nb.at[k];
-        let r = nb.r[k];
-        d = min(d, limb(c, l.xy, l.zw, r.x, r.y).x);
-    }
+
+// the cherry wood, in corner coordinates (x from the side edge, y down): the distance to it
+fn wood_d(p: vec2<f32>) -> f32 {
+    // along the top and the side, so that the middle of the corner window stays open
+    var d = seg(p, vec2<f32>(-12.0, 36.0), vec2<f32>(22.0, 18.0), 5.2, 4.0);
+    d = min(d, seg(p, vec2<f32>(22.0, 18.0), vec2<f32>(56.0, 9.0), 4.0, 2.8));
+    d = min(d, seg(p, vec2<f32>(56.0, 9.0), vec2<f32>(90.0, 13.0), 2.8, 1.8));
+    d = min(d, seg(p, vec2<f32>(90.0, 13.0), vec2<f32>(117.0, 27.0), 1.8, 0.8));
+    d = min(d, seg(p, vec2<f32>(22.0, 18.0), vec2<f32>(38.0, -6.0), 2.4, 1.6));
+    d = min(d, seg(p, vec2<f32>(96.0, 15.0), vec2<f32>(105.0, 42.0), 1.3, 0.6));
+    d = min(d, seg(p, vec2<f32>(-2.0, 31.0), vec2<f32>(7.0, 58.0), 2.6, 1.6));
+    d = min(d, seg(p, vec2<f32>(7.0, 58.0), vec2<f32>(5.0, 92.0), 1.6, 0.7));
+    d = min(d, seg(p, vec2<f32>(48.0, 11.0), vec2<f32>(68.0, 31.0), 1.4, 0.6));
     return d;
 }
-// cherry bark: dark red-brown, its upper side catching the light, the horizontal lenticels
-fn bark(b: vec3<f32>, p: vec2<f32>) -> vec3<f32> {
-    var c = mix(vec3<f32>(0.11, 0.05, 0.05), vec3<f32>(0.36, 0.2, 0.17), b.y);
-    let band = smoothstep(0.82, 0.97, abs(sin(b.z * 0.9 + 2.0 * vnoise(p * 0.2)))) * step(0.45, vnoise(vec2<f32>(b.z * 0.25, 3.0)));
-    c = mix(c, vec3<f32>(0.5, 0.36, 0.32), band * 0.45 * b.y);
-    // the rim a touch darker, so a limb reads against the sky
-    return c * (0.75 + 0.25 * smoothstep(0.0, -1.4, b.x));
-}
-// a cherry blossom: five petals with the notch at each tip, radius r, turned by a and squashed by
-// sq (seen at an angle); .x distance, .y how far out along its petal (0..1), .z across the petal
-// (-1..1), .w distance from the heart / r
-fn flower(q0: vec2<f32>, r: f32, a: f32, sq: f32) -> vec4<f32> {
-    let cs = vec2<f32>(cos(a), sin(a));
-    var q = vec2<f32>(q0.x * cs.x + q0.y * cs.y, -q0.x * cs.y + q0.y * cs.x);
-    q.y /= sq;
-    let sector = 1.2566371;
-    let th = atan2(q.y, q.x);
-    let k0 = floor(th / sector + 0.5);
-    var best = vec4<f32>(1e3, 0.0, 0.0, length(q) / r);
-    // the petal this side of the pixel and its neighbour on the nearer side
-    let side = select(-1.0, 1.0, th / sector - k0 > 0.0);
-    for (var j = 0; j < 2; j++) {
-        let ang = (k0 + f32(j) * side) * sector;
-        let ca = vec2<f32>(cos(ang), sin(ang));
-        let u = vec2<f32>(q.x * ca.x + q.y * ca.y, -q.x * ca.y + q.y * ca.x);
-        let e = (u - vec2<f32>(0.55 * r, 0.0)) / vec2<f32>(0.5 * r, 0.36 * r);
-        var dp = (length(e) - 1.0) * 0.36 * r;
-        let notch = length(u - vec2<f32>(1.07 * r, 0.0)) - 0.16 * r;
-        dp = max(dp, -notch);
-        if (dp < best.x) { best = vec4<f32>(dp, clamp(u.x / r, 0.0, 1.0), clamp(u.y / (0.36 * r), -1.0, 1.0), length(q) / r); }
-    }
-    best.x *= min(sq, 1.0);
-    return best;
-}
-// a blossom's colour: deep pink at the heart to near white at the tips, a faint midrib, the side
-// away from the light shaded, the stamens a ring of gold round a crimson eye
-fn flower_col(fl: vec4<f32>, shade: f32) -> vec3<f32> {
-    var c = mix(vec3<f32>(0.8, 0.27, 0.46), vec3<f32>(0.98, 0.68, 0.8), smoothstep(0.08, 0.5, fl.y));
-    c = mix(c, vec3<f32>(1.0, 0.91, 0.95), smoothstep(0.55, 0.95, fl.y));
-    c *= 1.0 - 0.1 * smoothstep(0.25, 0.0, abs(fl.z)) * smoothstep(0.15, 0.4, fl.y);
-    c *= 0.9 + 0.1 * fl.z * shade;
-    // each petal's own edge, so the five read apart
-    c *= 0.86 + 0.14 * smoothstep(0.0, -0.7, fl.x);
-    c = mix(c, vec3<f32>(0.6, 0.08, 0.22), smoothstep(0.24, 0.1, fl.w));
-    c = mix(c, vec3<f32>(1.0, 0.84, 0.42), smoothstep(0.07, 0.0, abs(fl.w - 0.27)) * 0.85);
-    return c;
-}
-// a Japanese black pine on the left shore (seen lying only), leaning out over the water: a crooked,
-// tapering trunk with plated bark and flat clouds of needles at its branch ends; .x distance, .yzw
-fn pine(p: vec2<f32>) -> vec4<f32> {
-    if (p.x > 112.0 || p.y < 110.0 || p.y > 380.0) { return vec4<f32>(1e3, 0.0, 0.0, 0.0); }
-    let pw = p + (vec2<f32>(vnoise(p * 0.12), vnoise(p * 0.12 + 5.0)) - 0.5) * 1.4;
-    // from the bank at the bottom left, leaning out over the water, the pads in the windows
-    var tr = limb(pw, vec2<f32>(22.0, 362.0), vec2<f32>(30.0, 320.0), 5.4, 4.6);
-    var segs = array<vec4<f32>, 9>(
-        vec4<f32>(30.0, 320.0, 24.0, 286.0), vec4<f32>(24.0, 286.0, 38.0, 250.0), vec4<f32>(38.0, 250.0, 58.0, 222.0), vec4<f32>(58.0, 222.0, 84.0, 210.0),
-        vec4<f32>(38.0, 250.0, 14.0, 236.0), vec4<f32>(58.0, 222.0, 50.0, 180.0), vec4<f32>(50.0, 180.0, 60.0, 150.0), vec4<f32>(50.0, 180.0, 22.0, 160.0),
-        vec4<f32>(26.0, 300.0, 50.0, 320.0),
-    );
-    var rads = array<vec2<f32>, 9>(vec2<f32>(4.6, 4.0), vec2<f32>(4.0, 3.3), vec2<f32>(3.3, 2.5), vec2<f32>(2.4, 1.5), vec2<f32>(2.0, 1.1), vec2<f32>(2.4, 1.7), vec2<f32>(1.7, 1.0), vec2<f32>(1.5, 0.9), vec2<f32>(1.6, 0.9));
-    for (var i = 0; i < 9; i++) {
-        let e = limb(pw, segs[i].xy, segs[i].zw, rads[i].x, rads[i].y);
-        if (e.x < tr.x) { tr = e; }
-    }
-    // the pads: centre, half width, height; each a cloud of needles, domed and lumpy on top, flat
-    // underneath, as the gardeners shape a black pine
-    var pads = array<vec4<f32>, 6>(
-        vec4<f32>(80.0, 206.0, 17.0, 9.5), vec4<f32>(60.0, 146.0, 16.0, 9.0), vec4<f32>(14.0, 232.0, 14.0, 8.0),
-        vec4<f32>(22.0, 156.0, 12.0, 7.0), vec4<f32>(52.0, 316.0, 12.0, 6.5), vec4<f32>(46.0, 260.0, 10.0, 6.0),
-    );
-    var pd = 1e3;
-    var lit = 0.0;
-    var needle = 0.5;
-    var low = 0.0;
-    for (var i = 0; i < 6; i++) {
-        let pad = pads[i];
-        if (abs(p.x - pad.x) > pad.z + 8.0 || abs(p.y - pad.y) > pad.w + 8.0) { continue; }
-        var dc = 1e3;
-        for (var k = 0; k < 7; k++) {
-            let t = f32(k) / 3.0 - 1.0;
-            let cc = vec2<f32>(pad.x + t * pad.z * 0.78, pad.y - pad.w * 0.28 * (1.0 - t * t) + 1.6 * (hash(vec2<f32>(f32(k), f32(i) + 0.5)) - 0.5));
-            let rc = pad.w * (0.5 + 0.32 * (1.0 - abs(t))) * (0.85 + 0.3 * hash(vec2<f32>(f32(i), f32(k) + 9.0)));
-            let dk = length(p - cc) - rc;
-            // a smooth union, so the lumps flow into one cloud
-            let hk = clamp(0.5 + 0.5 * (dk - dc) / 3.0, 0.0, 1.0);
-            dc = mix(dk, dc, hk) - 3.0 * hk * (1.0 - hk);
-        }
-        // needles fanning up from the pad's root: fine streaks, and a bristly rim
-        let root = vec2<f32>(pad.x, pad.y + pad.w * 1.6);
-        let fan = atan2(p.x - root.x, root.y - p.y);
-        let st = 0.5 + 0.5 * sin(fan * 70.0 + 3.0 * vnoise(p * 0.5 + f32(i)));
-        dc += 0.7 * (st - 0.5);
-        dc = max(dc, p.y - (pad.y + pad.w * 0.42 + 1.2 * (vnoise(vec2<f32>(p.x * 0.35, f32(i))) - 0.5)));
-        if (dc < pd) {
-            pd = dc;
-            lit = clamp((pad.y + pad.w * 0.4 - p.y) / (pad.w * 1.2), 0.0, 1.0);
-            needle = st;
-            low = smoothstep(pad.y - pad.w * 0.1, pad.y + pad.w * 0.42, p.y);
-        }
-    }
-    if (pd < 0.8) {
-        var g = mix(vec3<f32>(0.03, 0.09, 0.06), vec3<f32>(0.24, 0.4, 0.2), lit * lit);
-        g *= 0.8 + 0.35 * needle;
-        // glints of light on the needle tips at the top
-        g += vec3<f32>(0.12, 0.14, 0.06) * step(0.9, hash(floor(p * 1.3))) * lit;
-        g *= 1.0 - 0.5 * low;
-        return vec4<f32>(pd, g);
-    }
-    var bk = mix(vec3<f32>(0.09, 0.07, 0.06), vec3<f32>(0.34, 0.27, 0.22), tr.y);
-    bk *= 1.0 - 0.35 * smoothstep(0.55, 0.72, vnoise(vec2<f32>(tr.z * 0.45, pw.x * 0.5 + pw.y * 0.5)));
-    return vec4<f32>(tr.x, bk * (0.8 + 0.2 * smoothstep(0.0, -1.2, tr.x)));
-}
-// a three-storey pagoda on the right hill (seen lying only): a stone plinth, vermilion storeys with
-// dark doors and posts, gold brackets under each roof, wide slate roofs with tile ribs and up-turned
-// eaves, the spire with its rings; .x distance, .yzw its colour (painted back to front)
-fn pagoda(p: vec2<f32>) -> vec4<f32> {
-    // on the hill's top (y 176), the whole of it in the row of windows above the horizon
-    let q = (p - vec2<f32>(446.0, 178.0)) / 0.78;
-    if (abs(q.x) > 28.0 || q.y > 3.0 || q.y < -96.0) { return vec4<f32>(1e3, 0.0, 0.0, 0.0); }
-    var dm = 1e3;
-    var col = vec3<f32>(0.0);
-    let plinth = box(q, vec2<f32>(0.0, -1.5), vec2<f32>(13.0, 2.5));
-    if (plinth < 0.5) { col = vec3<f32>(0.42, 0.42, 0.45) * (0.85 + 0.15 * step(0.0, -q.y - 2.5)); }
-    dm = min(dm, plinth);
-    var bottoms = array<vec3<f32>, 3>(vec3<f32>(-4.0, 14.0, 9.5), vec3<f32>(-26.0, 12.0, 7.8), vec3<f32>(-46.0, 11.0, 6.4));
-    for (var i = 0; i < 3; i++) {
-        let fi = f32(i);
-        let yb = bottoms[i].x;
-        let hh = bottoms[i].y;
-        let bw = bottoms[i].z;
-        let body = box(q, vec2<f32>(0.0, yb - hh * 0.5), vec2<f32>(bw, hh * 0.5));
-        if (body < 0.5) {
-            var c = vec3<f32>(0.66, 0.17, 0.08);
-            // posts at the corners and beside the door, a dark door, a railing round its foot
-            c *= 1.0 - 0.3 * smoothstep(0.9, 0.3, abs(abs(q.x) - bw * 0.55));
-            let door = box(q, vec2<f32>(0.0, yb - hh * 0.42), vec2<f32>(2.0, hh * 0.32));
-            c = mix(c, vec3<f32>(0.08, 0.05, 0.05), smoothstep(0.5, -0.5, door));
-            c = mix(c, vec3<f32>(0.78, 0.62, 0.38), smoothstep(0.6, 0.0, abs(q.y - (yb - 2.2))) * 0.8);
-            // lit from the left
-            c *= 0.8 + 0.25 * smoothstep(bw, -bw, q.x);
-            col = c;
-        }
-        dm = min(dm, body);
-        // the gold bracket band under the eaves
-        let yr = yb - hh;
-        let brk = box(q, vec2<f32>(0.0, yr - 0.8), vec2<f32>(bw + 2.0, 1.0));
-        if (brk < 0.5) { col = vec3<f32>(0.62, 0.48, 0.2) * (0.8 + 0.2 * step(0.5, fract(q.x * 0.6))); }
-        dm = min(dm, brk);
-        // the roof: concave, wide at the eaves, its ends turned up
-        let w = 21.0 - fi * 3.4;
-        let ye = yr - 1.6;
-        let yt = ye - 6.5;
-        let t = clamp((q.y - yt) / (ye - yt), 0.0, 1.0);
-        let wy = mix(w * 0.4, w, pow(t, 1.6));
-        let ybot = ye - 3.4 * pow(clamp(abs(q.x) / w, 0.0, 1.0), 3.0);
-        let roof = max(max(abs(q.x) - wy, yt - q.y), q.y - ybot);
-        if (roof < 0.5) {
-            var c = mix(vec3<f32>(0.1, 0.1, 0.13), vec3<f32>(0.22, 0.22, 0.27), smoothstep(-w, w, -q.x));
-            c *= 0.8 + 0.3 * smoothstep(0.35, 0.05, abs(fract(q.x / 2.0) - 0.5));
-            // the eave's edge catches the light
-            c = mix(c, vec3<f32>(0.42, 0.42, 0.46), smoothstep(1.0, 0.0, ybot - q.y) * 0.6);
-            col = c;
-        }
-        dm = min(dm, roof);
-    }
-    // the spire: a pole with rings and a jewel on top
-    let pole = box(q, vec2<f32>(0.0, -76.0), vec2<f32>(0.8, 13.0));
-    if (pole < 0.5) {
-        var c = vec3<f32>(0.42, 0.33, 0.16);
-        c = mix(c, vec3<f32>(0.66, 0.54, 0.26), step(0.55, fract(-q.y / 2.6)) * step(q.y, -66.0) * step(-84.0, q.y));
-        col = c;
-    }
-    dm = min(dm, pole);
-    let jewel = length(q - vec2<f32>(0.0, -90.0)) - 1.8;
-    if (jewel < 0.5) { col = vec3<f32>(0.75, 0.6, 0.3); }
-    dm = min(dm, jewel);
-    // the rings stand out from the pole
-    let rings = max(box(q, vec2<f32>(0.0, -75.0), vec2<f32>(2.0, 9.0)), 0.4 - abs(fract(-q.y / 2.6) - 0.5) * 2.0);
-    if (rings < 0.5) { col = vec3<f32>(0.55, 0.44, 0.2); }
-    dm = min(dm, rings);
-    return vec4<f32>(dm * 0.78, col);
-}
-// a triangle's distance (negative inside)
-fn tri(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
-    let e0 = b - a;
-    let e1 = c - b;
-    let e2 = a - c;
-    let v0 = p - a;
-    let v1 = p - b;
-    let v2 = p - c;
-    let pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
-    let pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
-    let pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
-    let sg = sign(e0.x * e2.y - e0.y * e2.x);
-    let d0 = vec2<f32>(dot(pq0, pq0), sg * (v0.x * e0.y - v0.y * e0.x));
-    let d1 = vec2<f32>(dot(pq1, pq1), sg * (v1.x * e1.y - v1.y * e1.x));
-    let d2 = vec2<f32>(dot(pq2, pq2), sg * (v2.x * e2.y - v2.y * e2.x));
-    let d = min(min(d0, d1), d2);
-    return -sqrt(d.x) * sign(d.y);
-}
-// a sampan with its boatman (seen upright only): a wooden hull of planks, the bow rising to a point,
-// an arched roof of reed mats amidships, the man in indigo at the stern with a straw hat, poling;
-// .x distance, .yzw colour
-fn boat(p: vec2<f32>, c: vec2<f32>) -> vec4<f32> {
-    let q = (p - c) / 1.35;
-    if (abs(q.x) > 30.0 || q.y < -34.0 || q.y > 26.0) { return vec4<f32>(1e3, 0.0, 0.0, 0.0); }
-    var col = vec3<f32>(0.0);
-    var dm = 1e3;
-    // the pole first: behind the man, into the water ahead of the stern
-    let pole = seg(q, vec2<f32>(20.0, -30.0), vec2<f32>(2.0, 22.0)).x - 0.55;
-    if (pole < 0.4) { col = vec3<f32>(0.58, 0.5, 0.3); }
-    dm = min(dm, pole);
-    // the hull: the gunwale rising to the bow (left) and a little at the stern, a rounded keel
-    let u = q.x / 24.0;
-    let top = -3.0 - 7.0 * pow(clamp(-u - 0.45, 0.0, 1.0) / 0.55, 2.0) - 1.5 * pow(clamp(u - 0.6, 0.0, 1.0) / 0.4, 2.0);
-    let bot = 3.5 - 4.5 * u * u - 5.0 * pow(clamp(-u - 0.55, 0.0, 1.0) / 0.45, 1.5);
-    let hull = max(max(top - q.y, q.y - bot), abs(q.x) - 24.0 - 3.0 * clamp(-u, 0.0, 1.0));
-    if (hull < 0.4) {
-        var hc = vec3<f32>(0.34, 0.21, 0.12);
-        // planks along it, the gunwale's rail lit
-        hc *= 0.82 + 0.18 * step(0.5, fract((q.y - top) / 2.2));
-        hc = mix(hc, vec3<f32>(0.55, 0.38, 0.22), smoothstep(1.2, 0.0, q.y - top));
-        hc *= 0.85 + 0.15 * smoothstep(20.0, -20.0, q.x);
-        col = hc;
-    }
-    dm = min(dm, hull);
-    // the arched mat roof amidships
-    let rq = q - vec2<f32>(-3.0, -3.0);
-    let arch = max(length(rq / vec2<f32>(9.0, 9.5)) - 1.0, rq.y) * 9.0;
-    let open = length(rq / vec2<f32>(6.0, 6.5)) - 1.0;
-    let roof = max(arch, -max(open * 6.0, -rq.x - 3.0));
-    if (roof < 0.4) {
-        var mc = vec3<f32>(0.6, 0.46, 0.24);
-        mc *= 0.8 + 0.2 * step(0.5, fract(atan2(rq.y, rq.x) * 6.0));
-        mc *= 0.75 + 0.35 * smoothstep(9.0, -9.0, rq.x + rq.y);
-        col = mc;
-    }
-    dm = min(dm, roof);
-    let inside = max(open * 6.0, rq.y);
-    if (inside < 0.4 && roof > 0.0) { col = vec3<f32>(0.08, 0.06, 0.05); dm = min(dm, inside); }
-    // the boatman at the stern: a robe, arms on the pole, a head under a wide conical hat
-    let mq = q - vec2<f32>(15.0, 0.0);
-    let robe = max(box(mq, vec2<f32>(0.0, -10.0), vec2<f32>(3.2 - 0.06 * (-mq.y - 3.0), 7.0)), mq.y + 3.0);
-    let arm = seg(mq, vec2<f32>(-1.0, -14.0), vec2<f32>(3.6, -18.0)).x - 1.1;
-    if (min(robe, arm) < 0.4) {
-        col = vec3<f32>(0.14, 0.18, 0.34) * (0.75 + 0.35 * smoothstep(3.0, -3.0, mq.x)) * (0.9 + 0.1 * step(0.5, fract(mq.y * 0.4)));
-    }
-    dm = min(dm, min(robe, arm));
-    let face = length(mq - vec2<f32>(0.2, -19.2)) - 1.9;
-    if (face < 0.4) { col = vec3<f32>(0.72, 0.52, 0.38); }
-    dm = min(dm, face);
-    let hq = mq - vec2<f32>(0.2, -21.0);
-    let hat = max(abs(hq.x) * 0.42 + hq.y + 0.2, -hq.y - 3.6) * 0.9;
-    if (hat < 0.4) {
-        var hc = vec3<f32>(0.72, 0.6, 0.34) * (0.7 + 0.35 * smoothstep(5.0, -5.0, hq.x));
-        hc *= 0.9 + 0.1 * step(0.5, fract(atan2(hq.y + 3.6, hq.x) * 5.0));
-        hc = mix(hc, vec3<f32>(0.3, 0.22, 0.12), smoothstep(0.6, 0.0, abs(hq.y + 0.4)) * 0.7);
-        col = hc;
-    }
-    dm = min(dm, hat);
-    return vec4<f32>(dm * 1.35, col);
-}
-// reeds standing in the water from the line `base`, between x0 and x1: tapering, arching blades in
-// two greens, a few feathery plumes; .x distance, .yzw colour
-fn reeds(p: vec2<f32>, x0: f32, x1: f32, base: f32, tm: f32) -> vec4<f32> {
-    if (p.x < x0 - 16.0 || p.x > x1 + 16.0 || p.y > base + 2.0 || p.y < base - 84.0) { return vec4<f32>(1e3, 0.0, 0.0, 0.0); }
-    var best = vec4<f32>(1e3, 0.0, 0.0, 0.0);
-    for (var i = 0; i < 12; i++) {
-        let fi = f32(i);
-        let x = mix(x0, x1, (fi + 0.6 * hash(vec2<f32>(fi, x0))) / 12.0);
-        let h = 38.0 + 40.0 * hash(vec2<f32>(fi, x1));
-        let bend = (hash(vec2<f32>(x0, fi)) - 0.5) * 22.0 + 2.5 * sin(tm * 0.7 + fi * 1.3);
-        let t = clamp((base - p.y) / h, 0.0, 1.0);
-        let bx = x + bend * t * t;
-        let w = 1.7 * (1.0 - t) + 0.25;
-        let across = (p.x - bx) / w;
-        let dd = max(abs(p.x - bx) - w, max(p.y - base, base - h - p.y));
-        if (dd < best.x) {
-            var g = mix(vec3<f32>(0.1, 0.2, 0.08), vec3<f32>(0.3, 0.42, 0.14), clamp(0.5 - across * 0.5, 0.0, 1.0));
-            g = mix(g, vec3<f32>(0.42, 0.38, 0.2), hash(vec2<f32>(fi, 7.0)) * 0.4 * t);
-            best = vec4<f32>(dd, g);
-        }
-        // a plume on some: soft, tan, leaning with the blade
-        if (hash(vec2<f32>(fi, 9.0)) > 0.55) {
-            let pc = vec2<f32>(x + bend, base - h);
-            let pq = p - pc - vec2<f32>(bend * 0.08, -5.0);
-            let pl = length(pq / vec2<f32>(2.4, 6.0)) - 1.0 + 0.25 * (vnoise(p * 1.1) - 0.5);
-            if (pl * 2.4 < best.x) { best = vec4<f32>(pl * 2.4, vec3<f32>(0.66, 0.56, 0.42) * (0.8 + 0.3 * vnoise(p * 0.8))); }
-        }
-    }
-    return best;
-}
-fn torii_col(t: vec2<f32>, p: vec2<f32>) -> vec3<f32> {
-    let red = mix(vec3<f32>(0.86, 0.22, 0.08), vec3<f32>(0.62, 0.12, 0.05), smoothstep(TORII_X - 9.0, TORII_X + 21.0, p.x));
-    return mix(red, vec3<f32>(0.08, 0.06, 0.06), t.y);
-}
-// the red banner on the left with 日本: .x distance to the cloth, the cloth's colour in .yzw
-fn banner(p: vec2<f32>, tm: f32) -> vec4<f32> {
-    // drawn at its old height, 104 px down the square
-    let sway = 1.0 * sin(tm * 0.8) * clamp((p.y - 110.0) / 80.0, 0.0, 1.0);
-    let q = p - vec2<f32>(sway, BANNER_Y);
-    // it ends above the left key's label (it hid the start of "Lubię to")
-    let cloth = box(q, vec2<f32>(BANNER_X, 124.0), vec2<f32>(9.5, 26.0));
-    if (cloth > 1.0) { return vec4<f32>(cloth, 0.0, 0.0, 0.0); }
-    var col = vec3<f32>(0.74, 0.08, 0.07) * (0.92 + 0.12 * vnoise(vec2<f32>(q.x * 0.3, q.y * 0.08)));
-    // folds of the cloth
-    col *= 0.9 + 0.1 * sin(q.x * 0.6 + q.y * 0.05);
-    // 日: a box with a middle bar
-    let a = abs(box(q, vec2<f32>(BANNER_X, 111.0), vec2<f32>(4.6, 6.6))) - 1.0;
-    let a2 = seg(q, vec2<f32>(BANNER_X - 4.2, 111.0), vec2<f32>(BANNER_X + 4.2, 111.0)).x - 0.9;
-    // 本: a long bar, a stem, two sweeps, a short bar across the stem
-    var b = seg(q, vec2<f32>(BANNER_X - 6.5, 127.0), vec2<f32>(BANNER_X + 6.5, 127.0)).x - 1.0;
-    b = min(b, seg(q, vec2<f32>(BANNER_X, 121.0), vec2<f32>(BANNER_X, 145.0)).x - 1.0);
-    b = min(b, seg(q, vec2<f32>(BANNER_X - 0.4, 128.0), vec2<f32>(BANNER_X - 7.0, 138.0)).x - 0.9);
-    b = min(b, seg(q, vec2<f32>(BANNER_X + 0.4, 128.0), vec2<f32>(BANNER_X + 7.0, 138.0)).x - 0.9);
-    b = min(b, seg(q, vec2<f32>(BANNER_X - 3.5, 138.0), vec2<f32>(BANNER_X + 3.5, 138.0)).x - 0.85);
-    let ink = min(min(a, a2), b);
-    col = mix(col, vec3<f32>(0.05, 0.03, 0.03), smoothstep(0.6, -0.6, ink));
-    return vec4<f32>(cloth, col);
-}
-fn rot(v: vec2<f32>, a: f32) -> vec2<f32> {
-    let c = cos(a);
-    let s = sin(a);
-    return vec2<f32>(v.x * c + v.y * s, -v.x * s + v.y * c);
-}
-// a gust of wind now and then (about every 23 s, a few seconds long): 0 calm .. 1
-fn gust_at(t: f32) -> f32 {
-    return pow(max(sin(t * 0.27 + 1.3), 0.0), 8.0);
-}
-// a cherry petal at q (its own space, the tip up), radius r, narrowed by `narrow` (seen edge-on as it
-// turns), edge soft by aa: .x coverage, .y 0 at the base .. 1 at the tip
-fn petal_cov(q: vec2<f32>, r: f32, narrow: f32, aa: f32) -> vec2<f32> {
-    let u = vec2<f32>(q.x / max(narrow, 0.2), q.y);
-    let t = clamp((r - u.y) / (2.0 * r), 0.0, 1.0);
-    let wd = r * 0.82 * pow(t, 0.5) * (1.0 - 0.12 * t) + 0.35;
-    var d = max(abs(u.x) - wd, abs(u.y) - r);
-    d = max(d, -(length(u - vec2<f32>(0.0, -r * 1.06)) - r * 0.24));
-    return vec2<f32>(smoothstep(aa, -aa, d * max(narrow, 0.2)), t);
-}
-fn petal_col(t: f32, back: bool) -> vec3<f32> {
-    var c = mix(vec3<f32>(0.93, 0.56, 0.68), vec3<f32>(1.0, 0.92, 0.95), smoothstep(0.1, 0.9, t));
-    if (back) { c *= vec3<f32>(0.88, 0.84, 0.88); }
-    return c;
-}
-// Each petal's state this frame, the same for every pixel: worked out once per 16x16 group of pixels
-// into `PET` (one thread a petal), then every pixel only draws (the per-pixel version cost 19 of
-// 41 ms a frame on the software renderer). a: x, y, its turn, its flip (in the air) or its time on
-// the water; b: radius, depth 0 far .. 1 near, its fade in (air) or sinking (water), 0 none / 1 air /
-// 2 on the water.
-const NPET: u32 = 40u;
-var<workgroup> PET: array<vec4<f32>, 80>;
-// the petals that reach this group's 16x16 pixels, so a pixel looks at those only
-var<workgroup> NEAR: array<u32, 40>;
-var<workgroup> NNEAR: atomic<u32>;
-fn petal_state(i: i32, t: f32, gust: f32) {
-    let fi = f32(i);
-    var life = 0.0;
-    var o = vec2<f32>(0.0);
-    var seed = 0.0;
-    var kick = vec2<f32>(0.0);
-    var shaken = false;
-    var none = false;
-    if (i < 24) {
-        let period = 16.0 + 10.0 * hash(vec2<f32>(fi, 1.7));
-        let cyc = (t + hash(vec2<f32>(fi, 3.3)) * period) / period;
-        let n = floor(cyc);
-        life = fract(cyc) * period;
-        seed = fi * 7.31 + n * 1.97;
-        // off a blossom along one of the two trees' arms
-        let s = hash(vec2<f32>(seed, 1.0));
-        let left = hash(vec2<f32>(seed, 2.0)) < 0.5;
-        o = select(vec2<f32>(mix(460.0, 276.0, s), 54.0 + 40.0 * s), vec2<f32>(mix(20.0, 204.0, s), 54.0 + 40.0 * s), left) + (vec2<f32>(hash(vec2<f32>(seed, 3.0)), hash(vec2<f32>(seed, 4.0))) - 0.5) * vec2<f32>(16.0, 22.0);
-    } else {
-        // a press: a handful off the branch above the key, thrown out and falling (the two latest
-        // presses, eight petals each)
-        let k = (i - 24) / 8;
-        let b = f.aux[k];
-        life = t - b.z;
-        none = b.w < 0.5 || life < 0.0 || life > 12.0;
-        seed = fi * 3.7 + b.z * 13.1;
-        let kc = world(b.xy);
-        // off the nearer tree's blossoms above the key (none hang over the sun)
-        let bx = select(max(kc.x, 282.0), min(kc.x, 198.0), kc.x < 240.0);
-        o = vec2<f32>(bx + (hash(vec2<f32>(seed, 5.0)) - 0.5) * 40.0, 70.0 + 40.0 * hash(vec2<f32>(seed, 6.0)));
-        kick = (vec2<f32>(hash(vec2<f32>(seed, 7.0)), hash(vec2<f32>(seed, 8.0))) - vec2<f32>(0.5, 0.8)) * vec2<f32>(70.0, 30.0);
-        shaken = true;
-    }
-    let z = hash(vec2<f32>(seed, 9.0));
-    let vy = mix(12.0, 24.0, z) * (0.85 + 0.3 * hash(vec2<f32>(seed, 10.0)));
-    let drift = (hash(vec2<f32>(seed, 11.0)) - 0.4) * 8.0;
-    let swing = mix(6.0, 14.0, z);
-    let w = 1.1 + 0.8 * hash(vec2<f32>(seed, 12.0));
-    let ph = hash(vec2<f32>(seed, 13.0)) * 6.28;
-    // its landing: on the lake, lower (nearer) for a nearer petal
-    let yland = SHORE + 8.0 + z * z * 200.0;
-    let tland = (yland - o.y) / vy;
-    let kicked = kick * (1.0 - exp(-min(life, tland) * 1.5)) / 1.5;
-    let r = mix(2.4, 5.8, z);
-    var a = vec4<f32>(0.0);
-    var bb = vec4<f32>(0.0);
-    if (!none && life < tland) {
-        // in the air: a pendulum swing across, slower at the ends of each swing, turning over
-        let x = o.x + drift * life + swing * sin(w * life + ph) + kicked.x + gust * mix(20.0, 45.0, z);
-        let y = o.y + vy * life - 3.0 * abs(cos(w * life + ph)) + kicked.y;
-        let ang = 0.7 * cos(w * life + ph) + gust * 0.8 + hash(vec2<f32>(seed, 14.0)) * 6.28;
-        let flip = cos(life * (1.4 + 1.6 * hash(vec2<f32>(seed, 15.0))) + ph);
-        a = vec4<f32>(x, y, ang, flip);
-        bb = vec4<f32>(r, z, smoothstep(0.0, 0.4, life), 1.0);
-    } else if (!none) {
-        // on the water: drifting, a small ring at first, then sinking
-        let fl = life - tland;
-        let stay = select(9.0 + 6.0 * hash(vec2<f32>(seed, 16.0)), 3.0, shaken);
-        if (fl <= stay) {
-            let xl = o.x + drift * tland + swing * sin(w * tland + ph) + kicked.x + 3.0 * fl * (hash(vec2<f32>(seed, 17.0)) - 0.5);
-            a = vec4<f32>(xl, yland + 0.6 * sin(fl * 1.3 + ph), hash(vec2<f32>(seed, 18.0)) * 6.28 + fl * 0.1, fl);
-            bb = vec4<f32>(r, z, smoothstep(stay - 2.0, stay, fl), 2.0);
-        }
-    }
-    PET[2 * i] = a;
-    PET[2 * i + 1] = bb;
-}
-// whether petal state (a, bb) reaches the square's box lo..hi
-fn petal_reaches(a: vec4<f32>, bb: vec4<f32>, lo: vec2<f32>, hi: vec2<f32>) -> bool {
-    if (bb.w < 0.5) { return false; }
-    let m = select(vec2<f32>(bb.x + 3.0), vec2<f32>(bb.x * 2.6 + 12.0, 8.0), bb.w > 1.5);
-    return a.x + m.x >= lo.x && a.x - m.x <= hi.x && a.y + m.y >= lo.y && a.y - m.y <= hi.y;
-}
-// Petals coming off the blossoms on both trees (owner, 2026-10-29: falling as a
-// real petal, gusts of wind, floating on the lake, a press shaking off a handful): each falls swinging and turning over, the nearer ones bigger and softer, leans with
-// the gusts, lands on the lake at its own depth with a small ring and floats there a while, then
-// sinks; a press shakes a handful off the branch above the key. Drawn last, the floating ones too
-// (one pass over the petals).
-fn petals(p: vec2<f32>, base: vec3<f32>) -> vec3<f32> {
-    var col = base;
-    // one pass for both: nothing floats above the shore
-    let water = p.y > SHORE - 6.0;
-    let n = atomicLoad(&NNEAR);
-    for (var j = 0u; j < n; j++) {
-        let i = NEAR[j];
-        let a = PET[2u * i];
-        let bb = PET[2u * i + 1u];
-        let r = bb.x;
-        let z = bb.y;
-        let floating = bb.w > 1.5;
-        if (bb.w < 0.5 || (floating && !water)) { continue; }
-        if (!floating) {
-            if (abs(p.x - a.x) > r + 3.0 || abs(p.y - a.y) > r + 3.0) { continue; }
-            let q = rot(p - a.xy, a.z);
-            let pc = petal_cov(q, r, 0.3 + 0.7 * abs(a.w), mix(0.6, 1.5, z * z));
-            col = mix(col, petal_col(pc.y, a.w < 0.0), pc.x * mix(0.6, 0.95, z) * bb.z);
-        } else {
-            if (abs(p.x - a.x) > r * 2.6 + 12.0 || abs(p.y - a.y) > 8.0) { continue; }
-            let fl = a.w;
-            let sink = bb.z;
-            if (fl < 2.5) {
-                let rq = (p - a.xy) / vec2<f32>(1.0, 0.32);
-                let rr = abs(length(rq) - fl * 7.0);
-                col += vec3<f32>(0.4, 0.5, 0.6) * smoothstep(1.1, 0.0, rr) * (1.0 - fl / 2.5) * 0.4 * mix(0.6, 1.0, z);
+
+// blossoms over a picture: two sizes of flowers on jittered grids, the near ones larger
+fn blossoms(c0: vec3<f32>, p: vec2<f32>, sd: f32, near_sun: f32) -> vec3<f32> {
+    var c = c0;
+    let d0 = wood_d(p + (vec2<f32>(vn(p * 0.11 + sd), vn(p * 0.11 + 40.0 + sd)) - 0.5) * 7.0);
+    if (d0 > 34.0) { return c; }
+    // the mass behind: soft, darker, seen through
+    let mn = vn(p * 0.16 + sd) * 0.6 + vn(p * 0.34 + 9.0) * 0.4;
+    let cm = vn(p * 0.045 + sd * 3.0 + 2.0) + 0.24 * exp(-length(p - vec2<f32>(8.0, 12.0)) / 45.0);
+    let mass = smoothstep(0.0, 6.0, smoothstep(0.34, 0.74, cm) * 19.0 - 1.0 - d0 + (mn - 0.5) * 14.0);
+    let mc = mix(hex(0xB5628Cu), hex(0xF0A6BCu), smoothstep(0.30, 0.70, mn)) * (c_amb * 0.62 + c_lit * 0.46);
+    c = mix(c, mc, mass * 0.80);
+    var cov = max(mass, aa(d0));      // what is there to take a shadow
+    // wood
+    let wt = vn(p * vec2<f32>(0.35, 0.9) + 3.0);
+    let up = wood_d(p + vec2<f32>(-1.2, -1.6));
+    let wl = sat(0.35 + (up - d0) * 0.34 + (wt - 0.5) * 0.5);
+    c = mix(c, mix(hex(0x3B2530u), hex(0xA9785Eu), wl) * (c_amb * 0.45 + c_lit * 0.65), aa(d0));
+    // flowers
+    for (var i = 0; i < 18; i++) {
+        let l = i / 9;
+        let k = i % 9;
+        let cell = select(12.5, 16.5, l == 1);
+        let q = p / cell + vec2<f32>(sd * 7.0 + f32(l) * 13.4, f32(l) * 5.3);
+        let ci = floor(q) + vec2<f32>(f32(k % 3) - 1.0, f32(k / 3) - 1.0);
+        let h1 = hash(ci + 3.1);
+        let h2 = hash(ci + 47.7);
+        let h3 = hash(ci + 91.3);
+        let o = (q - ci - vec2<f32>(0.2 + 0.6 * h1, 0.2 + 0.6 * h2)) * cell;
+        let R = cell * (0.56 + 0.18 * h3);
+        if (length(o) > R + 3.0) { continue; }
+        let ctr = p - o;
+        let dw = wood_d(ctr);
+        let clump = smoothstep(0.34, 0.74, vn(ctr * 0.045 + sd * 3.0 + 2.0) + 0.24 * exp(-length(ctr - vec2<f32>(8.0, 12.0)) / 45.0));
+        let room = 19.0 * clump - f32(l) * 3.0;
+        if (dw > room) {
+            // a bud hanging at the edge of the cluster
+            if (l == 0 && dw < 15.0 && h3 > 0.45 && wood_d(ctr - vec2<f32>(0.0, 8.0)) < dw - 5.0) {
+                let stalk = seg(o, vec2<f32>((h1 - 0.5) * 5.0, -dw - 1.0), vec2<f32>(0.0, -2.0), 0.45, 0.45);
+                c = mix(c, hex(0x7E5A45u) * (c_amb * 0.5 + c_lit * 0.6), aa(stalk) * 0.9);
+                let bd = (length(o / vec2<f32>(max(2.1 - 0.20 * o.y, 0.5), 3.0)) - 1.0) * 2.1;
+                c = mix(c, mix(hex(0xB83468u), hex(0xF58DB0u), sat(0.55 - o.x * 0.25)) * (c_amb * 0.45 + c_lit * 0.62), aa(bd));
+                c = mix(c, hex(0x8A3E3Cu) * (c_amb * 0.5 + c_lit * 0.5), aa(length(o - vec2<f32>(0.0, -2.5)) - 1.1));
             }
-            let q = rot((p - a.xy) / vec2<f32>(1.0, 0.45), a.z);
-            let pc = petal_cov(q, r, 1.0, 0.7);
-            col = mix(col, mix(petal_col(pc.y, false), col, sink * 0.7), pc.x * 0.9 * (1.0 - sink * 0.7));
+            continue;
         }
+        // turned and tilted
+        let an = h1 * 6.283;
+        let cs = cos(an);
+        let sn = sin(an);
+        var e = vec2<f32>(cs * o.x + sn * o.y, -sn * o.x + cs * o.y);
+        e.y /= 0.62 + 0.38 * h2;
+        let r = length(e) / R;
+        let th = atan2(e.y, e.x);
+        let sg = 1.25664;
+        let pa = (fract(th / sg) - 0.5) * sg;
+        let pid = floor(th / sg);
+        // one petal: an egg with a notch at its tip
+        let px1 = r * cos(pa);
+        let py1 = r * sin(pa);
+        let egg = length(vec2<f32>((px1 - 0.55) / 0.46, py1 / (0.25 + 0.17 * px1))) - 1.0;
+        let notch = 0.16 - abs(py1) * 1.6 - (1.0 - px1);
+        let pd = max(egg * 0.36, notch) * R;
+        // its shadow on what is behind
+        c *= 1.0 - 0.34 * cov * sat((1.06 - length(o - vec2<f32>(1.2, 1.8)) / R) * 2.2);
+        cov = max(cov, aa(pd));
+        let up2 = sat(0.60 - o.y / R * 0.22 - o.x / R * 0.16 + (hash(ci + pid + 17.0) - 0.5) * 0.35);
+        let depth = sat(0.05 + 0.75 * h3 + f32(l) * 0.35 - clump * 0.12);
+        var pc = mix(hex(0xF08FB0u), hex(0xFFE6EAu), smoothstep(0.10, 0.70, px1));
+        pc = mix(pc, hex(0xDB82A6u), smoothstep(0.20, 0.42, abs(py1) / (0.2 + px1 * 0.6)) * 0.45);
+        pc *= (c_amb * 0.52 + c_lit * (0.26 + 0.44 * up2)) * mix(vec3<f32>(0.82, 0.66, 0.78), vec3<f32>(1.06), depth);
+        pc += vec3<f32>(0.20, 0.07, 0.04) * near_sun * px1;
+        c = mix(c, pc, aa(pd));
+        // the eye: crimson star and gold stamens
+        c = mix(c, hex(0xB02A5Au) * (c_amb * 0.4 + c_lit * 0.6), sat((0.17 - r) * R * 0.9) * 0.8);
+        let sf = abs(fract(th / 0.698) - 0.5) * 0.698 * r * R;
+        c = mix(c, hex(0xD8496Eu), sat(0.8 - sf) * step(r, 0.42) * step(0.16, r) * 0.40);
+        c = mix(c, hex(0xFFDC7Au) * (c_lit * 0.8 + 0.1), sat(1.25 - length(vec2<f32>(sf, (r - 0.42) * R))) * (0.35 + 0.60 * depth));
     }
-    return col;
+    return c;
 }
+
+// the banner: u, v from its top middle, v down
+fn banner(c0: vec3<f32>, u0: f32, v: f32) -> vec3<f32> {
+    if (abs(u0) > 22.0 || v < -92.0 || v > 74.0) { return c0; }
+    var c = c0;
+    let wv = v / 64.0;
+    let ph = v * 0.075 - T * 1.1;
+    let u = u0 - sin(ph) * 1.7 * wv - sin(T * 0.37) * 2.2 * wv;
+    let fold = cos(ph + u0 * 0.10) * wv;
+    // cord and rod
+    let cord = abs(abs(u0) - 11.0 * sat((v + 14.0) / 14.0)) - 0.35;
+    c = mix(c, hex(0x5A3A34u) * (c_amb + 0.2), aa(max(cord, max(v, -92.0 - v))));
+    let d = box(vec2<f32>(u, v - 32.0), vec2<f32>(11.5, 32.0));
+    c = mix(c, c * 0.66, 0.6 * sat(0.5 - box(vec2<f32>(u - 2.5, v - 34.0), vec2<f32>(11.5, 32.0)) / 4.0));
+    let li = 0.62 + 0.30 * fold - u * 0.012;
+    let lt = c_amb * 0.42 + c_lit * 0.72 * li;
+    var bc = hex(0xD42A2Au) * lt;
+    bc = mix(bc, hex(0xE8C27Au) * lt, aa(abs(abs(u) - 9.6) - 0.4) * 0.8);
+    // the two characters
+    let a = vec2<f32>(u, v - 20.0);
+    let b = vec2<f32>(u, v - 45.0);
+    var k = abs(box(a, vec2<f32>(5.2, 7.2))) - 1.15;
+    k = min(k, box(a, vec2<f32>(5.0, 0.95)));
+    k = min(k, box(b - vec2<f32>(0.0, -4.0), vec2<f32>(7.4, 1.0)));
+    k = min(k, box(b, vec2<f32>(1.2, 9.6)));
+    k = min(k, seg(vec2<f32>(abs(b.x), b.y), vec2<f32>(0.6, -3.6), vec2<f32>(7.6, 5.0), 0.7, 1.35));
+    k = min(k, box(b - vec2<f32>(0.0, 4.9), vec2<f32>(3.6, 0.85)));
+    bc = mix(bc, hex(0xFFF0DCu) * (lt + 0.06), aa(k));
+    c = mix(c, bc, aa(d));
+    let rod = min(box(vec2<f32>(u0, v), vec2<f32>(13.5, 1.0)), box(vec2<f32>(u, v - 64.5), vec2<f32>(12.5, 1.0)));
+    c = mix(c, hex(0x4A2E2Au) * (c_amb * 0.6 + c_lit * 0.7), aa(rod));
+    return c;
+}
+
+// the stone lantern on the bank: u, v up from its foot
+fn stone(c0: vec3<f32>, u: f32, v: f32) -> vec3<f32> {
+    var c = c0;
+    c += vec3<f32>(0.95, 0.50, 0.16) * 0.62 * lamp * max(exp(-length(vec2<f32>(u, v - 24.0)) / 12.0) - 0.07, 0.0);
+    if (abs(u) > 22.0 || v > 48.0 || v < -3.0) { return c; }
+    let au = abs(u);
+    var d = box(vec2<f32>(u, v - 1.5), vec2<f32>(9.0, 2.5));
+    d = min(d, max(au - 3.8 - 0.03 * (v - 10.0) * (v - 10.0), abs(v - 9.0) - 7.0));
+    d = min(d, box(vec2<f32>(u, v - 17.0), vec2<f32>(8.2, 1.9)));
+    d = min(d, box(vec2<f32>(u, v - 24.0), vec2<f32>(6.0, 5.6)));
+    let ru = au / 14.5;
+    let roof = max(v - (40.0 - 10.5 * pow(sat(ru), 0.6) + 1.8 * ru * ru), 28.6 + 1.9 * ru * ru - v);
+    d = min(d, max(roof, au - 14.5));
+    d = min(d, length(vec2<f32>(u, (v - 41.6) * 0.8)) - 2.5);
+    let tx = vn(vec2<f32>(u * 0.7, v * 0.7)) * 0.6 + vn(vec2<f32>(u * 0.22 + 5.0, v * 0.22)) * 0.4;
+    let li = sat(0.50 + u * 0.045 + (tx - 0.5) * 0.7);
+    var s = mix(hex(0x5E6470u), hex(0xB4B0A8u), li) * (c_amb * 0.55 + c_lit * 0.52 * li);
+    s = mix(s, hex(0x6E8644u) * (c_amb * 0.5 + c_lit * 0.5), smoothstep(0.50, 0.66, tx) * smoothstep(26.0, 36.0, v) * 0.75);
+    s *= 1.0 - 0.45 * bump((v - 27.6) / 1.6) - 0.35 * bump((v - 14.4) / 1.4);
+    c = mix(c, s, aa(d));
+    let w = box(vec2<f32>(u, v - 23.6), vec2<f32>(3.4, 3.9));
+    let wc = mix(hex(0xA5805Au) * c_amb, vec3<f32>(1.0, 0.80, 0.42), 0.30 + 0.70 * lamp);
+    c = mix(c, wc * (1.0 - 0.45 * aa(min(abs(u) - 0.5, abs(v - 23.6) - 0.5))), aa(w));
+    return c;
+}
+
 @compute @workgroup_size(16, 16)
-fn under(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wg: vec3<u32>) {
-    // the petals' state, once for the group, before any pixel returns; then the list of those that
-    // reach the group's pixels
-    if (li == 0u) { atomicStore(&NNEAR, 0u); }
-    if (li < NPET) { petal_state(i32(li), f.time * f.speed, gust_at(f.time * f.speed)); }
-    workgroupBarrier();
-    if (li < NPET) {
-        let c0 = world(vec2<f32>(wg.xy * 16u));
-        let c1 = world(vec2<f32>(wg.xy * 16u + 16u));
-        if (petal_reaches(PET[2u * li], PET[2u * li + 1u], min(c0, c1), max(c0, c1))) {
-            NEAR[atomicAdd(&NNEAR, 1u)] = li;
+fn under(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= u32(f.size.x) || id.y >= u32(f.size.y)) { return; }
+    let pp = vec2<f32>(f32(id.x) + 0.5, f32(id.y) + 0.5);
+    T = f.time * f.speed;
+    V = view_size();
+    tall = V.y > V.x;
+    hz = select(136.0, 240.0, tall);
+    fx = select(240.0, 136.0, tall);
+    hour();
+    let q = to_view(pp);
+    let sun_x = fx - 100.0;
+    pagx = select(60.0, 24.0, tall);
+
+    // --- the water bends what it mirrors
+    let dy = q.y - hz;
+    var sx = q.x;
+    var h = -dy;
+    var soft = 0.0;
+    var wave = 0.0;
+    var ringl = 0.0;
+    if (dy > 0.0) {
+        let rows = 15.0 * log(1.0 + dy / 11.0);
+        let w1 = vn(vec2<f32>(q.x * 0.030 + rows * 0.4 + T * 0.07, rows * 1.25 - T * 0.34)) - 0.5;
+        let w2 = vn(vec2<f32>(q.x * 0.085 - T * 0.11, rows * 2.6 + T * 0.27)) - 0.5;
+        wave = w1 * 0.75 + w2 * 0.34;
+        // the pressed water
+        for (var i = 0; i < 4; i++) {
+            let pr = press_at(i);
+            let age = f.time - pr.z;
+            if (pr.w < 0.5 || age < 0.0 || age > 4.0) { continue; }
+            var o = to_view(pr.xy);
+            if (o.y < hz - 10.0) { continue; }
+            o.y = max(o.y, hz + 14.0);
+            let rr = length((q - o) * vec2<f32>(1.0, 1.7));
+            let x1 = rr - age * 34.0;
+            let am = exp(-x1 * x1 / 90.0) * exp(-age * 0.95) * smoothstep(0.0, 0.15, age);
+            ringl += sin(x1 * 0.55) * am;
+        }
+        // a fish comes up now and then
+        let fc = T / 9.0;
+        let ff = floor(fc);
+        let fa = fract(fc) * 9.0;
+        let fp = vec2<f32>(hash(vec2<f32>(ff, 3.0)) * V.x, hz + 30.0 + hash(vec2<f32>(ff, 6.0)) * (V.y - hz - 48.0));
+        let fr = length((q - fp) * vec2<f32>(1.0, 2.0));
+        ringl += 0.40 * sin((fr - fa * 7.5) * 1.1) * bump((fr - fa * 7.5) / 4.5) * smoothstep(3.6, 0.6, fa);
+        h = max(dy + wave * (2.2 + min(dy, 130.0) * 0.045) + ringl * 6.0, 0.0);
+        sx = q.x + w2 * (0.8 + min(dy, 130.0) * 0.020) + w1 * 2.4 + ringl * 3.0;
+        soft = 0.6 + dy * 0.010;
+    }
+    // the puff of air from a press: what hangs, grows or floats near it sways and settles
+    var gust = vec2<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let pr = press_at(i);
+        let age = f.time - pr.z;
+        if (pr.w < 0.5 || age < 0.0 || age > 3.0) { continue; }
+        let o = q - to_view(pr.xy);
+        gust += vec2<f32>(0.6, 1.0) * sin(age * 13.0) * exp(-age * 1.9) * 4.0 * exp(-dot(o, o) / 9000.0);
+    }
+    var c = backdrop(sx - fx, h, soft);
+
+    // pagoda and its double
+    let pg = pagoda(sx - pagx, h - 9.0);
+    c = mix(c, mix(pg.rgb, c_haze, 0.14), pg.a);
+
+    c = village(c, sx - select(108.0, 96.0, tall), h);
+
+    if (dy > 0.0) {
+        // water's own colour, deeper towards us
+        let deep = hex(0x2E5E86u) * dawn + hex(0x1F6C92u) * day + hex(0x4A3A78u) * dusk;
+        let near_w = smoothstep(0.0, 150.0, dy);
+        c = mix(c * vec3<f32>(0.90, 0.92, 0.95), deep, 0.12 + 0.34 * near_w);
+        // glints that wake and sleep along the sun's path
+        let gs = vec2<f32>(q.x / 5.0, 9.0 * log(1.0 + dy / 12.0));
+        let gi0 = floor(gs);
+        let go = gs - gi0 - 0.5;
+        let gp = hash(gi0 + 2.0);
+        let tw = pow(sat(sin(T * (0.7 + gp) + gp * 40.0)), 6.0) * step(0.45, gp);
+        let gk = tw * bump(go.x * 2.4) * bump(go.y * (dy + 12.0) / 9.0 / 0.9) * bump((q.x - sun_x) / (24.0 + dy * 0.22)) * smoothstep(3.0, 14.0, dy);
+        // sky light on the crests, the sun's path
+        c += (c_hor - c * 0.6) * smoothstep(0.17, 0.42, wave) * 0.20;
+        let path = bump((q.x - sun_x) / (15.0 + dy * 0.12)) * smoothstep(-0.02, 0.26, wave + 0.02);
+        c = mix(c, mix(c_sun, vec3<f32>(1.0, 0.82, 0.54), 0.58), path * 0.72);
+        c = mix(c, vec3<f32>(1.0, 0.90, 0.74), gk * 0.75);
+        c += c_hor * ringl * 0.34;
+        // the shore's bright edge
+        c = mix(c, c_hor, bump((dy - 1.0) / 1.3) * 0.45);
+    }
+    // mist on the lake
+    let mn = fbm3(vec2<f32>(q.x * 0.011 - T * 0.012, dy * 0.045 + T * 0.004));
+    let mist = smoothstep(0.34, 0.72, mn) * (bump((dy - 4.0) / 13.0) * 0.86 + bump((dy - 34.0) / 20.0) * 0.30);
+    c = mix(c, c_mist, mist);
+
+    // --- a far sail, crossing as slowly as a cloud
+    let fs = vec2<f32>(q.x - (fx + select(34.0, 56.0, tall) + 34.0 * sin(T * 0.011 - 0.4)), abs(q.y - hz - 9.0));
+    if (abs(fs.x) < 12.0 && fs.y < 18.0) {
+        let sref = select(1.0, 0.55, q.y > hz + 9.0);
+        let sail = box(vec2<f32>(fs.x + 0.4 - wave, fs.y - 8.6), vec2<f32>(4.6 - 0.05 * fs.y, 5.6));
+        let sl = c_amb * 0.45 + c_lit * (0.62 - 0.05 * fs.x);
+        c = mix(c, vec3<f32>(0.98, 0.94, 0.88) * sl * (0.90 + 0.10 * step(0.3, fract(fs.x * 0.32))), aa(sail) * sref * 0.94);
+        let hu = max(abs(fs.x - wave) - 5.6 - fs.y * 0.7, fs.y - 2.0 - 0.02 * fs.x * fs.x);
+        c = mix(c, hex(0x5B4048u) * (c_amb + 0.25 * c_lit), aa(hu) * sref);
+    }
+
+    // --- the gate
+    let tb = select(vec2<f32>(340.0, 168.0), vec2<f32>(235.0, 370.0), tall);
+    let tv = tb.y - q.y;
+    let refl = tv < 0.0;
+    let bend = select(0.0, wave * (1.6 - tv * 0.05) + ringl * 3.0, refl);
+    let to = torii(q.x - tb.x + bend, abs(tv) + select(0.0, bend * 0.5, refl));
+    c = mix(c, select(to.rgb, mix(to.rgb * 0.80, c, 0.18), refl), to.a * select(1.0, 0.80, refl));
+    // the water round its feet
+    let ft = abs(abs(q.x - tb.x) - 21.0);
+    c = mix(c, c_hor, bump((tv + 0.5) / 1.1) * smoothstep(13.0, 3.0, ft) * 0.6);
+
+    // --- the boat: poled from window to window, resting in each
+    let leg = T / 46.0 + 2.15;
+    let cols = select(6.0, 4.0, tall);
+    let lf = fract(leg);
+    let bx0 = (floor(leg) % cols) + smoothstep(0.60, 1.0, lf);
+    let under_way = smoothstep(0.60, 0.72, lf) * smoothstep(1.0, 0.88, lf);
+    let bb = vec2<f32>(bx0 * 100.0 - 62.0 + sin(lf * 6.283) * 2.5, V.y - 35.0 + sin(T * 0.8) * 0.5);
+    let bv = bb.y - q.y;
+    let brf = bv < 0.0;
+    let bbend = select(0.0, wave * (2.0 - bv * 0.09) + ringl * 2.0, brf);
+    let rock = sin(T * 0.63) * 0.018 + gust.y * 0.012;
+    let bu = q.x - bb.x + bbend;
+    let bo = boat(bu + bv * rock, abs(bv) * select(1.0, 1.12, brf) + bu * rock * select(-1.0, 1.0, brf));
+    c = mix(c, c * 0.62, 0.55 * bump((bv + 2.0) / 3.0) * smoothstep(38.0, 24.0, abs(bu)));
+    c = mix(c, select(bo.rgb, mix(bo.rgb * 0.72, c, 0.25), brf), bo.a * select(1.0, 0.78, brf));
+    // the wake, while he poles
+    let wk = vec2<f32>(q.x - bb.x + 30.0, (q.y - bb.y) * 1.0);
+    let wv = abs(abs(wk.y - 1.0) + wk.x * 0.16) - 0.7;
+    c = mix(c, c_hor, under_way * 0.42 * aa(wv) * smoothstep(-46.0, 0.0, wk.x) * step(wk.x, 34.0) * (0.5 + 0.5 * smoothstep(-0.2, 0.2, wave)));
+    // the lantern's glow, in air and on the water
+    let lq = q - vec2<f32>(bb.x + 30.0, bb.y - 21.0);
+    c += vec3<f32>(1.0, 0.50, 0.17) * (0.12 + 0.48 * lamp) * exp(-length(lq) / 9.0);
+    let lw = q - vec2<f32>(bb.x + 30.0, bb.y + 18.0);
+    c += vec3<f32>(1.0, 0.52, 0.18) * (0.10 + 0.5 * lamp) * bump(lw.x / 5.0) * bump(lw.y / 15.0) * smoothstep(-0.10, 0.30, wave);
+
+    // --- petals lying on the water, drifting
+    if (dy > 14.0) {
+        let cw2 = vec2<f32>(17.0, 9.0);
+        let g = vec2<f32>(q.x - T * 1.3 + wave * 3.0, dy) / cw2;
+        for (var i = 0; i < 9; i++) {
+            let ci = floor(g) + vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
+            let h1 = hash(ci + 5.0);
+            let raft = vn(ci * vec2<f32>(0.21, 0.34) + 8.0);
+            if (h1 > raft * 2.3 - 1.12) { continue; }
+            let h2 = hash(ci + 55.0);
+            let o = (g - ci - vec2<f32>(0.2 + 0.6 * h2, 0.2 + 0.6 * hash(ci + 77.0))) * cw2;
+            let h4 = hash(ci + 23.0);
+            let sz = (0.75 + 0.011 * min(dy, 130.0)) * (1.0 + h4);
+            let ta = h2 * 6.283 + sin(T * 0.21 + h1 * 9.0) * 0.5;
+            let oo = vec2<f32>(o.x, o.y * 2.0);
+            let e = vec2<f32>(cos(ta) * oo.x + sin(ta) * oo.y, (cos(ta) * oo.y - sin(ta) * oo.x) * 1.45) / sz;
+            let dd = max(length(e) - 1.0, 0.30 - abs(e.y) * 1.2 - (1.0 - e.x)) * sz * 0.62;
+            c = mix(c, c * 0.74, 0.55 * sat(0.8 - (length((oo - vec2<f32>(0.4, 2.0)) / sz) - 1.0) * sz * 0.5));
+            let tone = mix(hex(0xF29BB8u), hex(0xFFE3E8u), sat(0.45 + 0.35 * e.x + (h4 - 0.5) * 0.6));
+            c = mix(c, tone * (c_amb * 0.5 + c_lit * 0.52), aa(dd));
         }
     }
-    workgroupBarrier();
-    if (id.x >= f.size.x || id.y >= f.size.y) { return; }
-    let p = world(vec2<f32>(f32(id.x), f32(id.y)) + 0.5);
-    var c = px(i32(id.x), i32(id.y)).rgb;
-    let tm = f.time * f.speed;
-    var col: vec3<f32>;
-    if (p.y < SHORE) {
-        col = far(p, tm);
-    } else {
-        // the lake: the far scene mirrored, broken by slow ripples, deeper blue towards you
-        let depth = clamp((p.y - SHORE) / 120.0, 0.0, 1.0);
-        let wob = 1.2 * sin(p.y * 0.32 + tm * 1.1) * (0.3 + depth) + 1.2 * (vnoise(vec2<f32>(p.x * 0.05, p.y * 0.5 + tm * 0.3)) - 0.5);
-        let m = vec2<f32>(p.x + wob, 2.0 * SHORE - p.y);
-        col = far(m, tm) * vec3<f32>(0.72, 0.8, 0.92);
-        col = mix(col, vec3<f32>(0.1, 0.24, 0.44), 0.25 + 0.4 * depth);
-        // bright streaks along the ripples
-        let streak = smoothstep(0.72, 0.9, vnoise(vec2<f32>(p.x * 0.04 + tm * 0.05, p.y * 1.3)));
-        col += vec3<f32>(0.6, 0.7, 0.8) * streak * 0.12;
-    }
-    // the near bank at the bottom left (seen lying only): dark earth and rocks, grass on its top, the
-    // pine standing on it
-    let bank = 352.0 - 0.0045 * (p.x - 4.0) * (p.x - 4.0) + 3.0 * (vnoise(vec2<f32>(p.x * 0.12, 3.0)) - 0.5);
-    if (p.x < 96.0 && p.y > bank - 1.0) {
-        var bc2 = mix(vec3<f32>(0.2, 0.17, 0.13), vec3<f32>(0.08, 0.07, 0.06), smoothstep(bank, bank + 20.0, p.y));
-        let rock = vnoise(p * vec2<f32>(0.12, 0.2));
-        bc2 = mix(bc2, vec3<f32>(0.34, 0.33, 0.32) * (0.7 + 0.4 * rock), smoothstep(0.55, 0.62, rock) * 0.8);
-        bc2 = mix(bc2, vec3<f32>(0.2, 0.32, 0.12), smoothstep(bank + 3.5, bank, p.y) * 0.9);
-        col = mix(col, bc2, smoothstep(bank - 0.8, bank + 0.8, p.y));
-    }
-    let pn = pine(p);
-    if (pn.x < 1.0) {
-        col = mix(col, pn.yzw, smoothstep(0.8, -0.8, pn.x));
-    }
-    // the torii in the water, and its reflection below its feet
-    let t = torii(p);
-    if (t.x < 1.0 && p.y < TORII_FOOT) {
-        col = mix(col, torii_col(t, p), smoothstep(0.8, -0.8, t.x));
-    }
-    if (p.y >= TORII_FOOT) {
-        let wob = 0.9 * sin(p.y * 0.32 + f.time * 1.1) + 0.5 * (vnoise(vec2<f32>(p.x * 0.05, p.y * 0.25 + f.time * 0.3)) - 0.5);
-        let mp = vec2<f32>(p.x + wob, 2.0 * TORII_FOOT - p.y);
-        let tr = torii(mp);
-        if (tr.x < 1.0) {
-            col = mix(col, torii_col(tr, mp) * vec3<f32>(0.7, 0.72, 0.85), smoothstep(0.8, -0.8, tr.x) * 0.75);
+
+    // --- the near bank, lower left and lower right
+    let left = q.x < V.x * 0.5;
+    let ex = select(V.x - q.x, q.x, left);
+    let gv = V.y - q.y;
+    if (ex < 92.0 && gv < 70.0) {
+        let gw = ex / select(62.0, 74.0, left);
+        let gh = select(17.0, 24.0, left) * sqrt(max(0.0, 1.0 - gw * gw)) + 2.0 * vn(vec2<f32>(q.x * 0.2, 3.0));
+        let there = step(gw, 1.0);
+        let gt = vn(q * vec2<f32>(0.5, 0.7)) * 0.6 + vn(q * 0.21) * 0.4;
+        let gl1 = sat(0.10 + gt * 0.7 + 0.45 * exp(min(gv - gh, 0.0) / 5.0));
+        let gc = mix(hex(0x2C4A3Cu), hex(0x86A350u), gl1) * (c_amb * 0.5 + c_lit * 0.55);
+        c = mix(c, c * 0.55, 0.6 * sat(1.0 - abs(gv - gh + 1.0) / 4.0) * there);
+        c = mix(c, gc, aa(gv - gh) * there);
+        // wet stones at the edge, fallen petals on the moss
+        for (var i = 0; i < 4; i++) {
+            let k = f32(i);
+            let rc = vec2<f32>(select(62.0, 74.0, left) - k * 9.5 + 2.0 * sin(k * 5.0), 1.0 + k * 2.6);
+            let rr = vec2<f32>(7.6 - k * 0.8 + 1.5 * sin(k * 3.7 + select(0.0, 2.0, left)), 5.4 - k * 0.5);
+            let e = (vec2<f32>(ex, gv) - rc) / rr;
+            let dd = (length(e) - 1.0 + (gt - 0.5) * 0.25) * rr.y;
+            let lx = select(e.x, -e.x, left);
+            let sl = sat(0.42 + e.y * 0.42 + lx * 0.28 + (gt - 0.5) * 0.5);
+            let sc = mix(hex(0x343A4Eu), hex(0xA9A7A6u), sl) * (c_amb * 0.6 + c_lit * 0.5);
+            c = mix(c, c * 0.6, 0.6 * sat(0.6 - dd * 0.3));
+            c = mix(c, mix(sc, gc, smoothstep(0.35, 0.95, e.y + (gt - 0.5))), aa(dd));
         }
-    }
-    // the top, seen upright only: a far skein of birds crossing the sky slowly, small dark silhouettes
-    // in a V as in a woodblock print (owner, 2026-10-29: the cranes looked very weak, "1 a")
-    if (p.y < 100.0) {
-        let lead = vec2<f32>(400.0 - fract(tm * 0.011 + 0.35) * 380.0, 46.0 + 5.0 * sin(tm * 0.21));
-        if (abs(p.x - lead.x) < 80.0) {
-            var bd = 1e3;
-            for (var k = 0; k < 7; k++) {
-                let fk = f32(k);
-                let side = select(-1.0, 1.0, k % 2 == 1);
-                let rank = floor((fk + 1.0) * 0.5);
-                let bc = lead + vec2<f32>(rank * 11.0, side * rank * 6.5) + vec2<f32>(sin(tm * 0.7 + fk) * 1.2, cos(tm * 0.5 + fk * 2.0) * 0.9);
-                let sz = 4.6 - 0.25 * rank;
-                let flap = sin(tm * 3.2 + fk * 1.3);
-                let q = (p - bc) / sz;
-                // a body and two bowed wings, their tips rising and falling
-                let lw = min(seg(q, vec2<f32>(0.0, 0.0), vec2<f32>(-0.45, -0.32 - 0.25 * flap)).x, seg(q, vec2<f32>(-0.45, -0.32 - 0.25 * flap), vec2<f32>(-0.95, -0.12 - 0.55 * flap)).x);
-                let rw = min(seg(q, vec2<f32>(0.0, 0.0), vec2<f32>(0.45, -0.32 - 0.25 * flap)).x, seg(q, vec2<f32>(0.45, -0.32 - 0.25 * flap), vec2<f32>(0.95, -0.12 - 0.55 * flap)).x);
-                let body = length(q / vec2<f32>(0.22, 0.14)) - 1.0;
-                let taper = mix(0.13, 0.05, clamp(abs(q.x), 0.0, 1.0));
-                bd = min(bd, min(min(lw, rw) - taper, body * 0.14) * sz);
+        let pc0 = floor(vec2<f32>(ex, gv) / 7.0);
+        let po = vec2<f32>(ex, gv) - (pc0 + 0.25 + 0.5 * vec2<f32>(hash(pc0 + 3.0), hash(pc0 + 9.0))) * 7.0;
+        let pon = step(0.60, hash(pc0 + 31.0)) * step(gv, gh - 2.0) * there;
+        c = mix(c, hex(0xF6A9BFu) * (c_amb * 0.5 + c_lit * 0.5), aa(length(po * vec2<f32>(0.7, 1.2)) - 1.2) * pon);
+        if (left) { c = stone(c, q.x - 19.0, gv - 17.0); }
+        // grasses
+        for (var i = 0; i < 7; i++) {
+            let gi = floor(ex / 5.0) + f32(i) - 3.0;
+            let g1 = hash(vec2<f32>(gi, select(3.0, 9.0, left)));
+            let g2 = hash(vec2<f32>(gi, 21.0));
+            let rootx = (gi + 0.5) * 5.0;
+            if (rootx < 0.0 || rootx > select(56.0, 70.0, left)) { continue; }
+            let len = (10.0 + 24.0 * g1 * g1) * select(1.0, 0.55, left);
+            let t = (gv - gh * 0.55) / len;
+            if (t < 0.0 || t > 1.0) { continue; }
+            let lean = (g2 - 0.35) * 16.0 + sin(T * 0.9 + gi * 0.7) * 1.3 + gust.x * 1.5;
+            let bd = abs(ex - rootx - lean * t * t) - 1.3 * (1.0 - t);
+            c = mix(c, mix(hex(0x2E5238u), hex(0xA3BC58u), t * 0.8 + g1 * 0.2) * (c_amb * 0.5 + c_lit * 0.55), aa(bd));
+        }
+        // irises on the right
+        if (!left) {
+            for (var i = 0; i < 3; i++) {
+                let k = f32(i);
+                let sway = sin(T * 0.8 + k * 1.7) * 1.2 + gust.x * 1.4;
+                let top = vec2<f32>(11.0 + k * 12.5 + sway, 41.0 - 7.0 * k + 13.0 * step(0.5, k) * step(k, 1.5));
+                let e0 = vec2<f32>(ex, gv);
+                let st = seg(e0, vec2<f32>(14.0 + k * 10.0, 6.0), top - vec2<f32>(0.0, 3.0), 1.0, 0.7);
+                c = mix(c, hex(0x5E8A48u) * (c_amb * 0.5 + c_lit * 0.55), aa(st));
+                let o = e0 - top;
+                let ox = abs(o.x);
+                let fall = (length(vec2<f32>(ox * 0.80 - o.y * 0.60 - 3.6, ox * 0.60 + o.y * 0.80 - 0.4) / vec2<f32>(4.2, 2.3)) - 1.0) * 2.3;
+                let fallb = (length((o - vec2<f32>(0.0, -3.6)) / vec2<f32>(2.5, 4.2)) - 1.0) * 2.3;
+                let stand = (length((vec2<f32>(ox, o.y) - vec2<f32>(1.5, 3.8)) / vec2<f32>(2.0, 4.2)) - 1.0) * 2.0;
+                let lt = c_amb * 0.55 + c_lit * (0.50 + 0.04 * o.x);
+                c = mix(c, mix(hex(0x7A63D0u), hex(0xB6A4F0u), sat(o.y * 0.12)) * lt, aa(stand));
+                c = mix(c, mix(hex(0xA48CF0u), hex(0x5A3FB4u), sat(ox * 0.17)) * lt, aa(fall));
+                c = mix(c, mix(hex(0xB39CF4u), hex(0x5F45BCu), sat(-o.y * 0.13)) * lt, aa(fallb));
+                c = mix(c, hex(0xFFD75Eu) * lt, aa(length((o - vec2<f32>(0.0, -1.6)) / vec2<f32>(0.8, 1.8)) - 0.9));
             }
-            col = mix(col, vec3<f32>(0.13, 0.15, 0.22), smoothstep(0.55, -0.45, bd) * 0.9);
         }
     }
-    // the bottom, seen upright only: a boatman poling across, his reflection under him
-    if (p.y > 376.0) {
-        let bc = vec2<f32>(236.0 + 8.0 * sin(tm * 0.07), 452.0);
-        let bt = boat(p, bc);
-        if (bt.x < 1.0) {
-            col = mix(col, bt.yzw, smoothstep(0.6, -0.6, bt.x));
-        }
-        let wob = 1.2 * sin(p.y * 0.5 + tm * 1.3);
-        let mr = boat(vec2<f32>(p.x + wob, 2.0 * (bc.y + 5.0) - p.y), bc);
-        if (mr.x < 1.0 && p.y > bc.y + 5.0) { col = mix(col, mix(col, mr.yzw, 0.35) * 0.55, smoothstep(0.7, -0.7, mr.x) * 0.8); }
-        // a ring of ripples round the hull
-        let rr = length((p - bc - vec2<f32>(0.0, 6.0)) / vec2<f32>(1.0, 0.25));
-        col += vec3<f32>(0.5, 0.6, 0.7) * smoothstep(1.2, 0.0, abs(rr - 36.0 - 6.0 * fract(tm * 0.2))) * 0.12 * smoothstep(60.0, 30.0, rr);
+
+    // --- the banner, hung from the right branch
+    c = banner(c, q.x - (V.x - 20.0) + gust.x * sat((q.y - 104.0) / 60.0) * 1.6, q.y - 104.0);
+
+    // --- the cherry, both upper corners
+    if (q.y < 150.0) {
+        let reach = sat(ex / 120.0 + q.y / 200.0);
+        let sw = vec2<f32>(sin(T * 0.47 + q.y * 0.012), cos(T * 0.61 + ex * 0.02)) * 1.7 * reach + gust * reach;
+        var cp = vec2<f32>(ex, q.y) + sw;
+        if (!left) { cp = vec2<f32>(cp.x * 0.95 + cp.y * 0.10 - 2.0, cp.y * 1.06 - cp.x * 0.10 + 6.0); }
+        c = blossoms(c, cp, select(1.0, 0.0, left), exp(-length(q - vec2<f32>(sun_x, hz - 99.0)) / 60.0));
     }
-    // reeds: in front at the bottom (upright), in the water at both sides (lying)
-    var rd = reeds(p, 108.0, 152.0, 482.0, tm);
-    let rd2 = reeds(p, 328.0, 372.0, 486.0, tm);
-    if (rd2.x < rd.x) { rd = rd2; }
-    let rd3 = reeds(p, 56.0, 78.0, 380.0, tm);
-    if (rd3.x < rd.x) { rd = rd3; }
-    let rd4 = reeds(p, 408.0, 472.0, 382.0, tm);
-    if (rd4.x < rd.x) { rd = rd4; }
-    if (rd.x < 1.0) {
-        col = mix(col, rd.yzw, smoothstep(0.6, -0.6, rd.x));
-    }
-    // the banner with 日本 and its string
-    let bn = banner(p, tm);
-    if (bn.x < 1.0) {
-        col = mix(col, bn.yzw, smoothstep(0.8, -0.8, bn.x));
-    }
-    let string = seg(p, vec2<f32>(BANNER_X - 16.0, 97.0 + BANNER_Y), vec2<f32>(BANNER_X + 20.0, 100.0 + BANNER_Y)).x - 0.5;
-    col = mix(col, vec3<f32>(0.25, 0.2, 0.15), smoothstep(0.7, -0.7, string));
-    // the cherry branches and their blossom, in front of everything
-    // the branches stay above the sun, at the top of the row it stands in
-    // the branches sway a little, more in a gust of wind
-    let gust = gust_at(tm);
-    let pb = p - vec2<f32>(gust * 2.6 * sin(tm * 2.3 + p.y * 0.04) + 0.35 * sin(tm * 1.1 + p.x * 0.05), 0.4 * gust * sin(tm * 3.1 + p.x * 0.03));
-    if (p.y < 190.0 && (p.x < 214.0 || p.x > 266.0)) {
-        let nb = branches_near(pb);
-        let bd = nb.best;
-        // the blossom's soft shadow on the limbs and the sky behind
-        let cell = 7.0;
-        let g = floor(pb / cell);
-        var best = vec4<f32>(1e3, 0.0, 0.0, 0.0);
-        var shadow = 1e3;
-        var bud = false;
-        var shade = 1.0;
-        for (var j = -1; j <= 1; j++) {
-            for (var i = -1; i <= 1; i++) {
-                // no flower reaches this far from a limb
-                if (nb.n == 0 || nb.best.x > 12.0) { break; }
-                let gc = g + vec2<f32>(f32(i), f32(j));
-                let h = hash(gc * 1.31 + 7.0);
-                let ctr = (gc + vec2<f32>(0.15 + 0.7 * hash(gc + 1.7), 0.15 + 0.7 * hash(gc + 3.1))) * cell;
-                let near = near_limbs(ctr, nb);
-                if (near > 6.5 || h < 0.1) { continue; }
-                // this cell's flower (or its shadow) cannot reach the pixel
-                if (length(pb - ctr) > 9.5) { continue; }
-                let a = h * 6.28 + hash(gc + 2.2) * 3.0;
-                if (h < 0.24) {
-                    // a bud: a deep pink oval on a short stalk, its tip lighter
-                    let ca = vec2<f32>(cos(a), sin(a));
-                    let bq = pb - ctr;
-                    let lq = vec2<f32>(bq.x * ca.x + bq.y * ca.y, -bq.x * ca.y + bq.y * ca.x);
-                    let bd2 = (length(lq / vec2<f32>(1.5, 2.4)) - 1.0) * 1.5;
-                    if (bd2 < best.x) { best = vec4<f32>(bd2, clamp(-lq.y / 2.4 * 0.5 + 0.5, 0.0, 1.0), 0.0, 0.0); bud = true; }
-                    continue;
-                }
-                let r = 3.6 + 2.0 * hash(gc + 5.3);
-                let sq = 0.68 + 0.32 * hash(gc + 6.1);
-                let fl = flower(pb - ctr, r, a, sq);
-                if (fl.x < best.x) { best = fl; bud = false; shade = select(-1.0, 1.0, hash(gc + 8.0) > 0.5); }
-                // its shadow: soft, so a disc does
-                shadow = min(shadow, length(pb - ctr - vec2<f32>(1.2, 1.8)) - r * 0.85);
-            }
-        }
-        col *= 1.0 - 0.3 * smoothstep(1.2, -1.0, shadow);
-        col = mix(col, bark(bd, pb), smoothstep(0.7, -0.7, bd.x));
-        var bc: vec3<f32>;
-        if (bud) {
-            bc = mix(vec3<f32>(0.5, 0.06, 0.16), vec3<f32>(0.92, 0.42, 0.58), best.y);
+
+    // what stands before the water hides the petals that have landed on it
+    let clothy = aa(box(vec2<f32>(q.x - (V.x - 20.0), q.y - 136.0), vec2<f32>(12.5, 34.0)));
+    let banky = step(gv, select(17.0, 24.0, left) * sqrt(max(0.0, 1.0 - pow(min(ex / select(62.0, 74.0, left), 1.0), 2.0))));
+    let before = max(clothy, banky);
+
+    // --- petals in the air: the wind's own, then a press's
+    for (var i = 0; i < 90; i++) {
+        if (i >= 10 && press_at((i - 10) / 20).w < 0.5) { continue; }
+        // a press's petals are told apart by its moment, not its slot: a newer press moves it one slot on
+        var fi = f32(i);
+        if (i >= 10) { fi = f32((i - 10) % 20) + 100.0 + floor(fract(press_at((i - 10) / 20).z * 0.731) * 900.0); }
+        let r1 = hash(vec2<f32>(fi, 1.7));
+        let r2 = hash(vec2<f32>(fi, 8.3));
+        let r3 = hash(vec2<f32>(fi, 15.1));
+        var pos = vec2<f32>(0.0);
+        var lying = 0.0;
+        var alpha = 1.0;
+        var ring = -1.0;
+        var big = 1.0;
+        var age = T + r1 * 40.0;
+        if (i < 10) {
+            // a slow fall across the whole scene
+            let per = 13.0 + r2 * 9.0;
+            let cyc = age / per;
+            let s = fract(cyc);
+            let r4 = hash(vec2<f32>(fi, floor(cyc)));
+            let yl = mix(hz + 24.0, V.y - 4.0, r3);
+            pos = vec2<f32>(r4 * (V.x + 40.0) - 50.0 + s * 60.0 + sin(age * 1.3 + fi) * 7.0, mix(-8.0, yl, s));
+            alpha = smoothstep(1.0, 0.97, s);
         } else {
-            bc = flower_col(best, shade);
+            let pr = press_at((i - 10) / 20);
+            age = f.time - pr.z;
+            if (pr.w < 0.5 || age < 0.0 || age > 18.0) { continue; }
+            let o = to_view(pr.xy);
+            let yl = mix(max(o.y - 26.0, hz + 22.0), min(max(o.y + 34.0, hz + 80.0), V.y - 5.0), r3);
+            let tau = 1.3 + 0.011 * abs(yl - o.y) + r2 * 0.9;
+            let s = min(age / tau, 1.0);
+            let ang = r1 * 6.283;
+            let burst = 1.0 - exp(-age * 4.0);
+            pos.x = o.x + cos(ang) * (14.0 + 34.0 * r2) * burst + sin(age * 3.1 + fi) * 12.0 * s * (1.0 - s);
+            pos.y = mix(o.y, yl, s * s * (1.6 - 0.6 * s)) + (sin(ang) * 20.0 - 16.0) * burst * (1.0 - s * s);
+            big = mix(1.55, 0.95, s);      // thrown towards us, then falling away
+            let la = max(age - tau, 0.0);
+            pos.x -= la * (1.0 + r1);
+            lying = smoothstep(0.0, 0.2, la);
+            ring = select(-1.0, la, la > 0.0);
+            alpha = smoothstep(18.0, 13.0, age) * smoothstep(0.0, 0.06, age);
         }
-        col = mix(col, bc, smoothstep(0.6, -0.6, best.x));
+        let o2 = q - pos;
+        if (dot(o2, o2) > 240.0) { continue; }
+        // the ring where it touched the water
+        if (ring > 0.0 && ring < 1.6) {
+            let rr = length(o2 * vec2<f32>(1.0, 2.2)) - ring * 9.0;
+            c += c_hor * 0.36 * bump(rr / 1.3) * (1.0 - ring / 1.6) * (1.0 - before);
+        }
+        alpha *= 1.0 - lying * clothy;
+        let an = r3 * 6.283 + age * (0.6 + r1) * (1.0 - lying);
+        let flip = mix(0.35 + 0.65 * abs(sin(age * (1.6 + r2 * 1.4) + fi)), 0.9, lying);
+        var e = o2 * vec2<f32>(1.0, 1.0 + lying);
+        e = vec2<f32>(cos(an) * e.x + sin(an) * e.y, (-sin(an) * e.x + cos(an) * e.y) / flip);
+        let sz = (3.1 + 1.5 * r2) * big;
+        let egg = length(vec2<f32>(e.x, e.y / (0.62 + 0.10 * e.x / sz))) - sz;
+        let nt = sz * 0.34 - abs(e.y) * 1.3 - (sz - e.x);
+        let pd = max(egg, nt) * 0.8;
+        c = mix(c, c * 0.72, lying * alpha * 0.6 * sat(0.5 - (length(o2 * vec2<f32>(1.0, 2.0) - vec2<f32>(0.6, 2.4)) - sz) * 0.5));
+        let pc = mix(hex(0xEE8BACu), hex(0xFFE8ECu), sat(0.55 + e.x / sz * 0.5)) * (c_amb * 0.48 + c_lit * (0.34 + 0.34 * flip));
+        c = mix(c, pc, aa(pd) * alpha);
     }
-    // the falling petals, in front of everything
-    col = petals(p, col);
-    // dark by design: rich but not bright, a soft knee near 40 %
-    let lum = dot(col, vec3<f32>(0.299, 0.587, 0.114));
-    if (lum > 0.38) { col *= (0.38 + (lum - 0.38) * 0.32) / lum; }
-    col = clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
-    c = mix(c, col, f.strength / 0.6 * 0.97 * (1.0 - keep_bg(c)));
+
+    // --- finish: the user's strength, a soft shoulder, light keys stay keys
+    c = c * (0.72 + 0.45 * f.strength);
+    // the near corners fall into shade, the middle stays in the light; a little more contrast
+    let sh = length((q - V * 0.5) / (V * 0.5));
+    c *= 1.0 - 0.16 * smoothstep(0.85, 1.42, sh);
+    let cs1 = sat3(c);
+    c = mix(c, cs1 * cs1 * (3.0 - 2.0 * cs1), 0.42);
+    let lu = dot(c, vec3<f32>(0.299, 0.587, 0.114));
+    c = c * select(1.0, (0.60 + (lu - 0.60) * 0.47) / max(lu, 0.01), lu > 0.60);
+    // a soft shade gathers behind the icons and labels, so the sky can stay bright and the words readable
+    var near_ink = 0.0;
+    for (var i = 0; i < 81; i++) {
+        let ox = (i % 9 - 4) * 2;
+        let oy = (i / 9 - 4) * 2;
+        near_ink += cover(i32(id.x) + ox, i32(id.y) + oy) * exp(-f32(ox * ox + oy * oy) / 26.0);
+    }
+    let shade = 1.0 - exp(-near_ink / 5.5);      // the weights add up to about 20
+    c = mix(c, c * vec3<f32>(0.50, 0.53, 0.62), shade * 0.78);
+    let base = px(i32(id.x), i32(id.y)).rgb;
+    c = mix(sat3(c), base, keep_bg(base));
     put(id.xy, c);
 }

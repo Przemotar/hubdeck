@@ -1,7 +1,7 @@
 # Privacy
 
-HubDeck has no account, no cloud and no telemetry. Everything it keeps stays on your computer, in
-its data folder (`%APPDATA%\dev.hubdeck.app` on Windows, `~/Library/Application Support/dev.hubdeck.app`
+HubDeck has no account and no cloud, and it sends nothing about how you use it unless you say yes.
+Everything it keeps stays on your computer, in its data folder (`%APPDATA%\dev.hubdeck.app` on Windows, `~/Library/Application Support/dev.hubdeck.app`
 on macOS).
 
 What leaves your computer, and only when you use the feature:
@@ -18,6 +18,31 @@ What leaves your computer, and only when you use the feature:
 | Stream Deck plugins | whatever each plugin does; they are separate programs |
 | The deck assistant | your messages, and with your OK a list of the apps you used most, go to Anthropic through your own Claude Code; nothing is sent until you start a talk |
 | Report a problem | a GitHub issue form opens in your browser; you choose what to send |
+| Help improve HubDeck (off until you say yes) | once a week, a short report to the maker's own server; see below |
+| Send a crash report (only with your click) | the text the window shows you, with HubDeck's version, your system's version and the place in the code; kept for 90 days |
+
+## Help improve HubDeck
+
+After a few days HubDeck asks once whether it may send a weekly report. Until you say yes, nothing is
+counted for it and nothing is sent. The window shows the very report, word for word, before you decide
+and at any time later (Settings > Help).
+
+**What is in it**: HubDeck's version, your system and its version, the window's language, how many modules of
+each kind and how many profiles you have; which of HubDeck's own presets, screensavers, options and actions
+you use, how often and for how long; how often something failed, and where in HubDeck's code; and a random
+number made when you say yes, so that one computer is counted once.
+
+**What is never in it**: your texts and labels, names of profiles, apps or files, addresses, passwords,
+serial numbers, what you typed or played.
+
+**Where it goes**: a server of the maker's at Cloudflare, with its database in the European Union. Your IP
+address is used for a moment to limit how many requests one sender can make, and is not stored with the report. Reports are kept for 13 months.
+
+**Changing your mind**: switch it off in Settings > Help and HubDeck forgets its counts and has the server
+delete what this computer sent. The code of both sides is in this repository
+(`app/src-tauri/src/engine/insights.rs`, `server/insights/`).
+
+## What stays on your computer
 
 Counting which keys you press (for the assistant, and for the next day's "you never used this
 knob" card after the tour) is off until you switch it on, stays on your computer, and switching it

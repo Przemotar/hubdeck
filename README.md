@@ -7,7 +7,7 @@
 <p align="center">
   <b>A free, open-source alternative to the official software for the Cooler Master MasterHUB modular deck.</b><br>
   Every module, a living deck of moving scenes behind your keys, profiles that follow your apps, Stream Deck plugins.<br>
-  Windows and macOS, Linux experimental. No account, no cloud, no telemetry.
+  Windows and macOS, Linux experimental. No account, no cloud, no telemetry unless you turn it on.
 </p>
 
 <p align="center">
@@ -102,7 +102,7 @@ most, with their sources:
 | "Nearly every update ... breaks almost everything"; people roll back by hand ([r/elgato](https://redd.it/1tg0k8o), [r/elgato](https://redd.it/1vhfyp9)) | Nothing installs until you click Install, with the changes shown first; **Go back to the version before** in Settings, signed like any update, your profiles backed up first |
 | A press does nothing, or arrives seconds later, and you cannot tell which ([r/elgato](https://redd.it/1tin7ed)) | Every press **frames the key at once**; an action that failed leaves a **red corner** and the window says why |
 | Official integrations broken for weeks: OBS, weather, Spotify ([r/elgato](https://redd.it/1tu968o), [r/elgato](https://redd.it/1u7j0sq)) | OBS, Streamlabs, now playing, weather and Home Assistant are **built in**; Stream Deck plugins run beside them, restarted when they crash, stoppable by hand |
-| Forced accounts, a store, an ad in paid software ([r/elgato](https://redd.it/1vei16t), [r/elgato](https://redd.it/1ueyj99)) | **No account, no store, no ads, no telemetry.** Open source |
+| Forced accounts, a store, an ad in paid software ([r/elgato](https://redd.it/1vei16t), [r/elgato](https://redd.it/1ueyj99)) | **No account, no store, no ads, no telemetry unless you turn it on.** Open source |
 | The vendor walks away and the hardware becomes a brick ([r/Loupedeck](https://redd.it/1ux25ju), the MasterHUB itself) | MIT or Apache-2.0, the protocol documented in [PROTOCOL.md](PROTOCOL.md): anyone can keep it going |
 | "What do I use it for if I don't stream?" (the most discussed non-hardware thread, [r/elgato](https://redd.it/1wh69jh)) | A tour builds a deck for your modules and apps in minutes; **ideas from other deck owners**, taken from that thread, are one click away |
 | Companion apps that take 2-4 GB of memory ([Logitech reviews](https://www.target.com/p/logitech-mx-creative-console-9-customizable-buttons-with-lcd-screens-graphite/-/A-1006718799)) | Measured before every release: 9.4 % of one CPU core and 62 MB with 22 animations on the deck, memory flat over 5 minutes (Windows) |
@@ -115,7 +115,8 @@ Download from [Releases](https://github.com/Przemotar/hubdeck/releases).
 **Windows 10 and 11**: run `HubDeck_x.y.z_x64-setup.exe`. Windows SmartScreen may say it does not
 know the app (it is not signed with a paid certificate): choose *More info > Run anyway*.
 
-**macOS 12 or later** (Apple silicon and Intel): open the `.dmg` and drag HubDeck to Applications.
+**macOS 12 or later** (Apple silicon and Intel): open the `.dmg` and drag HubDeck to Applications, or with
+Homebrew: `brew install --cask przemotar/tap/hubdeck`.
 The app is not notarised by Apple yet, so the first time macOS says it "could not verify" HubDeck.
 Once only:
 
@@ -143,7 +144,8 @@ On NVIDIA under Wayland, if the window opens empty or black (a WebKitGTK issue),
 The whole deck works: keys, dial, knobs, faders, rollers and the base's light. So do system and
 per-app volume, microphone mute, media keys and now-playing with cover art (MPRIS), the installed
 apps and their icons, idle and lock detection, and typing, hotkeys and scrolling through a virtual
-keyboard. Monitor brightness is the one integration still missing. `hubdeck cli doctor` checks
+keyboard. Passwords are kept in the Secret Service or KWallet, lights follow the music, and KDE Plasma's
+monitor brightness works; other desktops' does not yet. `hubdeck cli doctor` checks
 these pieces on the machine and prints what works (run it with HubDeck closed: it takes the modules
 from the app for a moment).
 
@@ -170,8 +172,8 @@ reports are checked on a deck first.
 - Elgato Marketplace plugins with copy protection do not run, also when the Stream Deck app has
   them (Elgato keeps their files encrypted on disk); the catalog says which ones come only through
   Elgato's app. Plugins from their authors' own pages run.
-- Twitch sign-in is off until the app registration is done. Linux: monitor brightness is not wired
-  up yet; the udev rule above must be installed for the deck and for typing, hotkeys and scrolling.
+- Twitch sign-in is off until the app registration is done. Linux: monitor brightness works on KDE Plasma
+  only; the udev rule above must be installed for the deck and for typing, hotkeys and scrolling.
 - A module that drops off USB when you press it (Windows plays its unplug sound, the keys go blank
   for a moment) has a loose contact with the base: take it off and put it back firmly.
 
@@ -206,7 +208,8 @@ registration), a shared profiles gallery, more than one base.
   keys, and a mode that games can read), type text, scroll.
 - System, per-app, "app in front" and microphone volume (per app on macOS 14.2 or later); microphone mute for every app; switch the
   speakers or microphone; play sounds (a small soundboard).
-- Multimedia (play, pause, tracks), now playing with cover art, seek in 12 players; monitor brightness (DDC/CI);
+- Multimedia (play, pause, tracks), now playing with cover art, seek in 12 players; monitor brightness (DDC/CI),
+  and on Windows the monitor's input and volume;
   system monitor (CPU, memory, GPU, temperatures, on macOS too); clock and timer; deck brightness.
 - On the dial for fun and focus: Mochi, a pet that gets hungry, sleepy and happy (with a picture of
   your own as its body if you like), Pomodoro and the weather; screensavers for the whole deck.
@@ -278,9 +281,10 @@ registration), a shared profiles gallery, more than one base.
 - The module firmware is never updated or changed. Commands that could rewrite serial numbers,
   reset a module or flash firmware are not part of HubDeck's protocol code, and hand-built reports
   carrying them are refused.
-- No account, no cloud, no telemetry. HubDeck goes online only for the update check (on by default,
-  Settings > Updates), album covers of what plays, and what you turn on; the full list is in
-  [PRIVACY.md](PRIVACY.md).
+- No account, no cloud, no telemetry unless you turn it on. HubDeck goes online only for the update check
+  (on by default, Settings > Updates), album covers of what plays, and what you turn on. After a few days it
+  asks once whether it may send a weekly report of what is used and what breaks, and shows you that very
+  report first; the full list is in [PRIVACY.md](PRIVACY.md).
 - About 3 % of one CPU core and 40 MB of memory while it waits in the tray (measured on the
   release build with the deck attached, a clock and meters on the keys); the window exists only
   while it is open.
@@ -293,7 +297,7 @@ registration), a shared profiles gallery, more than one base.
 
 ## The living deck
 
-![Deck look: the presets with the seasonal ones first, and the deck live on the right with First Star Window behind the icons](docs/images/hubdeck-living-deck.png)
+![Deck look: the presets with the seasonal ones first, and the deck live on the right with Clockwork behind the icons](docs/images/hubdeck-living-deck.png)
 
 <p align="center">
   <a href="https://przemotar.github.io/hubdeck/media/hubdeck-presets.mp4"><img src="docs/images/hubdeck-presets.gif" width="640" alt="The twelve presets one after another as the deck shows them, with a press on key 8 in each"></a>
@@ -310,6 +314,9 @@ thumbnail moves when you point at it) and your deck as it really is, live: the d
 while you try it, a click on a key in the preview presses it, and nothing is kept until you click
 **Apply** (it is saved in the profile). The presets:
 
+- **Clockwork**, for the whole device: a brass watch movement runs at the edges of the keys, its balance
+  wheel swings on the dial behind what the dial shows, and the knobs, faders and edge glow in brass; a
+  press winds the train and the lights flash with it
 - Christmas: **Gingerbread Village** (gingerbread people skating in a village baked for Christmas,
   while somebody slowly eats the cookie moon), **First Star Window** (Christmas Eve from inside a
   warm cottage; snow settles on your icons and a press knocks it off) and **The Tree in the Room** (a
@@ -323,17 +330,18 @@ while you try it, a click on a key in the preview presses it, and nothing is kep
   moon)
 - **Golden autumn** and **Mushroom hunt**: a forest against the low sun, and the inside of an old
   forest with ceps and fly agarics on the floor
-- **Fuji and sakura**, **Koi pond** and **Tokyo Rain**: a bright day at Mount Fuji, a pond seen from
-  above, a street at night through wet glass
-- **Code rain**, **Synthwave**, **Cyber rig**, **Nebula** and **Spectrum**: the last one shows what
-  plays on your speakers (on a Mac from macOS 14.2; HubDeck listens only while it is on and records
+- **Fuji and sakura**, **Koi pond** and **Tokyo Rain**: a lake under Mount Fuji where a
+  day turns from dawn to dusk in fifteen minutes, a pond seen from above, a street at night through wet
+  glass
+- **Code rain**, **Synthwave**, **Cyber rig**, **Nebula** and **Spectrum**: Cyber rig is the engine
+  hall inside a giant computer, with three small robots on duty; the last one shows what plays on your speakers (on a Mac from macOS 14.2; HubDeck listens only while it is on and records
   nothing)
 
 Seasonal presets come first in their season, each with its season's mark; outside their dates
 (autumn Sep 1 - Nov 30, Halloween Oct 1 - Nov 5, Christmas Dec 1 - Jan 6, New Year Dec 27 - Jan 2, winter Dec 1 - Feb 29)
 they wait in a closed "Out of season" row, still there to pick.
 
-Mushroom hunt, Fuji and sakura and Koi pond are drawn as one picture for a deck lying flat or
+Mushroom hunt, Fuji and sakura, Koi pond and Cyber rig are drawn as one picture for a deck lying flat or
 standing upright. **Keys**, in the same view, gives every key a style and a light on the icons,
 and they stay when you change the preset; **Save as mine** keeps a look of your own.
 
@@ -385,8 +393,9 @@ GitHub Actions, and each release lists the files' SHA-256. The source is all her
 **Linux?**
 Experimental, and checked on a real deck (Fedora 44 / KDE Wayland). Build it from the source below
 and install `packaging/linux/70-masterhub.rules`; the deck and its system integrations (volume,
-media, apps, idle/lock, typing) work, except monitor brightness. `hubdeck cli doctor` reports what
-the machine supports.
+media, apps, idle/lock, typing) work; monitor brightness on KDE Plasma only. `hubdeck cli doctor` reports what
+the machine supports. The System monitor reads the kernel's sensors: CPU temperature, AMD GPU load,
+temperature and memory, and Intel GPU temperature where the driver gives one (not Intel's load).
 
 ## Documentation
 

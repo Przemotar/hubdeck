@@ -1,5 +1,5 @@
 // What's new (owner's "2 a", 2026-10-30): on a test copy with his profiles (the window off screen) it
-// does not come up by itself for a version it has no notes for, Help and feedback opens the newest,
+// comes up by itself once for somebody who updated from before 0.2 (an empty window storage), Help and feedback opens the newest,
 // Try shows the preset on the deck, a row opens its place, Escape closes. Screenshots in logs/whats-new/.
 //   node scripts/ui/whats-new.mjs [path to hubdeck.exe]
 import { chromium } from "playwright-core";
@@ -43,7 +43,12 @@ try {
   win.on("pageerror", (e) => (errors++, console.log("page error:", e.message)));
   await win.setViewportSize({ width: 1606, height: 1000 });
   await sleep(3000);
-  check("it does not come up by itself for a version without notes", (await win.locator(".whatsnew").count()) === 0);
+  check("it comes up by itself once after an update to a version with notes", (await win.locator(".whatsnew").count()) === 1);
+  await win.locator(".whatsnew .tool.primary").click();
+  await sleep(500);
+  await win.reload();
+  await sleep(4000);
+  check("not a second time", (await win.locator(".whatsnew").count()) === 0);
   await win.locator(".help-menu > button").click();
   await sleep(500);
   await win.getByRole("menuitem", { name: /What's new/ }).click();

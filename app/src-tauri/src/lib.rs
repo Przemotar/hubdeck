@@ -105,6 +105,12 @@ fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             },
         ])
         .timezone_strategy(TimezoneStrategy::UseLocal)
+        // the plugin's own format, and a look at warnings for the usage report (their place only)
+        .format(|out, message, record| {
+            engine::insights::note_log(record);
+            let at = chrono::Local::now().format("[%Y-%m-%d][%H:%M:%S]");
+            out.finish(format_args!("{at}[{}][{}] {message}", record.level(), record.target()));
+        })
         .rotation_strategy(RotationStrategy::KeepSome(5))
         .max_file_size(2_000_000)
         .level(default);
@@ -322,7 +328,12 @@ pub fn run() {
                 s.store.settings.autostart_offered = true;
                 let _ = s.store.save_settings();
             }
+            #[cfg(target_os = "macos")]
+            if engine.lock().store.settings.hide_dock {
+                let _ = app.handle().set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
             app.manage(engine);
+            engine::insights::start(app.handle().clone());
             // after manage: the registry write took long enough for another thread to ask for the
             // engine before it was managed (a panic at start, 2026-10-25 11:23); off the start path
             if !offer_autostart && !cfg!(debug_assertions) && testing.is_none() {
@@ -363,6 +374,7 @@ pub fn run() {
                     deck::mark_released(&handle);
                     engine::usage::flush();
                     engine::presses::flush();
+                    engine::insights::flush();
                     guard::leaving();
                     log::info!("HubDeck stopped with the session");
                 });
@@ -537,6 +549,8 @@ pub fn run() {
             engine::commands::profiles_dir_set,
             engine::commands::screens_get,
             engine::commands::screens_set,
+            engine::commands::dock_hidden,
+            engine::commands::dock_hide,
             engine::commands::deck_fonts,
             engine::commands::image_thumb,
             engine::commands::pet_preview,
@@ -574,12 +588,17 @@ pub fn run() {
             engine::nudge::nudge_act,
             engine::nudge::nudge_enable,
             engine::nudge::nudge_enabled,
+            engine::insights::insights_get,
+            engine::insights::insights_report,
+            engine::insights::insights_set,
+            engine::insights::insights_crash,
             engine::taste::taste_get,
             engine::taste::taste_set,
             engine::taste::taste_forget,
             engine::assistant::profile_try,
             engine::assistant::draft_settle,
             engine::commands::page_set,
+            engine::commands::official_running,
             engine::commands::page_create,
             engine::commands::page_rename,
             engine::commands::page_delete,
@@ -621,6 +640,7 @@ pub fn run() {
             engine::plugins::stop();
             engine::usage::flush();
             engine::presses::flush();
+            engine::insights::flush();
             // macOS: apps whose volume HubDeck set play straight again
             #[cfg(target_os = "macos")]
             engine::volume::release();

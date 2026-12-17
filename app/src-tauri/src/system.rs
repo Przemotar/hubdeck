@@ -34,6 +34,19 @@ pub fn shell_open(target: &str) -> Result<(), String> {
     platform::shell_open(target).map_err(|e| format!("cannot open \"{target}\": {e}"))
 }
 
+/// [`shell_open`] on a thread made for this one call: Windows wants COM there (some programs' own openers
+/// use it) and to be done before the thread ends.
+pub fn shell_open_beside(target: &str) -> Result<(), String> {
+    if crate::automation::blocks_opening(target) {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    let opened = platform::shell_open_beside(target);
+    #[cfg(not(windows))]
+    let opened = platform::shell_open(target);
+    opened.map_err(|e| format!("cannot open \"{target}\": {e}"))
+}
+
 #[cfg(windows)]
 mod platform {
     use std::ffi::c_void;
@@ -42,7 +55,7 @@ mod platform {
     use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::Power::{DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, PowerRegisterSuspendResumeNotification};
     use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
-    use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DEVICE_NOTIFY_CALLBACK, DefWindowProcW, DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
         RegisterClassW, SW_HIDE, SW_SHOWNORMAL, SetWindowLongPtrW, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
@@ -126,11 +139,27 @@ mod platform {
     }
 
     pub fn shell_open(target: &str) -> Result<(), String> {
+        execute(target, 0)
+    }
+
+    pub fn shell_open_beside(target: &str) -> Result<(), String> {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+        // SAFETY: a plain call; let go below on the same thread, only when it was taken here.
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
+        let opened = execute(target, SEE_MASK_NOASYNC);
+        if com {
+            // SAFETY: pairs with the call above.
+            unsafe { CoUninitialize() };
+        }
+        opened
+    }
+
+    fn execute(target: &str, how: u32) -> Result<(), String> {
         let file = HSTRING::from(target);
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             // no error dialog from the shell: the error goes to the app's banner instead
-            fMask: SEE_MASK_FLAG_NO_UI,
+            fMask: SEE_MASK_FLAG_NO_UI | how,
             lpFile: PCWSTR(file.as_ptr()),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
@@ -184,6 +213,12 @@ mod platform {
 mod platform {
     use crate::deck::Deck;
 
+    #[cfg(target_os = "linux")]
+    pub fn watch_power(deck: Deck) {
+        super::logind::watch(deck);
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub fn watch_power(_deck: Deck) {
         // TODO(macOS): IORegisterForSystemPower; until then USB disconnects cover sleep
         log::info!("sleep/resume notifications are not wired up on this platform yet");
@@ -223,6 +258,103 @@ mod platform {
     }
 }
 
+/// Sleep and resume from logind, which every systemd desktop has. Both ends are command-line
+/// tools that come with the desktop, like the lock state in `engine/idle.rs`: `gdbus monitor`
+/// prints logind's `PrepareForSleep` signal, and a `systemd-inhibit` child holds a delay lock, so
+/// that logind waits (up to `InhibitDelayMaxSec`, 5 s by default) until the deck is released.
+#[cfg(target_os = "linux")]
+mod logind {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command, Stdio};
+    use std::time::Duration;
+
+    use crate::deck::Deck;
+
+    /// A line of `gdbus monitor`: `Some(true)` before sleep, `Some(false)` after waking up.
+    /// `/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)`
+    pub(super) fn sleep_signal(line: &str) -> Option<bool> {
+        let value = line.split_once("org.freedesktop.login1.Manager.PrepareForSleep")?.1.trim_start();
+        if value.starts_with("(true") {
+            Some(true)
+        } else if value.starts_with("(false") {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Ask logind to wait for us before sleeping. The lock lives as long as the child, and the
+    /// child (`cat`) as long as its input is open: it also ends when HubDeck does.
+    fn delay_sleep() -> Option<Child> {
+        Command::new("systemd-inhibit")
+            .args(["--what=sleep", "--mode=delay", "--who=HubDeck", "--why=Releasing the deck before sleep", "cat"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .inspect_err(|e| log::warn!("systemd-inhibit: {e}; sleep does not wait for the deck to be released"))
+            .ok()
+    }
+
+    /// Give the delay lock back: the computer may sleep now.
+    fn allow_sleep(lock: Option<Child>) {
+        if let Some(mut child) = lock {
+            drop(child.stdin.take());
+            let _ = child.wait();
+        }
+    }
+
+    pub fn watch(deck: Deck) {
+        let spawned = std::thread::Builder::new().name("power".into()).spawn(move || {
+            loop {
+                let mut monitor = Command::new("gdbus");
+                monitor.args(["monitor", "--system", "--dest", "org.freedesktop.login1", "--object-path", "/org/freedesktop/login1"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+                // SAFETY: prctl is async-signal-safe; it only asks the kernel to end the child
+                // with this thread, which lives as long as HubDeck.
+                unsafe {
+                    monitor.pre_exec(|| {
+                        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                        Ok(())
+                    });
+                }
+                let mut monitor = match monitor.spawn() {
+                    Ok(child) => child,
+                    Err(e) => {
+                        log::warn!("sleep/resume notifications unavailable (gdbus: {e}); the deck is not released before sleep");
+                        return;
+                    }
+                };
+                let mut lock = delay_sleep();
+                if let Some(out) = monitor.stdout.take() {
+                    for line in BufReader::new(out).lines().map_while(Result::ok) {
+                        match sleep_signal(&line) {
+                            Some(true) => {
+                                deck.suspend();
+                                allow_sleep(lock.take());
+                            }
+                            Some(false) => {
+                                deck.resume();
+                                if lock.is_none() {
+                                    lock = delay_sleep();
+                                }
+                            }
+                            None => {}
+                        }
+                    }
+                }
+                allow_sleep(lock.take());
+                let _ = monitor.wait();
+                log::warn!("the watch for sleep and resume ended; starting it again in 5 s");
+                std::thread::sleep(Duration::from_secs(5));
+            }
+        });
+        if let Err(e) = spawned {
+            log::warn!("sleep/resume notifications unavailable ({e}); the deck is not released before sleep");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// The messages Windows sends at a shutdown, sent to our window alone: the work runs once, and only
@@ -255,5 +387,17 @@ mod tests {
     fn unknown_program_says_what_was_not_found() {
         let e = super::shell_open("hubdeck-no-such-program-42").unwrap_err();
         assert!(e.contains("hubdeck-no-such-program-42"), "{e}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn logind_says_sleep_and_resume() {
+        use super::logind::sleep_signal;
+        // what `gdbus monitor` prints (glib gio/gdbus-tool.c, `monitor_signal_cb`)
+        assert_eq!(sleep_signal("/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)"), Some(true));
+        assert_eq!(sleep_signal("/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (false,)"), Some(false));
+        assert_eq!(sleep_signal("/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForShutdown (true,)"), None);
+        assert_eq!(sleep_signal("Monitoring signals on object /org/freedesktop/login1 owned by org.freedesktop.login1"), None);
+        assert_eq!(sleep_signal("The name org.freedesktop.login1 is owned by :1.5"), None);
     }
 }

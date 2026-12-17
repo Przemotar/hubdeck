@@ -1,0 +1,19 @@
+// HubDeck's usage reports: one Worker and one D1 database. What it takes and keeps: README.md here.
+{
+  "name": "hubdeck-insights",
+  "main": "src/index.js",
+  "compatibility_date": "2026-08-15",
+  // the dashboard's page is a text module
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
+  // no request logs: they would hold addresses
+  "observability": { "enabled": false },
+  "d1_databases": [
+    // made with `wrangler d1 create hubdeck-insights --jurisdiction eu`: the data stays in the EU
+    { "binding": "INSIGHTS", "database_name": "hubdeck-insights", "database_id": "835e3b70-b5f5-47e0-8dd9-0b5decf14930", "migrations_dir": "migrations" }
+  ],
+  // 20 requests a minute from one address; the address is only the counter's key, it is written nowhere
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }],
+  // every night: what is older than the README promises goes
+  "triggers": { "crons": ["23 3 * * *"] }
+  // DASHBOARD_KEY is a secret (`wrangler secret put DASHBOARD_KEY`); without it the dashboard stays closed
+}

@@ -241,6 +241,7 @@
 "banner.restarted": "再起動しました。再接続中…",
 "banner.restarting": "再起動中…",
 "banner.restart": "モジュールを再起動",
+"banner.official": "公式の MasterHUB アプリも動作しています。終了してください（時計の横のアイコンも）。2 つのアプリが同時にデッキを操作することはできません。",
 "banner.paused": "デッキは一時停止中です。キーとダイヤルは専用のアニメーションを表示し、何も反応しません。",
 "banner.resume": "再開",
 "turn.group": "ベースの向き",
@@ -270,6 +271,10 @@
 "pages.delete": "ページを削除",
 "pages.confirmDelete": "ページ「{name}」とそのキーを削除しますか？",
 "welcome.title": "HubDeck へようこそ",
+"welcome.noneTitle": "デッキを接続してください",
+"welcome.tipCable": "何も表示されない場合は、USB ハブを使わずに別のポートを試してください。",
+"welcome.tipOfficial": "公式の MasterHUB アプリを終了してください（時計の横のアイコンも）。2 つのアプリが同時にデッキを操作することはできません。",
+"welcome.tipLinux": "Linux では一度だけ権限の設定が必要です。hubdeck cli doctor を実行すると手順が表示されます。",
 "welcome.none": "デッキがまだ見つかりません。ベースを USB-C ケーブルで接続してください。モジュールは取り付けるとすぐに表示されます。",
 "welcome.found": "{count} 個のモジュールが見つかりました: {list}。",
 "welcome.skip": "スキップ",
@@ -382,6 +387,16 @@
 "screens.font": "デッキのフォント",
 "screens.fontOwn": "HubDeck 標準（IBM Plex Sans）",
 "screens.fontHelp": "キーとダイヤルの文字に使います。フォントにない文字（日本語、中国語、韓国語など）は、その文字を持つこのパソコンの別のフォントで表示されます。",
+"screens.date": "日付",
+"screens.hours": "時刻",
+"screens.asComputer": "このパソコンに合わせる",
+"screens.dateDmy": "日が先 (16.12)",
+"screens.dateMdy": "月が先 (12/16)",
+"screens.hours24": "24 時間 (16:05)",
+"screens.hours12": "12 時間 (4:05 PM)",
+"screens.whenHelp": "スクリーンセーバーの時計、キー全体の時計、ラベルの {date} と {time} に使います。時計キーには独自の設定があります。",
+"startup.noDock": "Dock のアイコンを隠す",
+"startup.noDockHelp": "HubDeck はメニューバーに残り、そこからウィンドウを開けます。",
 "look.fitAuto": "自動",
 "look.fitIcon": "アイコンとして",
 "look.fitFill": "キー全体",
@@ -857,6 +872,37 @@
 "ringing.onPage": "（ページ {page}）",
 "ringing.stop": "停止",
 "crash.ok": "OK",
+"insights.title": "HubDeck の改善に協力",
+"insights.ask": "HubDeck の改善に協力しませんか?使われているプリセットやアクション、起きた問題を週に 1 回、作者に送れます。同意するまで何も送信されません。",
+"insights.see": "送信内容を見る",
+"insights.no": "いいえ",
+"insights.yes": "はい、週に 1 回送信する",
+"insights.close": "閉じる",
+"insights.lead": "HubDeck は週に 1 回、短いレポートを作者のサーバーに送ります。問題の修正と、よく使われる機能の改善に役立てます。今日のレポートの内容:",
+"insights.row.system": "バージョン",
+"insights.row.modules": "モジュール",
+"insights.row.looks": "外観",
+"insights.row.actions": "アクション",
+"insights.row.settings": "設定",
+"insights.settingsValue": "オンのオプション {n} 件、ウィンドウの言語、プロファイル数 {profiles}",
+"insights.row.errors": "問題",
+"insights.looksValue": "プリセット {presets} 件、レイヤー {layers} 件、スクリーンセーバー {savers} 件の名前と、キーに表示された時間",
+"insights.actionsValue": "{n} 種類、使用回数 {used}",
+"insights.errorsValue": "警告 {n} 件、クラッシュ {crashes} 件(コード内の位置のみ)",
+"insights.none": "なし",
+"insights.never": "送信しないもの:入力したテキストやラベル、プロファイル名とアプリ名、アドレス、ファイル、シリアル番号。レポートには個人情報ではなくランダムな番号が付きます。IP アドレスは保存しません。",
+"insights.exact": "レポートの全文",
+"insights.switch": "使っている機能のレポートを毎週送信する",
+"insights.off": "オフ。何も集計・送信しません。",
+"insights.soon": "オン。最初のレポートはまもなく送信されます。オフにすると送信済みの内容は削除されます。",
+"insights.sentOn": "オン。最終送信日:{day}。オフにすると送信済みの内容は削除されます。",
+"insights.crashTitle": "このクラッシュレポートを送信しますか?",
+"insights.crashLead": "送信されるのはこのテキストだけです。シリアル番号、アドレス、フォルダー名は取り除かれています。アカウントは不要です。",
+"insights.crashSend": "レポートを送信",
+"insights.crashSending": "送信中…",
+"insights.crashGitHub": "GitHub で開く",
+"insights.crashFailed": "送信できませんでした。もう一度試すか、GitHub で開いてください。",
+"insights.crashSent": "ありがとうございます。レポートを送信しました。",
 "updates.help": "HubDeck は新しいバージョンを探すだけで、「インストール」をクリックするまで何もインストールしません。",
 "help.title": "ヘルプとフィードバック",
 "help.report": "問題を報告",
@@ -1573,7 +1619,7 @@
 "tour.whyMusic": "{app} で音楽を聴いています",
 "tour.whyMixed": "特に目立つものはありません",
 "tour.noModules": "まずベースにモジュールを取り付けてください。ツアーはデッキのすべてを案内します。",
-"tour.promise": "約 5 分 · デッキで 5 つのパート · あなたのものは何も変わりません",
+"tour.promise": "約 5 分 · デッキで 1 パートずつ · あなたのものは何も変わりません",
 "tour.make": "デッキを作る",
 "tour.making": "デッキを作っています…",
 "tour.deckNow": "新しいデッキが今モジュールに表示されています",
@@ -1883,6 +1929,9 @@
 "effects.kind.tokyorain": "東京の雨",
 "effects.theme.japan-tokyo-rain": "日本: 東京の雨",
 "effects.theme.japan-tokyo-rain.help": "濡れたガラス越しに見る夜の東京の通り: 通りの上のネオン看板、濡れた路面に映るその光、各キーを流れる雨粒。押すとそのキーの上のネオンが灯ります。キーのスタイルはそのまま。",
+"effects.kind.clockwork": "時計仕掛け",
+"effects.theme.clockwork": "時計仕掛け",
+"effects.theme.clockwork.help": "動き続ける古い高級時計の内部。金めっきの歯車、15 個のルビー、昇る月。押すと歯車が 1 歯進み、全体が続いて動きます。15 秒ごとに自分でぜんまいを巻きます。ダイヤルモジュールがあれば、表示の後ろでテンプが揺れます。",
 "effects.kind.midnightriver": "川の上の真夜中",
 "effects.theme.newyear-midnight": "新年: 川の上の真夜中",
 "effects.theme.newyear-midnight.help": "古い町と冬の川の大晦日: 花火がゆっくりと開いて水面に映り、雪の岸辺から人々が見上げ、一巡に一度、大きな金色の柳の花火のために町の窓が消えていきます。押すとそのキーから自分のロケットが上がります。キーのスタイルはそのまま。",
@@ -1906,7 +1955,7 @@
 "effects.theme.halloween-hill.help": "キー越しに見える紫のハロウィンの夜: 丘の上の窓に灯りのともる傾いた屋敷、枯れ木の向こうの満月、鉄柵のある墓地、地を這う霧の中で光るジャック・オー・ランタン、コウモリとクモ。押すとろうそくの光の波が霧を走り、キーからコウモリの群れが飛び出します。キーのスタイルはそのまま。",
 "effects.theme.halloween-hollow.help": "低い琥珀色の月の下、霧に包まれた墓地の谷: それぞれ顔の違うジャック・オー・ランタン、枯れ木のフクロウ、黒猫、コウモリ、鬼火、舞い落ちる葉、ときどき月を横切る魔女。押すと突風: ろうそくが消えかけ、煙と火の粉とともに燃え戻ります。キーのスタイルはそのまま。",
 "effects.theme.neon-circuit": "ネオン: サイバーリグ",
-"effects.theme.neon-circuit.help": "アイコンの後ろのカーボンの基板に光る回路。シアンとマゼンタの光のパルスが走り、各キーの角に HUD の括弧。押すと電流のサージが回路を駆け抜け、キーの括弧が光ります。キーのスタイルはそのまま。",
+"effects.theme.neon-circuit.help": "大聖堂のように巨大なコンピューターの機械室。三つのファンが回り、光る冷却液のタンクと管、プロセッサーへ走る光のパルス、そして当番の小さなロボットが三体。押すと過負荷: 火花が散り、ロボットが跳ね、サージが回路を駆け抜けてファンが加速します。キーのスタイルはそのまま。",
 "effects.theme.space-orbit": "宇宙: 軌道上",
 "effects.theme.space-orbit.help": "ステーションから見た地球の曲がった縁がデッキの下に: 大気の細い青い線、縁から昇る太陽、夜の側の街の灯り、右に揺れるオーロラ。押すとキーからスキャナーの波が広がります。キーのスタイルはそのまま。",
 "effects.theme.music-vinyl": "音楽スタジオ: ターンテーブル",
@@ -1927,7 +1976,7 @@
 "effects.theme.music-spectrum.help": "再生中の音のスペクトラムをアイコンの後ろに: 低音から高音までの16本のバーが光るセグメントで立ち上がり、床に映り、ビートごとに壁が光ります。音楽がないときは低く呼吸します。押すと音の波がキーの上を走ります。これがオンのときだけ HubDeck はスピーカーへの音を聞き、何も録音しません。キーのスタイルはそのまま。",
 "effects.theme.japan-koi": "日本: 鯉の池",
 "effects.theme.poland-autumn.help": "低い日差しを背にした紅葉の森。カエデ・オーク・シラカバの葉が舞い落ちてアイコンに積もり、キーの底にはきのこ。押すとキーから葉が舞い上がり、きのこが跳ねます。キーのスタイルはそのまま。",
-"effects.theme.japan-sakura.help": "キー越しに見える晴れた日: 雪をかぶった富士山、その後ろの赤い太陽、上の角から伸びる満開の桜の枝、湖に立つ鳥居、そのすべてが水面に映ります。花びらが舞い落ちてアイコンに積もり、押すと風で吹き飛びます。キーのスタイルはそのまま。",
+"effects.theme.japan-sakura.help": "富士山のふもとの春の湖。赤い太陽、鳥居、桜の枝、提灯を灯した舟の船頭、そのすべてが水面にも映ります。桃色の夜明けから青い真昼、輝く夕暮れまで、一日が十五分でめぐります。押すと花びらが散り、しばらく湖に浮かびます。キーのスタイルはそのまま。",
 "effects.theme.poland-hunt.help": "朝の古い森の中: 3段すべてを貫くマツとブナの幹、樹冠から差す日の光、低く流れる霧、シダと苔の林床にはヤマドリタケ、ニセイロガワリ、ベニテングタケ、アンズタケ。押すときのこが跳ねます。キーのスタイルはそのまま。",
 "effects.theme.japan-koi.help": "アイコンの下の鯉の池: 6種類の鯉が睡蓮の葉の間を泳ぎます。押すとえさになり、そのキーに集まって水面に波紋が広がります。花びらが舞います。キーのスタイルはそのまま。",
 "effects.kind.mushrooms": "きのこ"
@@ -1970,6 +2019,70 @@
 "core.brightness": {
 "name": "モニターの明るさ",
 "description": "DDC/CI でモニター自体の明るさを変えます。ノブとダイヤルは回して、フェーダーは位置で設定します。多くのデスクトップ用モニターが対応していますが、ノートパソコンの画面は対応していません。",
+"params": {
+"monitor": {
+"label": "モニター",
+"options": {
+"1": "モニター 1",
+"2": "モニター 2",
+"3": "モニター 3",
+"all": "すべてのモニター"
+}
+},
+"step": {
+"label": "1 クリックあたりの変化（%）"
+}
+}
+},
+"core.monitorInput": {
+"name": "モニターの入力",
+"description": "選んだモニターの映像入力を切り替えます。回すとリストを順に切り替え、押すと 1 つの入力を選ぶか 2 つを切り替えます。DDC/CI で入力を切り替えられるモニターが必要です（Windows のみ）。別の入力を表示すると応答しなくなるモニターもあります。その場合はモニター本体で戻してください。",
+"params": {
+"monitor": {
+"label": "モニター",
+"options": {
+"1": "モニター 1",
+"2": "モニター 2",
+"3": "モニター 3"
+}
+},
+"mode": {
+"label": "モード",
+"options": {
+"cycle": "回すと入力を順に切り替え、押すと A を選択",
+"read": "押すと現在の入力コードを表示",
+"single": "押すと入力 A を選択",
+"toggle": "押すか回すと A / B を切り替え"
+}
+},
+"input": {
+"label": "入力 A",
+"options": {
+"custom": "コードを指定"
+}
+},
+"customInput": {
+"label": "入力コード",
+"help": "お使いのモニターの DDC/CI 入力コードを 10 進数で入力します。"
+},
+"inputB": {
+"label": "入力 B",
+"options": {
+"custom": "コードを指定"
+}
+},
+"customInputB": {
+"label": "入力 B のコード"
+},
+"cycleInputs": {
+"label": "順に切り替える入力",
+"help": "回す順に入力コードをコンマで区切って入力します。例: 17, 15, 27。空欄なら A と B を切り替えます。"
+}
+}
+},
+"core.monitorVolume": {
+"name": "モニターの音量",
+"description": "DDC/CI でモニター自体のスピーカー音量を変えます（Windows のみ）。ノブ、ローラー、ダイヤルは回して、フェーダーは位置で設定します。DDC/CI の音量調整に対応したモニターが必要です。",
 "params": {
 "monitor": {
 "label": "モニター",

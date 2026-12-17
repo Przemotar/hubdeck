@@ -1,0 +1,142 @@
+# HubDeck
+
+> Free, open-source app for the Cooler Master MasterHUB, a modular deck of screen keys, a dial, knobs, faders and rollers. Windows 10 and 11, macOS 12 or later, Linux experimental. No account, no ads. Not made by Cooler Master.
+
+- Download: https://github.com/Przemotar/hubdeck/releases/latest
+- Source and documentation: https://github.com/Przemotar/hubdeck
+
+## A free alternative to the MasterHUB software
+
+HubDeck is a free, open-source app for the Cooler Master MasterHUB. It replaces the official software on Windows 10 and 11, adds macOS 12 and later, and drives every module: the 15 screen keys, the dial, the knobs, the faders, the rollers and the light of the base.
+
+Page: https://przemotar.github.io/hubdeck/masterhub-software/
+
+### What you get
+
+- Profiles that follow your apps. The deck changes when another program comes to the front, and back.
+- Integrations that are built in: OBS, Streamlabs, now playing with cover art, weather and Home Assistant.
+- Plugins made for Stream Deck run on the MasterHUB; about 300 install with one click (how that works).
+- The volume of one app on a knob or a fader, and a microphone mute for every app at once.
+- Moving scenes behind your icons that answer a press, if you like that.
+- Every change is saved at once, with daily backups you can restore.
+
+### How to switch, and how to go back
+
+- Quit the official app. Two apps cannot drive the deck at once; you do not have to uninstall it.
+- Download HubDeck (https://github.com/Przemotar/hubdeck/releases/latest) and install it.
+- Click Show me on my deck: it builds a deck for your modules and your apps and walks you through it.
+To go back, quit HubDeck and start the official app. Your modules are unchanged: HubDeck never writes firmware. Profiles exported from the official app (.mhz) can be imported (beta).
+
+### What it does not do
+
+- It does not update the modules' firmware. Use Cooler Master's own app (https://www.coolermaster.com/en-global/masterhub-download/) for that.
+- It drives one base at a time for now.
+- It is not made, endorsed or supported by Cooler Master.
+
+## The MasterHUB on a Mac
+
+Yes, the Cooler Master MasterHUB works on a Mac with HubDeck, a free, open-source app for macOS 12 or later, on Apple silicon and Intel. Cooler Master's own app is for Windows.
+
+Page: https://przemotar.github.io/hubdeck/masterhub-mac/
+
+### Install it
+
+- Download the .dmg (https://github.com/Przemotar/hubdeck/releases/latest) and drag HubDeck to Applications.
+- The first time, macOS says it could not verify the app, because it is not notarised by Apple yet. Click Done, not Move to Trash.
+- Open System Settings > Privacy & Security, scroll to Security and click Open Anyway.
+- To send shortcuts and type text, allow HubDeck in Privacy & Security > Accessibility. The app asks for it with a button.
+
+### What works
+
+- Every module: keys, dial, knobs, faders, rollers and the base's light.
+- Shortcuts, media keys, opening apps, profiles that follow the app in front.
+- The volume of a single app, on macOS 14.2 or later. Earlier versions can set the system's and the player's.
+- Plugins made for Stream Deck that have a Mac version.
+
+### Worth knowing
+
+After HubDeck restarts, the keys or the dial sometimes stop taking pictures on a Mac. HubDeck tries to restart that module by itself; taking it off the base and putting it back always helps.
+In June 2025 Cooler Master told its backers (https://www.kickstarter.com/projects/coolermaster/masterhub-versatile-and-customizable-modular-control-system/posts/4410055) that Mac support was planned.
+
+## The MasterHUB on Linux
+
+Yes, the Cooler Master MasterHUB runs on Linux with HubDeck, a free, open-source app. Linux support is experimental: you build it from source and install one udev rule. It was checked on a real deck on Fedora 44 with KDE Wayland.
+
+Page: https://przemotar.github.io/hubdeck/masterhub-linux/
+
+### Set it up
+
+- Install the build tools and libraries: WebKitGTK 4.1, GTK 3, libsoup 3, libusb 1.0 and ALSA, with Rust, Node.js and pnpm. The list for your distribution is under Build from source (https://github.com/Przemotar/hubdeck#build-from-source).
+- Let your user open the deck:
+sudo install -m 644 packaging/linux/70-masterhub.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger
+- Build and start HubDeck, then run hubdeck cli doctor. It says what works on your machine.
+On NVIDIA under Wayland, if the window opens empty or black, start HubDeck with WEBKIT_DISABLE_DMABUF_RENDERER=1.
+
+### What works
+
+- Every module: the 15 screen keys, the dial, knobs, faders, rollers and the base's light.
+- The system's and single apps' volume, microphone mute, switching the sound output.
+- Media keys and now playing with cover art (MPRIS), your installed apps with their icons.
+- Hotkeys, typing and scrolling through a virtual keyboard, also on Wayland.
+- CPU temperature and AMD graphics cards in the system monitor; monitor brightness on KDE Plasma.
+
+### Who made it work
+
+The Linux port is the work of deck owners: zamber ported the app, and CatJak and sniperdev fixed and added a lot since. Reports from other distributions (https://github.com/Przemotar/hubdeck/issues) are welcome.
+
+## Stream Deck plugins on the MasterHUB
+
+Yes, plugins made for Elgato's Stream Deck can run on the Cooler Master MasterHUB, through HubDeck, a free, open-source app. The Plugins tab lists about 300 that install with one click, among them Discord, Spotify, OBS, Home Assistant, Philips Hue and VS Code.
+
+Page: https://przemotar.github.io/hubdeck/stream-deck-plugins-masterhub/
+
+### How to add one
+
+- Install HubDeck (https://github.com/Przemotar/hubdeck/releases/latest) and quit the official MasterHUB app.
+- Open the Plugins tab, pick a plugin and click Install. A .streamDeckPlugin file you have works too: open it with HubDeck or drop it on the window.
+- Click Use it and choose a key, the dial or a knob. The plugin's own settings show beside it.
+Many plugins are written in JavaScript and need Node.js (https://nodejs.org) 20 or later. HubDeck says so when one does.
+
+### What runs, and what does not
+
+- 44 of 53 popular plugins we tried run on Windows. The list is public. (https://github.com/Przemotar/hubdeck/blob/main/docs/STREAMDECK-PLUGINS.md#tried)
+- Plugins with Elgato Marketplace's copy protection do not run: their files are encrypted.
+- The 15 keys act as a 5x3 Stream Deck; the dial and the knobs act as the dials of a Stream Deck +.
+
+### You may not need a plugin
+
+OBS, Streamlabs, now playing, weather, Home Assistant, web requests and the volume of a single app are built into HubDeck.
+
+## When the MasterHUB does not work
+
+Most MasterHUB trouble has one of three causes: a module with a loose contact on the base, two apps fighting for the deck, or a module that stopped answering. Taking the module off the base and putting it back firmly solves the first and the last.
+
+Page: https://przemotar.github.io/hubdeck/masterhub-troubleshooting/
+
+### The keys go blank for a moment when I press them
+
+If Windows plays its unplug sound at the same time, the module lost contact with the base. Take it off and put it back firmly, so that it sits flat.
+
+### A module is not found, or does not react
+
+- Quit every other app that drives the deck. The official app and HubDeck cannot run at the same time.
+- Take the module off the base, wait a few seconds, put it back.
+- Connect the base straight to the computer instead of through a USB hub.
+- In HubDeck, open Settings > Diagnostics. It reads each module, shows what happened to it in the last hour and writes nothing to it.
+
+### The picture is turned the wrong way
+
+The base can lie flat or stand. In HubDeck, set Base turned under the drawing of the deck; the pictures on the keys and the dial turn with it.
+
+### On a Mac, the keys or the dial stop taking pictures
+
+This can happen after HubDeck restarts. It tries to restart the module by itself; taking it off the base and putting it back always helps.
+
+### On Linux, the deck is not found
+
+The udev rule is missing. How to install it, then run hubdeck cli doctor.
+
+### Still stuck?
+
+Ask on the Discord (https://przemotar.github.io/hubdeck/discord/) or open an issue (https://github.com/Przemotar/hubdeck/issues) with the diagnostics file from Settings > Diagnostics. For a broken module or its warranty, contact Cooler Master.

@@ -205,6 +205,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     return buttons ? (window.confirm(String(message)) ? ok : "Cancel") : (window.alert(String(message)), ok);
   },
   deck_fonts: () => ["Arial", "Meiryo", "Segoe UI", "Yu Gothic"],
+  dock_hidden: () => false,
   screens_get: () => ({ brightness: 100, blankAfterMinutes: 0, blankWhenLocked: true }),
   integrations_get: () => ({ obsUrl: "ws://127.0.0.1:4455", obsPasswordSet: true, haUrl: "http://homeassistant.local:8123", haTokenSet: true, streamlabsUrl: "ws://127.0.0.1:59650", streamlabsTokenSet: false }),
   plugins_list: () => [
@@ -267,6 +268,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   names_list: ({ what, arg }) => {
     const same = (xs: string[]) => xs.map((x) => ({ value: x, label: x }));
     const lists: Record<string, { value: string; label: string }[]> = {
+      "monitor.physical": [{ value: "1", label: "DELL U2723QE" }, { value: "2", label: "" }],
       "obs.scene": same(["Starting soon", "Live", "Be right back", "Ending"]),
       "obs.input": same(["Mic/Aux", "Desktop Audio", "Camera", "Game capture"]),
       "obs.transition": same(["Cut", "Fade", "Stinger"]),
@@ -476,6 +478,9 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   tour_done: () => demoParam("tourdone") === "1",
   nudge_get: () => (demoParam("nudge") === "unused" ? { subject: "unused:knobs.2", kind: "unused", exe: "knobs.2", name: "Music", hours: 0, deck: "My deck · dial and knobs", since: "2026-10-13" } : null),
   presses_counting: () => false,
+  // `&insights=ask`: the question about the weekly report; `on`: switched on
+  insights_get: () => ({ available: !!demoParam("insights"), on: demoParam("insights") === "on", ask: demoParam("insights") === "ask", sent: null }),
+  insights_report: () => ({ schema: 1, version: "0.2.8", os: "windows", osVersion: "11", arch: "x86_64", language: "en", days: 7, modules: { base: 1, keys: 1, dial: 1, knobs: 1, rollers: 1 }, profiles: 4, presets: ["winter-aurora", "neon-circuit"], layers: ["auroraspruce", "circuit", "snow"], savers: ["aurora"], shown: { "winter-aurora": { minutes: 1840, picked: 1 }, "neon-circuit": { minutes: 95, picked: 1 } }, saverMinutes: { aurora: 210 }, features: ["autoSwitch"], actions: { "core.launch": { set: 9, used: 41, failed: 1 }, "core.volume": { set: 3, used: 66, failed: 0 } }, errors: { "engine/spotify.rs:412": 3 }, crashes: 0, install: "made when you say yes" }),
   tour_finish: ({ keep }) => {
     if (!keep && beforeTour) active = beforeTour;
     beforeTour = null;

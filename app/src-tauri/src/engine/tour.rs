@@ -40,6 +40,9 @@ pub struct Ctx {
     pub focus: Focus,
     /// The apps used most: (program, name, path).
     pub apps: Vec<(String, String, Option<String>)>,
+    /// Installed apps many people use, for a computer where few were seen in front yet (a first start has
+    /// seen one or two: the top row stayed black; 2026-12-17).
+    pub more: Vec<(String, String, Option<String>)>,
     /// Installed games: (name, what opens it).
     pub games: Vec<(String, String)>,
     /// The call app: `discord`, `teams` or `zoom`.
@@ -50,7 +53,56 @@ pub struct Ctx {
     pub browser: Option<String>,
 }
 
+/// Apps worth a key on most computers, the most used first; looked for among the installed ones.
+const WORTH_A_KEY: [&str; 24] = [
+    "chrome",
+    "firefox",
+    "edge",
+    "brave",
+    "safari",
+    "discord",
+    "spotify",
+    "steam",
+    "visual studio code",
+    "obs studio",
+    "slack",
+    "teams",
+    "whatsapp",
+    "telegram",
+    "zoom",
+    "notion",
+    "outlook",
+    "word",
+    "excel",
+    "photoshop",
+    "premiere",
+    "davinci",
+    "figma",
+    "blender",
+];
+
+/// The installed apps of [`WORTH_A_KEY`], in its order, without those already in `have`.
+fn worth_a_key(installed: &[super::installed::Item], have: &[(String, String, Option<String>)]) -> Vec<(String, String, Option<String>)> {
+    let mut out: Vec<(String, String, Option<String>)> = Vec::new();
+    for word in WORTH_A_KEY {
+        // whole words only ("word" is not in "Keyword Finder")
+        let is = |name: &str| format!(" {} ", name.to_lowercase().split(|c: char| !c.is_alphanumeric()).collect::<Vec<_>>().join(" ")).contains(&format!(" {word} "));
+        if have.iter().any(|(exe, name, _)| is(name) || is(exe)) {
+            continue;
+        }
+        // the shortest name is the program itself, not its helper ("Steam", not "Steam Support Center")
+        if let Some(i) = installed.iter().filter(|i| is(&i.name) && !super::assistant::not_for_a_deck(&i.exe)).min_by_key(|i| i.name.len()) {
+            out.push((i.exe.clone(), i.name.clone(), Some(i.target.clone())));
+        }
+    }
+    out
+}
+
 impl Ctx {
+    /// The apps for the keys: those used most, then the installed ones worth a key.
+    fn for_keys(&self) -> impl Iterator<Item = &(String, String, Option<String>)> {
+        self.apps.iter().chain(&self.more)
+    }
     fn has(&self, kind: &str) -> bool {
         self.kinds.iter().any(|k| k == kind)
     }
@@ -204,7 +256,7 @@ pub fn context(app: &AppHandle, focus: Option<Focus>, polish: bool) -> Ctx {
     let music = find(&["spotify"]).map(|_| "Spotify".to_string()).or_else(|| (cfg!(target_os = "macos") && find(&["music.app", " music"]).is_some()).then(|| "Music".to_string()));
     let obs = find(&["obs64", "obs studio", "obs.app", "streamlabs"]).is_some();
     let browser = apps.iter().find(|(exe, name, _)| exe_like(&format!("{exe} {name}"), &["chrome", "firefox", "msedge", "brave", "opera", "safari", "arc"])).map(|(exe, _, _)| exe.clone());
-    let mut ctx = Ctx { kinds, mac: cfg!(target_os = "macos"), polish, focus: Focus::Mixed, apps, games, call, music, obs, browser };
+    let mut ctx = Ctx { kinds, mac: cfg!(target_os = "macos"), polish, focus: Focus::Mixed, more: worth_a_key(&installed.apps, &apps), apps, games, call, music, obs, browser };
     ctx.focus = focus.unwrap_or_else(|| suggest(&ctx));
     ctx
 }
@@ -421,8 +473,8 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
                 }
             }
             "apps" => {
-                for (i, (exe, name, path)) in ctx.apps.iter().take(5).enumerate() {
-                    let label: String = name.chars().take(12).collect();
+                for (i, (exe, name, path)) in ctx.for_keys().take(5).enumerate() {
+                    let label = super::apps::key_label(name);
                     put(&mut stop, &format!("keys.{i}"), binding("core.launch", json!({"target": path.clone().unwrap_or_else(|| exe.clone())}), &label, "app-window"));
                 }
                 stop.try_control = stop.controls.first().cloned();
@@ -442,7 +494,7 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
             }
             "games" => {
                 for (i, (name, target)) in ctx.games.iter().take(4).enumerate() {
-                    let label: String = name.chars().take(12).collect();
+                    let label = super::apps::key_label(name);
                     put(&mut stop, &format!("keys.{}", 10 + i), binding("core.game", json!({"game": target}), &label, "gamepad-2"));
                 }
                 put(&mut stop, "keys.14", hotkey(ctx, "Win+Alt+G", "Cmd+Shift+5", &ctx.tr("Clip", "Klip"), "film"));
@@ -464,8 +516,8 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
                 stop.try_control = Some("keys.11".into());
             }
             "work" => {
-                for (i, (exe, name, path)) in ctx.apps.iter().skip(5).take(5).enumerate() {
-                    let label: String = name.chars().take(12).collect();
+                for (i, (exe, name, path)) in ctx.for_keys().skip(5).take(5).enumerate() {
+                    let label = super::apps::key_label(name);
                     put(&mut stop, &format!("keys.{}", 10 + i), binding("core.launch", json!({"target": path.clone().unwrap_or_else(|| exe.clone())}), &label, "app-window"));
                 }
                 stop.try_control = Some("keys.10".into());
@@ -734,6 +786,9 @@ pub fn tour_finish(app: AppHandle, keep: bool, home: bool) -> Result<Option<Stri
         super::nudge::tour_kept(&draft);
         super::presses::forget_profile(&draft);
         if home {
+            // "Use as my home profile": since picking a profile stopped making it home (2026-10-22) the old one
+            // stayed home, and the deck went back to it at the next app (2026-12-17)
+            engine.lock().store.settings.fallback = Some(draft.clone());
             engine.activate(&draft)?;
         }
         if saver {
@@ -816,7 +871,36 @@ mod tests {
             music: Some("Spotify".into()),
             obs: true,
             browser: Some("chrome.exe".into()),
+            more: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_first_start_fills_the_top_row_with_installed_apps() {
+        let item = |name: &str, exe: &str| super::super::installed::Item {
+            name: name.into(),
+            target: format!("C:\\{exe}"),
+            exe: exe.into(),
+            source: "startMenu".into(),
+            cover: None,
+            logo: String::new(),
+            icon: None,
+            dir: String::new(),
+        };
+        let installed = [
+            item("Steam Support Center", "support.exe"),
+            item("Steam", "steam.exe"),
+            item("Keyword Finder", "kf.exe"),
+            item("Google Chrome", "chrome.exe"),
+            item("Discord", "Discord.exe"),
+            item("Spotify", "Spotify.exe"),
+        ];
+        // only the browser was in front so far (it downloaded HubDeck)
+        let seen = vec![("msedge.exe".to_string(), "Microsoft Edge".to_string(), None), ("chrome.exe".to_string(), "Google Chrome".to_string(), None)];
+        let more = worth_a_key(&installed, &seen);
+        assert_eq!(more.iter().map(|(_, n, _)| n.as_str()).collect::<Vec<_>>(), ["Discord", "Spotify", "Steam"], "not the browser again, not a helper, not a word inside another");
+        let c = Ctx { apps: seen, more, ..Ctx::default() };
+        assert_eq!(c.for_keys().count(), 5);
     }
 
     fn controls(p: &Profile) -> Vec<String> {

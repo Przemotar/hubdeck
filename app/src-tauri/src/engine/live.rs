@@ -338,7 +338,7 @@ pub fn press(params: &Value) -> Result<Option<String>, String> {
 
 /// Save the token a live value sends to its web address (`name` is the binding's `secret`
 /// param); an empty token deletes it. Tokens stay in the system's credential store.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn live_secret_set(name: String, token: String) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() || name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -348,7 +348,7 @@ pub fn live_secret_set(name: String, token: String) -> Result<(), String> {
 }
 
 /// Whether a token with this name is saved.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn live_secret_saved(name: String) -> bool {
     !name.trim().is_empty() && super::secrets::get(&format!("{SECRET_PREFIX}{}", name.trim())).is_some()
 }

@@ -230,6 +230,24 @@ fn preset_for(profile: Option<&Profile>, part: &str) -> Option<(Rgb, Rgb)> {
     preset_colors(profile)
 }
 
+/// Whether the lights of a module wear the preset's colours now ("Lights in the preset's colours").
+pub fn wears_preset(profile: &Profile, kind: &str) -> bool {
+    preset_for(Some(profile), if kind == "base" { "edge" } else { "controls" }).is_some()
+}
+
+/// How long the lights answer a press.
+pub const ANSWER: std::time::Duration = std::time::Duration::from_millis(900);
+
+/// The lights `since` a press: toward white at once, then back to their own colour in six steps (each
+/// step is a report; knobs and faders take few).
+pub fn answer(lights: &mut Lights, since: std::time::Duration) {
+    let left = 1.0 - since.as_secs_f32() / ANSWER.as_secs_f32();
+    let white = (left.clamp(0.0, 1.0).powi(2) * 6.0).ceil() / 6.0 * 0.7;
+    for led in lights.leds.iter_mut().filter(|l| l.mode == LedMode::Static && l.rgb != [0, 0, 0]) {
+        led.rgb = led.rgb.map(|c| (f32::from(c) + (255.0 - f32::from(c)) * white).round() as u8);
+    }
+}
+
 pub fn edge(profile: Option<&Profile>) -> Option<Lights> {
     let p = profile?;
     let rgb = p.edge.as_deref().and_then(parse_hex);
@@ -381,6 +399,22 @@ mod tests {
 
     fn colors(l: &Lights) -> Vec<Rgb> {
         l.leds.iter().map(|l| l.rgb).collect()
+    }
+
+    #[test]
+    fn a_press_flashes_the_lights_in_a_few_steps_and_they_settle() {
+        let at = |ms: u64| {
+            let mut l = Lights::solid(vec![[200, 120, 20], [0, 0, 0]]);
+            answer(&mut l, std::time::Duration::from_millis(ms));
+            l.leds[0].rgb
+        };
+        assert!(at(0)[2] > 150 && at(300)[2] < at(0)[2], "white first, then less");
+        assert_eq!(at(900), [200, 120, 20], "its own colour again");
+        let steps: std::collections::BTreeSet<u8> = (0..900).step_by(10).map(|ms| at(ms)[2]).collect();
+        assert!(steps.len() <= 7, "{} reports at most", steps.len());
+        let mut dark = Lights::solid(vec![[0, 0, 0]]);
+        answer(&mut dark, std::time::Duration::ZERO);
+        assert_eq!(dark.leds[0].rgb, [0, 0, 0], "a light that is off stays off");
     }
 
     #[test]

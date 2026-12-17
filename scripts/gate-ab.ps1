@@ -7,7 +7,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts/gate-ab.ps1 -Baseline 0.2.0 -Candidate 0.2.1 [-Pairs 2] [-Minutes 4]
 #
-# Both installers must be in target/release/bundle/nsis (HubDeck_<version>_x64-setup.exe); an older one
+# Both must be release builds (a test build is slower: 4 points on 2026-12-17). Both installers must be in target/release/bundle/nsis (HubDeck_<version>_x64-setup.exe); an older one
 # can be downloaded from its GitHub release into that folder. The verdict: the candidate passes when its
 # mean is at most 2 points above the baseline's, or under the gate's 15 % limit.
 param(

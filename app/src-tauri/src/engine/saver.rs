@@ -20,9 +20,14 @@ const SEASONAL: [(&str, MonthDay, MonthDay); 2] = [("snowfall", (12, 1), (2, 29)
 /// A seasonal scene whose season is not on at `today` (month, day).
 pub fn out_of_season(id: &str, today: (u32, u32)) -> bool {
     let Some((_, from, to)) = SEASONAL.iter().find(|(s, _, _)| *s == id) else { return false };
+    !between(*from, *to, today)
+}
+
+/// Whether `today` lies in these days of the year, both ends in; they may run over the new year.
+pub fn between(from: (u32, u32), to: (u32, u32), today: (u32, u32)) -> bool {
     let day = |(m, d): (u32, u32)| m * 100 + d;
-    let (t, f, e) = (day(today), day(*from), day(*to));
-    !(if f <= e { t >= f && t <= e } else { t >= f || t <= e })
+    let (t, f, e) = (day(today), day(from), day(to));
+    if f <= e { t >= f && t <= e } else { t >= f || t <= e }
 }
 
 /// Today as (month, day), local time.

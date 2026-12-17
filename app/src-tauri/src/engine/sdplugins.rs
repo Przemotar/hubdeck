@@ -65,6 +65,9 @@ pub struct SdAction {
     /// The manifest's `ShowTitle` (default true): false = the plugin draws the key's title into its
     /// own picture, so HubDeck writes no label over it (HWiNFO, 2026-10-20).
     pub show_title: bool,
+    /// A press flips the state of an action with two: not when the manifest says `DisableAutomaticStates`
+    /// (the plugin sets it itself, when the thing it stands for has changed).
+    pub flips: bool,
 }
 
 /// The library's group pictures of Stream Deck plugins, by group (the plugin's name): the plugin's
@@ -86,7 +89,7 @@ pub fn set_html_launcher(f: HtmlLauncher) {
 /// Action uuid -> what drawing and input need (states, controllers).
 static ACTIONS: RwLock<Vec<(String, SdAction)>> = RwLock::new(Vec::new());
 /// Context (control id) -> the state a plugin set or a key-up toggled.
-static STATES: Mutex<Option<HashMap<String, u8>>> = Mutex::new(None);
+static STATES: Mutex<Option<HashMap<(String, String), u8>>> = Mutex::new(None);
 /// Context -> its settings (the binding's params), kept so getSettings answers at once.
 static SETTINGS: Mutex<Option<HashMap<String, Value>>> = Mutex::new(None);
 /// (plugin, action, context).
@@ -266,6 +269,7 @@ pub fn read(v: &Value, dir: &Path) -> Result<SdManifest, String> {
                         keypad: controllers.contains(&"Keypad"),
                         encoder: controllers.contains(&"Encoder"),
                         inspector: a["PropertyInspectorPath"].as_str().map(str::to_string).filter(|p| !p.is_empty()),
+                        flips: a["DisableAutomaticStates"].as_bool() != Some(true),
                         show_title: a["States"].get(0).and_then(|s| s["ShowTitle"].as_bool()).unwrap_or(true),
                         uuid,
                     })
@@ -402,8 +406,27 @@ fn place(context: &str) -> (&'static str, Value) {
     ("Encoder", json!({"column": column, "row": 0}))
 }
 
-fn state_of(context: &str) -> u8 {
-    with(&STATES, |s| s.get(context).copied().unwrap_or(0))
+fn state_of(context: &str, uuid: &str) -> u8 {
+    with(&STATES, |s| s.get(&(context.to_string(), uuid.to_string())).copied().unwrap_or(0))
+}
+
+/// The state an action had on this control the last time it was on screen: a two-state key comes back
+/// from another page as it was left, as on a Stream Deck.
+pub fn kept_state(action_id: &str, context: &str) -> Option<u8> {
+    let (_, uuid) = action_id.split_once('/')?;
+    with(&STATES, |s| s.get(&(context.to_string(), uuid.to_string())).copied())
+}
+
+/// What a plugin says about a control that is no longer its own: the deck went to another page or profile
+/// while it worked, and a control's name (`keys.3`) is the same in every profile. A picture, a title or a
+/// state needs the control on screen now; settings may come for a page just left (the engine looks at whose
+/// the control is), never for a control that shows another plugin's action.
+pub fn late(plugin: &str, event: &str, shown: Option<&(String, String)>) -> bool {
+    match event {
+        "setTitle" | "setImage" | "setState" | "setFeedback" | "setFeedbackLayout" | "showOk" | "showAlert" => shown.is_none_or(|(p, _)| p != plugin),
+        "setSettings" => shown.is_some_and(|(p, _)| p != plugin),
+        _ => false,
+    }
 }
 
 /// These are the settings HubDeck last told or heard from the plugin for this control.
@@ -415,10 +438,11 @@ pub fn settings_known(context: &str, settings: &Value) -> bool {
 pub fn toggle_after_key_up(action_id: &str, context: &str) -> Option<u8> {
     let (_, uuid) = action_id.split_once('/')?;
     let a = action(uuid)?;
-    (a.states.len() == 2).then(|| {
+    (a.states.len() == 2 && a.flips).then(|| {
         with(&STATES, |s| {
-            let next = 1 - s.get(context).copied().unwrap_or(0).min(1);
-            s.insert(context.to_string(), next);
+            let key = (context.to_string(), uuid.to_string());
+            let next = 1 - s.get(&key).copied().unwrap_or(0).min(1);
+            s.insert(key, next);
             next
         })
     })
@@ -491,7 +515,7 @@ pub fn outgoing(m: &Value) -> Option<Value> {
     let mut payload = json!({"settings": settings, "coordinates": coordinates, "controller": controller, "isInMultiAction": false});
     let states = action_states(action);
     if states > 1 {
-        payload["state"] = json!(state_of(context));
+        payload["state"] = json!(state_of(context, action));
     }
     let event = match (event, controller) {
         ("willAppear", _) => {
@@ -503,7 +527,7 @@ pub fn outgoing(m: &Value) -> Option<Value> {
         // (ShowTitle false) puts it in its picture instead of a long sensor name (HWiNFO)
         ("titleParametersDidChange", _) => {
             payload.as_object_mut()?.remove("isInMultiAction");
-            payload["state"] = json!(state_of(context));
+            payload["state"] = json!(state_of(context, action));
             payload["title"] = json!(m["title"].as_str().unwrap_or(""));
             payload["titleParameters"] = json!({"fontFamily": "", "fontSize": 9, "fontStyle": "", "fontUnderline": false, "showTitle": shows_title(&format!("x/{action}")), "titleAlignment": "bottom", "titleColor": "#ffffff"});
             "titleParametersDidChange"
@@ -543,10 +567,15 @@ pub enum Incoming {
     Nothing,
 }
 
-/// A plugin's message, translated. `dir` is its folder (for pictures by path).
-pub fn incoming(plugin: &str, dir: &Path, m: &Value) -> Vec<Incoming> {
+/// A plugin's message, translated. `dir` is its folder (for pictures by path), `shown` the plugin and the
+/// action the message's control shows now.
+pub fn incoming(plugin: &str, dir: &Path, m: &Value, shown: Option<&(String, String)>) -> Vec<Incoming> {
     let context = m["context"].as_str().unwrap_or("").to_string();
     let p = &m["payload"];
+    if late(plugin, m["event"].as_str().unwrap_or(""), shown) {
+        log::debug!("plugin {plugin}: {} for {context} came late", m["event"]);
+        return Vec::new();
+    }
     match m["event"].as_str().unwrap_or("") {
         "setTitle" => vec![Incoming::Engine(json!({"event": "setTitle", "context": context, "title": p["title"]}))],
         "setImage" => {
@@ -557,7 +586,9 @@ pub fn incoming(plugin: &str, dir: &Path, m: &Value) -> Vec<Incoming> {
             // index into States, not a boolean: Google Meet sends 2 for unmuted (0 disconnected,
             // 1 muted). Clamping to 1 drew the muted icon for both.
             let state = p["state"].as_u64().unwrap_or(0).min(u64::from(u8::MAX)) as u8;
-            with(&STATES, |s| s.insert(context.clone(), state));
+            if let Some((_, uuid)) = shown {
+                with(&STATES, |s| s.insert((context.clone(), uuid.clone()), state));
+            }
             vec![Incoming::Engine(json!({"event": "setState", "context": context, "state": state}))]
         }
         "showOk" | "showAlert" => vec![Incoming::Engine(json!({"event": "flash", "context": context, "ok": m["event"] == "showOk"}))],
@@ -625,6 +656,8 @@ pub fn global(plugin: &str) -> Value {
 }
 
 fn save_global(plugin: &str, settings: &Value) {
+    // a plugin that sends none would read `null` back at its next start
+    let settings = if settings.is_object() { settings } else { &json!({}) };
     if let Some(p) = global_path(plugin) {
         let _ = std::fs::create_dir_all(p.parent().unwrap_or(Path::new(".")));
         let _ = super::profile::write_atomic(&p, settings.to_string().as_bytes());
@@ -1190,6 +1223,7 @@ mod tests {
             "SDKVersion": 2, "Software": {"MinimumVersion": "6.4"},
             "Actions": [
                 {"UUID": "com.example.sd.toggle", "Name": "Toggle", "Icon": "imgs/none", "States": [{"Image": "a"}, {"Image": "b", "Title": "On"}], "PropertyInspectorPath": "pi.html"},
+                {"UUID": "com.example.sd.own", "Name": "Own state", "DisableAutomaticStates": true, "States": [{"Image": "a"}, {"Image": "b"}]},
                 {"UUID": "com.example.sd.volume", "Name": "Volume", "Controllers": ["Encoder"], "States": [{"Image": "c"}]},
                 {"UUID": "com.example.sd.reading", "Name": "Sensor reading", "States": [{"Image": "d", "ShowTitle": false}]},
                 {"UUID": "com.example.sd.meet", "Name": "Mic", "States": [{"Image": "off", "Title": "Disconnected"}, {"Image": "muted", "Title": "Muted"}, {"Image": "live", "Title": "Live"}]}
@@ -1206,12 +1240,12 @@ mod tests {
         assert_eq!(sd.code_path, "bin/plugin.js");
         assert_eq!(sd.actions[0].states.len(), 2);
         assert_eq!(sd.actions[0].states[1].1.as_deref(), Some("On"));
-        assert!(sd.actions[1].encoder && !sd.actions[1].keypad);
+        assert!(sd.actions[2].encoder && !sd.actions[2].keypad);
         let m = to_manifest(sd);
         assert_eq!(m.id, "com.example.sd");
         let defs = m.action_defs();
         assert_eq!(defs[0].id, "com.example.sd/com.example.sd.toggle");
-        assert_eq!(defs[1].inputs, vec![InputKind::Press, InputKind::Turn]);
+        assert_eq!(defs[2].inputs, vec![InputKind::Press, InputKind::Turn]);
     }
 
     #[test]
@@ -1232,9 +1266,38 @@ mod tests {
     }
 
     #[test]
+    fn a_late_answer_stays_off_another_action() {
+        let key = |p: &str, a: &str| Some((p.to_string(), a.to_string()));
+        for event in ["setTitle", "setImage", "setState", "setFeedback"] {
+            assert!(!late("a", event, key("a", "a.one").as_ref()), "{event} on its own key");
+            assert!(late("a", event, key("b", "b.one").as_ref()), "{event} on another plugin's key");
+            assert!(late("a", event, None), "{event} on a key that shows no plugin");
+        }
+        // a page just left: the engine looks whose the control is
+        assert!(!late("a", "setSettings", None));
+        assert!(late("a", "setSettings", key("b", "b.one").as_ref()));
+        assert!(!late("a", "getSettings", None) && !late("a", "logMessage", None));
+        let dir = std::env::temp_dir().join("com.example.sd.sdPlugin");
+        assert_eq!(incoming("a", &dir, &json!({"event": "setTitle", "context": "keys.3", "payload": {"title": "x"}}), key("b", "b.one").as_ref()), vec![]);
+    }
+
+    #[test]
+    fn a_state_belongs_to_the_action_not_the_place() {
+        let dir = std::env::temp_dir().join("com.example.sd.sdPlugin");
+        let _ = to_manifest(read(&manifest(), &dir).unwrap());
+        let meet = ("com.example.sd".to_string(), "com.example.sd.meet".to_string());
+        incoming("com.example.sd", &dir, &json!({"event": "setState", "context": "keys.12", "payload": {"state": 2}}), Some(&meet));
+        assert_eq!(kept_state("com.example.sd/com.example.sd.meet", "keys.12"), Some(2), "it comes back as it was left");
+        // another action at the same place starts from its own first state
+        assert_eq!(kept_state("com.example.sd/com.example.sd.toggle", "keys.12"), None);
+        assert_eq!(toggle_after_key_up("com.example.sd/com.example.sd.toggle", "keys.12"), Some(1));
+    }
+
+    #[test]
     fn messages_go_both_ways_in_stream_deck_words() {
         let dir = std::env::temp_dir().join("com.example.sd.sdPlugin");
         let _ = to_manifest(read(&manifest(), &dir).unwrap());
+        let toggle = ("com.example.sd".to_string(), "com.example.sd.toggle".to_string());
         // a key press on keys.7: column 2, row 1, with its state
         let down = outgoing(&json!({"event": "keyDown", "action": "com.example.sd.toggle", "context": "keys.7", "settings": {"a": 1}})).unwrap();
         assert_eq!(down["event"], "keyDown");
@@ -1254,8 +1317,9 @@ mod tests {
         // a key-up flips a two-state action
         assert_eq!(toggle_after_key_up("com.example.sd/com.example.sd.toggle", "keys.7"), Some(1));
         assert_eq!(toggle_after_key_up("com.example.sd/com.example.sd.volume", "dial"), None);
+        assert_eq!(toggle_after_key_up("com.example.sd/com.example.sd.own", "keys.8"), None, "its plugin sets the state itself");
         // back: titles, pictures, settings
-        let title = incoming("com.example.sd", &dir, &json!({"event": "setTitle", "context": "keys.7", "payload": {"title": "Hi"}}));
+        let title = incoming("com.example.sd", &dir, &json!({"event": "setTitle", "context": "keys.7", "payload": {"title": "Hi"}}), Some(&toggle));
         assert_eq!(title, vec![Incoming::Engine(json!({"event": "setTitle", "context": "keys.7", "title": "Hi"}))]);
         // HWiNFO (com.moeilijk.hwinfo 3.1.2) puts a space after the comma
         let spaced = incoming(
@@ -1263,15 +1327,16 @@ mod tests {
             &dir,
             &json!({"event": "setImage", "context": "keys.7", "payload": {"image": "data:image/png;base64, iVBORw0K
 Ggo="}}),
+            Some(&toggle),
         );
         assert_eq!(spaced, vec![Incoming::Engine(json!({"event": "setImage", "context": "keys.7", "image": "data:image/png;base64,iVBORw0KGgo="}))]);
         assert!(super::super::images::safe_data_uri("data:image/png;base64,iVBORw0KGgo="));
-        let svg = incoming("com.example.sd", &dir, &json!({"event": "setImage", "context": "keys.7", "payload": {"image": "data:image/svg+xml;charset=utf8,%3Csvg%3E%3C/svg%3E"}}));
+        let svg = incoming("com.example.sd", &dir, &json!({"event": "setImage", "context": "keys.7", "payload": {"image": "data:image/svg+xml;charset=utf8,%3Csvg%3E%3C/svg%3E"}}), Some(&toggle));
         let Incoming::Engine(v) = &svg[0] else { panic!() };
         assert!(super::super::images::safe_data_uri(v["image"].as_str().unwrap()));
-        let set = incoming("com.example.sd", &dir, &json!({"event": "setSettings", "context": "keys.7", "payload": {"b": 2}}));
+        let set = incoming("com.example.sd", &dir, &json!({"event": "setSettings", "context": "keys.7", "payload": {"b": 2}}), Some(&toggle));
         assert!(matches!(&set[0], Incoming::Engine(v) if v["event"] == "sdSettings"));
-        let get = incoming("com.example.sd", &dir, &json!({"event": "getSettings", "context": "keys.7"}));
+        let get = incoming("com.example.sd", &dir, &json!({"event": "getSettings", "context": "keys.7"}), Some(&toggle));
         assert!(matches!(&get[0], Incoming::Reply(v) if v["payload"]["settings"]["b"] == 2));
     }
 
@@ -1279,8 +1344,9 @@ Ggo="}}),
     fn a_third_state_is_kept_and_drawn() {
         let dir = std::env::temp_dir().join("com.example.sd.sdPlugin");
         let _ = to_manifest(read(&manifest(), &dir).unwrap());
+        let meet = ("com.example.sd".to_string(), "com.example.sd.meet".to_string());
         // Google Meet: 0 disconnected, 1 muted, 2 unmuted. Unmuted must not collapse to muted.
-        let set = incoming("com.example.sd", &dir, &json!({"event": "setState", "context": "keys.3", "payload": {"state": 2}}));
+        let set = incoming("com.example.sd", &dir, &json!({"event": "setState", "context": "keys.3", "payload": {"state": 2}}), Some(&meet));
         assert_eq!(set, vec![Incoming::Engine(json!({"event": "setState", "context": "keys.3", "state": 2}))]);
         let down = outgoing(&json!({"event": "keyDown", "action": "com.example.sd.meet", "context": "keys.3", "settings": {}})).unwrap();
         assert_eq!(down["payload"]["state"], 2, "the plugin hears the state it set");
@@ -1289,7 +1355,7 @@ Ggo="}}),
         assert_eq!(look(1).as_deref(), Some("Muted"));
         assert_eq!(look(2).as_deref(), Some("Live"));
         // a two-state action still reports 0 and 1
-        let off = incoming("com.example.sd", &dir, &json!({"event": "setState", "context": "keys.7", "payload": {"state": 0}}));
+        let off = incoming("com.example.sd", &dir, &json!({"event": "setState", "context": "keys.7", "payload": {"state": 0}}), Some(&meet));
         assert_eq!(off[0], Incoming::Engine(json!({"event": "setState", "context": "keys.7", "state": 0})));
     }
 

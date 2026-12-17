@@ -158,6 +158,29 @@ pub fn icon_for_exe(exe: &str) -> Option<String> {
     found
 }
 
+/// A program's name as a key's label, at most 12 letters: without its maker ("Google Chrome" was cut to
+/// "Google Chrom", the first key a new user saw), else cut at a word.
+pub fn key_label(name: &str) -> String {
+    const MOST: usize = 12;
+    const MAKERS: [&str; 10] = ["Google", "Microsoft", "Mozilla", "Adobe", "JetBrains", "Autodesk", "Apple", "Cisco", "Windows", "Blackmagic"];
+    let short = name.trim().replacen("Visual Studio", "VS", 1);
+    let mut name = short.as_str();
+    if name.chars().count() > MOST
+        && let Some((first, rest)) = name.split_once(' ')
+        && MAKERS.contains(&first)
+    {
+        name = rest.trim_start();
+    }
+    if name.chars().count() <= MOST {
+        return name.to_string();
+    }
+    let cut: String = name.chars().take(MOST + 1).collect();
+    match cut.rsplit_once(' ') {
+        Some((whole, _)) if whole.chars().count() >= 4 => whole.trim_end().to_string(),
+        _ => name.chars().take(MOST).collect(),
+    }
+}
+
 /// The name a program gives itself (FileDescription, else ProductName), cached by path.
 pub fn friendly_name(path: &str) -> Option<String> {
     if path.is_empty() {
@@ -344,6 +367,23 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_label_is_never_cut_inside_a_word_it_can_keep() {
+        for (name, label) in [
+            ("Google Chrome", "Chrome"),
+            ("Microsoft Edge", "Edge"),
+            ("Firefox", "Firefox"),
+            ("Superwhisper", "Superwhisper"),
+            ("Visual Studio Code", "VS Code"),
+            ("Adobe Photoshop 2026", "Photoshop"),
+            ("DaVinci Resolve", "DaVinci"),
+            ("Helldivers 2", "Helldivers 2"),
+            ("Counterstrikeish", "Counterstrik"),
+        ] {
+            assert_eq!(super::key_label(name), label, "{name}");
+        }
+    }
 
     #[cfg(windows)]
     #[test]

@@ -244,19 +244,29 @@ export function Tour({
         </header>
         <div className="tour-focus tour-desk">
           <div className="tour-focus-head">
-            <h3>{t("welcome.deskTitle")}</h3>
+            <h3>{t(found.length === 0 ? "welcome.noneTitle" : "welcome.deskTitle")}</h3>
             <p>{found.length === 0 ? t("welcome.none") : `${t("welcome.found", { count: found.length, list: found.map((m) => t(`module.${m.kind}` as Key)).join(", ") })} ${t("welcome.desk")}`}</p>
           </div>
+          {/* no deck: what is usually in the way; the page goes on by itself once a module answers */}
+          {found.length === 0 && (
+            <ul className="tour-desk-tips">
+              <li>{t("welcome.tipCable")}</li>
+              <li>{t("welcome.tipOfficial")}</li>
+              {navigator.userAgent.includes("Linux") && <li>{t("welcome.tipLinux")}</li>}
+            </ul>
+          )}
           {found.length > 0 && (
             <div className="builder-deck tour-desk-deck">
               <DeckView live={live} selected={null} onSelect={() => {}} saved={saved} onPlace={onPlace} arranging={false} profile={view.profile} page={null} />
             </div>
           )}
           <div className="row wrap tour-desk-actions">
-            <button className="tool primary" onClick={() => setPhase("focus")}>
-              <Icon name="check" />
-              {t("tour.deskYes")}
-            </button>
+            {found.length > 0 && (
+              <button className="tool primary" onClick={() => setPhase("focus")}>
+                <Icon name="check" />
+                {t("tour.deskYes")}
+              </button>
+            )}
             {found.length > 0 && onArrange && (
               <button className="tool" onClick={onArrange}>
                 <Icon name="layout-grid" />

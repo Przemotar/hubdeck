@@ -72,7 +72,7 @@ fn body_json(body: &str) -> Result<Value, (u16, String)> {
     if v.is_object() { Ok(v) } else { Err(bad("the body must be a JSON object")) }
 }
 
-/// Test mode only: `{"kind": "keys", "index": 4, "gesture": "press" | "turn" | "slide", "value": 1}`.
+/// Test mode only: `{"kind": "keys", "index": 4, "gesture": "press" | "down" | "up" (keys) | "turn" | "slide", "value": 1}`.
 fn test_input(app: &AppHandle, b: &Value) -> Answer {
     let kind = b["kind"].as_str().ok_or_else(|| bad("kind is missing"))?;
     let index = b["index"].as_u64().unwrap_or(0).min(255) as u8;
