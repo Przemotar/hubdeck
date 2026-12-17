@@ -20,3 +20,8 @@
     ${EndIf}
   ${EndIf}
 !macroend
+
+; How to remove HubDeck without a window: without it `winget uninstall --silent` shows the uninstaller's and waits.
+!macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr SHCTX "${UNINSTKEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
+!macroend

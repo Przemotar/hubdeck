@@ -7,7 +7,7 @@
 <p align="center">
   <b>A free, open-source alternative to the official software for the Cooler Master MasterHUB modular deck.</b><br>
   Every module, a living deck of moving scenes behind your keys, profiles that follow your apps, Stream Deck plugins.<br>
-  Windows and macOS, Linux experimental. No account, no cloud, no telemetry.
+  Windows and macOS, Linux experimental. No account, no cloud, no telemetry unless you turn it on.
 </p>
 
 <p align="center">
@@ -102,7 +102,7 @@ most, with their sources:
 | "Nearly every update ... breaks almost everything"; people roll back by hand ([r/elgato](https://redd.it/1tg0k8o), [r/elgato](https://redd.it/1vhfyp9)) | Nothing installs until you click Install, with the changes shown first; **Go back to the version before** in Settings, signed like any update, your profiles backed up first |
 | A press does nothing, or arrives seconds later, and you cannot tell which ([r/elgato](https://redd.it/1tin7ed)) | Every press **frames the key at once**; an action that failed leaves a **red corner** and the window says why |
 | Official integrations broken for weeks: OBS, weather, Spotify ([r/elgato](https://redd.it/1tu968o), [r/elgato](https://redd.it/1u7j0sq)) | OBS, Streamlabs, now playing, weather and Home Assistant are **built in**; Stream Deck plugins run beside them, restarted when they crash, stoppable by hand |
-| Forced accounts, a store, an ad in paid software ([r/elgato](https://redd.it/1vei16t), [r/elgato](https://redd.it/1ueyj99)) | **No account, no store, no ads, no telemetry.** Open source |
+| Forced accounts, a store, an ad in paid software ([r/elgato](https://redd.it/1vei16t), [r/elgato](https://redd.it/1ueyj99)) | **No account, no store, no ads, no telemetry unless you turn it on.** Open source |
 | The vendor walks away and the hardware becomes a brick ([r/Loupedeck](https://redd.it/1ux25ju), the MasterHUB itself) | MIT or Apache-2.0, the protocol documented in [PROTOCOL.md](PROTOCOL.md): anyone can keep it going |
 | "What do I use it for if I don't stream?" (the most discussed non-hardware thread, [r/elgato](https://redd.it/1wh69jh)) | A tour builds a deck for your modules and apps in minutes; **ideas from other deck owners**, taken from that thread, are one click away |
 | Companion apps that take 2-4 GB of memory ([Logitech reviews](https://www.target.com/p/logitech-mx-creative-console-9-customizable-buttons-with-lcd-screens-graphite/-/A-1006718799)) | Measured before every release: 9.4 % of one CPU core and 62 MB with 22 animations on the deck, memory flat over 5 minutes (Windows) |
@@ -115,7 +115,8 @@ Download from [Releases](https://github.com/Przemotar/hubdeck/releases).
 **Windows 10 and 11**: run `HubDeck_x.y.z_x64-setup.exe`. Windows SmartScreen may say it does not
 know the app (it is not signed with a paid certificate): choose *More info > Run anyway*.
 
-**macOS 12 or later** (Apple silicon and Intel): open the `.dmg` and drag HubDeck to Applications.
+**macOS 12 or later** (Apple silicon and Intel): open the `.dmg` and drag HubDeck to Applications, or with
+Homebrew: `brew install --cask przemotar/tap/hubdeck`.
 The app is not notarised by Apple yet, so the first time macOS says it "could not verify" HubDeck.
 Once only:
 
@@ -280,9 +281,10 @@ registration), a shared profiles gallery, more than one base.
 - The module firmware is never updated or changed. Commands that could rewrite serial numbers,
   reset a module or flash firmware are not part of HubDeck's protocol code, and hand-built reports
   carrying them are refused.
-- No account, no cloud, no telemetry. HubDeck goes online only for the update check (on by default,
-  Settings > Updates), album covers of what plays, and what you turn on; the full list is in
-  [PRIVACY.md](PRIVACY.md).
+- No account, no cloud, no telemetry unless you turn it on. HubDeck goes online only for the update check
+  (on by default, Settings > Updates), album covers of what plays, and what you turn on. After a few days it
+  asks once whether it may send a weekly report of what is used and what breaks, and shows you that very
+  report first; the full list is in [PRIVACY.md](PRIVACY.md).
 - About 3 % of one CPU core and 40 MB of memory while it waits in the tray (measured on the
   release build with the deck attached, a clock and meters on the keys); the window exists only
   while it is open.

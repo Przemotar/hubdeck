@@ -5278,6 +5278,72 @@ button.lib-foot:focus-visible span {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+.confirm.insights {
+  width: min(560px, 100%);
+  max-height: min(88vh, 760px);
+  overflow: auto;
+  outline: none;
+}
+/* the answer stays in view when the exact report is open */
+.confirm.insights .confirm-foot {
+  position: sticky;
+  bottom: -18px;
+  margin: 0 -22px -18px;
+  padding: 12px 22px 18px;
+  background: var(--popbg);
+}
+.insights-rows {
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: var(--bg1);
+  font-size: 13px;
+}
+.insights-rows > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 12px;
+  padding: 7px 0;
+}
+.insights-rows > div + div {
+  border-top: 1px solid var(--ln);
+}
+.insights-rows dt {
+  color: var(--tx2);
+}
+.insights-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.confirm .insights-never {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  color: var(--tx);
+}
+.insights-never .i {
+  margin-top: 3px;
+  color: var(--acc2);
+}
+.insights-exact summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--tx2);
+}
+.insights-exact pre,
+.insights-crash {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  max-height: 240px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--bg1);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .confirm-details {
   margin: 0;
   padding: 8px 12px;

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HubDeck: free, open-source app for the Cooler Master MasterHUB</title>
-<meta name="description" content="HubDeck is a free, open-source alternative to the official MasterHUB software. It drives every module of Cooler Master's modular deck on Windows and macOS (Linux experimental): living key scenes, profiles that follow your apps, Stream Deck plugins. No account, no cloud, no telemetry.">
+<meta name="description" content="HubDeck is a free, open-source alternative to the official MasterHUB software. It drives every module of Cooler Master's modular deck on Windows and macOS (Linux experimental): living key scenes, profiles that follow your apps, Stream Deck plugins. No account, no cloud, no telemetry unless you turn it on.">
 <meta name="theme-color" content="#0c0b11">
 <meta property="og:title" content="HubDeck: the free, open-source app for the MasterHUB deck">
 <meta property="og:description" content="Every key, screen, knob, fader and light of the Cooler Master MasterHUB. Living key scenes, profiles that follow your apps, Stream Deck plugins. Windows and macOS, free, no account.">
@@ -18,7 +18,7 @@
 <link rel="canonical" href="https://przemotar.github.io/hubdeck/">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "HubDeck", "description": "Free, open-source alternative to the official Cooler Master MasterHUB software, for Windows and macOS, with Linux experimental.", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Windows 10, Windows 11, macOS 12 or later, Linux (experimental, from source)", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://github.com/Przemotar/hubdeck/releases/latest", "url": "https://przemotar.github.io/hubdeck/", "license": "https://opensource.org/licenses/MIT", "codeRepository": "https://github.com/Przemotar/hubdeck", "image": "https://przemotar.github.io/hubdeck/images/og.png"}</script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
-{"@type": "Question", "name": "Is HubDeck free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is free and open source (MIT or Apache-2.0), with no account, no cloud, no ads and no telemetry. It is not made, endorsed or supported by Cooler Master."}},
+{"@type": "Question", "name": "Is HubDeck free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is free and open source (MIT or Apache-2.0), with no account, no cloud, no ads, and no telemetry unless you turn it on. It is not made, endorsed or supported by Cooler Master."}},
 {"@type": "Question", "name": "Which MasterHUB modules does it support?", "acceptedAnswer": {"@type": "Answer", "text": "All of them: the base with its edge light, the 15 LCD keys, the dial with its round 240x240 screen, the 3 knobs, the 5 faders and the 2 rollers, each checked on real hardware. Attach and take off modules while HubDeck runs. One base at a time for now."}},
 {"@type": "Question", "name": "Can it damage or brick my modules?", "acceptedAnswer": {"@type": "Answer", "text": "No. HubDeck never writes firmware. Commands that could rewrite serial numbers, reset a module or flash firmware are not in its protocol code, and reports carrying them are refused."}},
 {"@type": "Question", "name": "Do I need to uninstall the official app? Can I go back?", "acceptedAnswer": {"@type": "Answer", "text": "No uninstall is needed: quit the official app first, since two apps cannot drive the deck at once. To go back, quit HubDeck and start the official app; your modules are unchanged. Profiles exported from the official app (.mhz) can be imported (beta)."}},
@@ -287,7 +287,7 @@
       <div>
         <p class="kicker">For the Cooler Master MasterHUB <span>/</span> free <span>/</span> open source</p>
         <h1>Your MasterHUB, with <em>an app that keeps up</em></h1>
-        <p class="lead">HubDeck is a free, open-source alternative to the official MasterHUB software. It drives every module of the deck: the 15 LCD keys, the round dial, knobs, faders, rollers and the edge light. No account, no cloud, no telemetry.</p>
+        <p class="lead">HubDeck is a free, open-source alternative to the official MasterHUB software. It drives every module of the deck: the 15 LCD keys, the round dial, knobs, faders, rollers and the edge light. No account, no cloud, no telemetry unless you turn it on.</p>
         <div class="dl" id="download">
           <a class="btn primary" href="https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-windows-x64-setup.exe">
             <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
@@ -311,7 +311,7 @@
     <dl class="answers">
       <div><dt>Made for your deck</dt><dd>Base, keys, dial, knobs, faders and rollers, each checked on real hardware. Attach and remove modules while it runs.</dd></div>
       <div><dt>Safe to try</dt><dd>Firmware is never written. To go back, quit HubDeck and start the official app; your modules are unchanged.</dd></div>
-      <div><dt>Free, no strings</dt><dd>MIT or Apache-2.0. No account, no store, no ads, no telemetry. One maker, not Cooler Master.</dd></div>
+      <div><dt>Free, no strings</dt><dd>MIT or Apache-2.0. No account, no store, no ads, no telemetry unless you turn it on. One maker, not Cooler Master.</dd></div>
       <div><dt>Set up in minutes</dt><dd>Answer one question and HubDeck builds a deck for your modules and apps, then walks you through it. No AI needed.</dd></div>
     </dl>
   </div>
@@ -379,7 +379,7 @@
       <div class="gripe" role="row"><div role="cell">Updates break things, and people roll back by hand</div><div role="cell"><b>Nothing installs until you click Install</b>, with the changes shown first. Go back to the version before in Settings, your profiles backed up first.</div></div>
       <div class="gripe" role="row"><div role="cell">A press does nothing, or arrives seconds later, and you cannot tell which</div><div role="cell">Every press <b>frames the key at once</b>; a failed action leaves a red corner and the window says why.</div></div>
       <div class="gripe" role="row"><div role="cell">Official integrations broken for weeks</div><div role="cell">OBS, Streamlabs, now playing, weather and Home Assistant are <b>built in</b>. Stream Deck plugins run beside them, restarted when they crash.</div></div>
-      <div class="gripe" role="row"><div role="cell">Forced accounts, a store, ads in paid software</div><div role="cell"><b>No account, no store, no ads, no telemetry.</b> Open source.</div></div>
+      <div class="gripe" role="row"><div role="cell">Forced accounts, a store, ads in paid software</div><div role="cell"><b>No account, no store, no ads, no telemetry unless you turn it on.</b> Open source.</div></div>
       <div class="gripe" role="row"><div role="cell">The vendor walks away and the hardware becomes a brick</div><div role="cell">MIT or Apache-2.0, and <b>the USB protocol is documented</b> in PROTOCOL.md: anyone can keep it going.</div></div>
       <div class="gripe" role="row"><div role="cell">Companion apps that take 2-4 GB of memory</div><div role="cell"><b>9.4 % of one CPU core and 62 MB</b> with 22 animations on the deck, measured before every release (Windows).</div></div>
       <div class="gripe" role="row"><div role="cell">A setup lost, commands not saved</div><div role="cell">Every change <b>saved at once</b> and written safely; daily backups with Restore.</div></div>
@@ -502,7 +502,7 @@ sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre>
 
     <div class="trust">
       <div><h3>It cannot brick your modules</h3><p>Firmware is never written. Commands that could rewrite serial numbers, reset a module or flash firmware are not in its protocol code, and are refused.</p></div>
-      <div><h3>Private by default</h3><p>No account, no cloud, no telemetry. Online only for the update check (on by default), album covers of what plays, and what you turn on. <a href="https://github.com/Przemotar/hubdeck/blob/main/PRIVACY.md">PRIVACY.md</a></p></div>
+      <div><h3>Private by default</h3><p>No account, no cloud, no telemetry unless you turn it on. Online only for the update check (on by default), album covers of what plays, and what you turn on. <a href="https://github.com/Przemotar/hubdeck/blob/main/PRIVACY.md">PRIVACY.md</a></p></div>
       <div><h3>Light on your computer</h3><p>About <span class="num">3 %</span> of one CPU core and <span class="num">40 MB</span> in the tray with a clock and meters on the keys; <span class="num">9.4 %</span> and <span class="num">62 MB</span> with 22 animations on the deck (Windows, measured before every release).</p></div>
     </div>
   </section>
@@ -534,7 +534,7 @@ sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre>
     <p class="label">Questions</p>
     <h2 id="q-h">Before you install</h2>
     <div class="faq">
-      <details open><summary>Is HubDeck free?</summary><p>Yes. It is free and open source (MIT or Apache-2.0), with no account, no cloud, no ads and no telemetry. It is made by one maker and is not made, endorsed or supported by Cooler Master.</p></details>
+      <details open><summary>Is HubDeck free?</summary><p>Yes. It is free and open source (MIT or Apache-2.0), with no account, no cloud, no ads, and no telemetry unless you turn it on. It is made by one maker and is not made, endorsed or supported by Cooler Master.</p></details>
       <details><summary>Can it damage or brick my modules?</summary><p>No. HubDeck never writes firmware. Commands that could rewrite serial numbers, reset a module or flash firmware are not in its protocol code, and reports carrying them are refused.</p></details>
       <details><summary>Do I need to uninstall the official app? Can I go back?</summary><p>No uninstall is needed: quit the official app first, since two apps cannot drive the deck at once. To go back, quit HubDeck (tray &gt; Quit) and start the official app; your modules are unchanged. Profiles exported from the official app (.mhz) can be imported (beta).</p></details>
       <details><summary>Windows or macOS warns me about the app. Is it safe?</summary><p>Code-signing certificates cost money every year, so the installers are not signed or notarised yet. They are built from the public repository by GitHub Actions, each release lists the files' SHA-256, and <a href="https://github.com/Przemotar/hubdeck/blob/main/PRIVACY.md">PRIVACY.md</a> lists everything that can go online.</p></details>

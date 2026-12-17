@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HubDeck usage</title>
+<style>
+:root { color-scheme: light dark; --page: #f9f9f9; --surface: #fff; --ink: #191919; --ink2: #666; --line: #e7e7e7; --base: #c2c2c2; --bar: #257de0; --bad: #dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #303030; --base: #474747; --bar: #338ced } }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.45 system-ui, sans-serif }
+main { max-width: 1180px; margin: 0 auto; padding: 28px 20px 60px }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; margin-bottom: 20px }
+h1 { font-size: 22px; margin: 0 auto 0 0 }
+h2 { font-size: 15px; margin: 0 }
+p { margin: 0; color: var(--ink2) }
+button, input { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--base); border-radius: 8px; padding: 7px 12px }
+button { cursor: pointer }
+:focus-visible { outline: 2px solid var(--bar); outline-offset: 2px }
+form { display: flex; gap: 8px; flex-wrap: wrap }
+input[type=password] { flex: 1 1 260px; min-width: 0 }
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)) }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; min-width: 0 }
+section.wide { grid-column: 1 / -1 }
+section > p { font-size: 13px; margin: 2px 0 12px }
+.hero { font-size: 44px; line-height: 1.1; font-weight: 600; margin: 8px 0 2px }
+.row { display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr) 3.4em; gap: 10px; align-items: center; padding: 3px 0 }
+.row .name { overflow-wrap: anywhere; font-size: 14px }
+.row .value { text-align: right; font-variant-numeric: tabular-nums; font-size: 14px }
+.track { height: 14px; border-left: 1px solid var(--base) }
+.fill { height: 100%; min-width: 2px; background: var(--bar); border-radius: 0 4px 4px 0 }
+.row:hover .fill { filter: brightness(1.12) }
+.scroll { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 14px }
+th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top }
+th { color: var(--ink2); font-weight: 500; font-size: 13px }
+.n { text-align: right; font-variant-numeric: tabular-nums }
+.bad { color: var(--bad); font-weight: 600 }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; margin: 8px 0; max-height: 320px; overflow: auto }
+svg { display: block; width: 100%; height: 190px; overflow: visible }
+svg text { fill: var(--ink2); font-size: 12px }
+[hidden] { display: none !important }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>HubDeck usage</h1>
+    <label><input type="checkbox" id="test"> test copies</label>
+    <button id="out" hidden>Forget the key</button>
+  </header>
+  <form id="login">
+    <input type="password" id="key" placeholder="Dashboard key" autocomplete="current-password" aria-label="Dashboard key" required>
+    <button>Open</button>
+  </form>
+  <p id="said" role="status"></p>
+  <div class="grid" id="board"></div>
+</main>
+<script>
+// Every name and text below came from outside: it is only ever set as text, never as HTML.
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const num = (n) => Number(n).toLocaleString("en");
+const card = (title, help, wide) => { const s = el("section", wide ? "wide" : ""); s.append(el("h2", "", title), el("p", "", help)); $("board").append(s); return s; };
+
+function bars(title, help, rows, all) {
+  const s = card(title, help);
+  if (!rows.length) return s.append(el("p", "", "Nothing yet."));
+  for (const r of rows.slice(0, 14)) {
+    const share = all ? r.installs / all : 0;
+    const row = el("div", "row"), track = el("div", "track"), fill = el("div", "fill");
+    row.title = `${r.name || "(none)"}: ${num(r.installs)} of ${num(all)} installations`;
+    fill.style.width = `${share * 100}%`;
+    track.append(fill);
+    row.append(el("span", "name", r.name || "(none)"), track, el("span", "value", `${Math.round(share * 100)}%`));
+    s.append(row);
+  }
+  if (rows.length > 14) s.append(el("p", "", `and ${rows.length - 14} more, each under ${Math.ceil((rows[14].installs / all) * 100) + 1}%`));
+}
+
+function table(title, help, heads, rows) {
+  const s = card(title, help, true);
+  if (!rows.length) return s.append(el("p", "", "Nothing yet."));
+  const t = el("table"), h = el("tr"), wrap = el("div", "scroll");
+  heads.forEach((x, i) => h.append(el("th", i ? "n" : "", x)));
+  t.append(h);
+  for (const r of rows) { const tr = el("tr"); r.forEach((x, i) => tr.append(x instanceof Node ? x : el("td", i ? "n" : "", x))); t.append(tr); }
+  wrap.append(t); s.append(wrap);
+}
+
+function line(weeks) {
+  const s = card("Installations a week", "How many sent a report, by the week's Monday. The last week is not over.", true);
+  if (weeks.length < 2) return s.append(el("p", "", weeks.length ? `${weeks[0].week}: ${num(weeks[0].installs)}. The line starts with the second week.` : "Nothing yet."));
+  const NS = "http://www.w3.org/2000/svg", W = Math.max(260, s.clientWidth - 36), H = 190, L = 44, B = 24, R = 50, T = 12;
+  const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", weeks.map((w) => `${w.week}: ${w.installs}`).join(", "));
+  const add = (tag, at, text) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (text !== undefined) e.textContent = text; svg.append(e); return e; };
+  const most = Math.max(...weeks.map((w) => w.installs), 1), unit = 10 ** Math.floor(Math.log10(most)), top = Math.max(2, Math.ceil(most / unit) * unit);
+  const x = (i) => L + (i * (W - L - R)) / (weeks.length - 1), y = (n) => T + (1 - n / top) * (H - T - B);
+  for (const n of [0, top / 2, top]) { add("line", { x1: L, x2: W - R, y1: y(n), y2: y(n), stroke: n ? "var(--line)" : "var(--base)" }); add("text", { x: L - 8, y: y(n) + 4, "text-anchor": "end" }, num(n)); }
+  add("polyline", { points: weeks.map((w, i) => `${x(i)},${y(w.installs)}`).join(" "), fill: "none", stroke: "var(--bar)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" });
+  weeks.forEach((w, i) => {
+    add("circle", { cx: x(i), cy: y(w.installs), r: 4, fill: "var(--bar)", stroke: "var(--surface)", "stroke-width": 2 });
+    const hit = add("circle", { cx: x(i), cy: y(w.installs), r: 16, fill: "transparent" });
+    const tip = document.createElementNS(NS, "title"); tip.textContent = `${w.week}: ${num(w.installs)} installations`; hit.append(tip);
+  });
+  const last = weeks.length - 1;
+  add("text", { x: L, y: H - 4 }, weeks[0].week); add("text", { x: W - R, y: H - 4, "text-anchor": "end" }, weeks[last].week);
+  add("text", { x: x(last) + 10, y: y(weeks[last].installs) + 4 }, num(weeks[last].installs));
+  s.append(svg);
+}
+
+function draw(d) {
+  $("board").replaceChildren();
+  const n = d.installs, hero = card("Installations", `that said yes and sent a report since ${d.recent}`);
+  hero.querySelector("p").before(el("div", "hero", num(n)));
+  bars("Version", "Share of installations", d.versions, n);
+  bars("System", "Share of installations", d.systems, n);
+  line(d.weeks);
+  const all = d.presets.reduce((a, p) => a + p.minutes, 0) || 1, worn = new Map(d.worn.map((p) => [p.name, p.installs])), hours = (m) => (m < 600 ? (m / 60).toFixed(1) : num(Math.round(m / 60)));
+  const time = card("Presets by time on the deck", "Share of the hours all decks were lit, the screensaver left out. none: keys without the living deck; own: layers of one's own", true);
+  if (!d.presets.length) time.append(el("p", "", "Nothing yet."));
+  for (const p of d.presets) {
+    const row = el("div", "row"), track = el("div", "track"), fill = el("div", "fill"), share = p.minutes / all;
+    row.title = `${p.name}: ${hours(p.minutes)} hours`;
+    fill.style.width = `${share * 100}%`; track.append(fill);
+    row.append(el("span", "name", p.name), track, el("span", "value", `${Math.round(share * 100)}%`)); time.append(row);
+  }
+  table("Presets in numbers", "Picked: put on a profile by the user. Hours a deck: of those that showed it", ["Preset", "On a profile", "Shown by", "Hours", "Hours a deck", "Picked"], d.presets.map((p) => [
+    p.name, worn.has(p.name) ? `${Math.round((worn.get(p.name) / n) * 100)}%` : "", `${Math.round((p.shownBy / n) * 100)}%`, hours(p.minutes), p.shownBy ? hours(p.minutes / p.shownBy) : "", num(p.picked)]));
+  bars("Living deck layers", "Share of installations with the layer on a profile", d.layers, n);
+  bars("Screensavers", "Share of installations with it set", d.savers, n);
+  table("Screensavers by time", "Hours it ran on all decks", ["Screensaver", "Ran on", "Hours"], d.saverMinutes.map((s) => [s.name, `${Math.round((s.installs / n) * 100)}%`, hours(s.minutes)]));
+  bars("Modules", "Share of installations with the module attached", d.modules, n);
+  bars("Features", "Share of installations with it on", d.features, n);
+  bars("Window language", "Share of installations", d.languages, n);
+  table("Actions", "On a control, used in the week of the report, and how it went", ["Action", "Set by", "Used by", "Uses", "Failed"], d.actions.map((a) => [
+    a.name, `${Math.round((a.installs / n) * 100)}%`, `${Math.round((a.usedBy / n) * 100)}%`, num(a.used), a.failed > a.used * 0.1 && a.failed > 4 ? el("td", "n bad", `${num(a.failed)} (!)`) : num(a.failed)]));
+  table("Errors and warnings", "The place in HubDeck's code that wrote them to the log; the line belongs to that version", ["Place", "Version", "Installations", "Times"], d.errors.map((e) => [e.name, e.version, num(e.installs), num(e.times)]));
+  table("Crash reports", "Sent by hand from the window after a crash, newest first", ["Place", "Version", "Times", "Last"], d.crashes.map((c) => {
+    const td = el("td"), more = el("details"); more.append(el("summary", "", c.name), el("pre", "", c.sample)); td.append(more);
+    return [td, c.version, num(c.times), c.last];
+  }));
+}
+
+async function open(key) {
+  $("said").textContent = "Loading…";
+  const r = await fetch(`/v1/stats${$("test").checked ? "?test" : ""}`, { headers: { authorization: `Bearer ${key}` } }).catch(() => null);
+  if (!r || !r.ok) { $("said").textContent = !r ? "The server did not answer." : r.status === 401 ? "That key does not open it." : `The server said ${r.status}.`; if (r?.status === 401) localStorage.removeItem("key"); $("login").hidden = !!localStorage.getItem("key"); return; }
+  localStorage.setItem("key", key);
+  $("login").hidden = true; $("out").hidden = false; $("said").textContent = "";
+  draw(await r.json());
+}
+$("login").onsubmit = (e) => { e.preventDefault(); open($("key").value.trim()); };
+$("out").onclick = () => { localStorage.removeItem("key"); location.reload(); };
+$("test").onchange = () => { const k = localStorage.getItem("key"); if (k) open(k); };
+if (localStorage.getItem("key")) open(localStorage.getItem("key"));
+</script>
+</body>
+</html>

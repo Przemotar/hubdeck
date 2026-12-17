@@ -1493,6 +1493,14 @@ export interface LedView {
 export type LedsShown = Record<string, LedView[] | null>;
 
 /** The last time HubDeck ended without quitting (written by its guard process). */
+/** The weekly usage report (`engine/insights.rs`): off until the user says yes. */
+export interface InsightsView {
+  /** This build has a server for the reports. */
+  available: boolean;
+  on: boolean;
+  ask: boolean;
+  sent: string | null;
+}
 export interface CrashReport {
   at: string;
   restarted: boolean;
@@ -1548,6 +1556,10 @@ export const api = {
   autoSeen: () => invoke("auto_seen"),
   crashReport: () => invoke<CrashReport | null>("crash_report"),
   crashSeen: () => invoke("crash_seen"),
+  insights: () => invoke<InsightsView>("insights_get"),
+  insightsReport: () => invoke<unknown>("insights_report"),
+  insightsSet: (on: boolean) => invoke<InsightsView>("insights_set", { on }),
+  insightsCrash: (text: string) => invoke<void>("insights_crash", { text }),
   timerStop: (profile: string, control: string) => invoke("timer_stop", { profile, control }),
   appsSeen: () => invoke("apps_seen"),
   callSwitchSet: (on: boolean) => invoke("call_switch_set", { on }),

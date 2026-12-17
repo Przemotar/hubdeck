@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { askInWindow, confirmed, open, save, told } from "../confirm";
+import { CrashSheet, InsightsBanner, InsightsSettings } from "./Insights";
 import { invoke } from "@tauri-apps/api/core";
 import type { ControlRef, LiveState, ModuleKind } from "../deck";
 import { pageSources } from "../pages";
@@ -2314,6 +2315,7 @@ export function SettingsPanel({ live, view, section, onSection, onClose, onCalib
                 </section>
               )}
               <HelpFeedback />
+              <InsightsSettings />
               <About />
             </>
           )}
@@ -2862,17 +2864,27 @@ function CrashBanner() {
   useLanguage();
   const [report, setReport] = useState<CrashReport | null>(null);
   const [copied, setCopied] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [direct, setDirect] = useState(false);
   const appVersion = useAppVersion();
   useEffect(() => {
+    api.insights().then((v) => setDirect(v.available), () => {});
     api.crashReport().then(setReport, () => setReport(null));
   }, []);
   if (!report) return null;
   const at = report.at.slice(11, 16);
+  const head = [`HubDeck ended without quitting at ${report.at}${report.restarted ? " (started again by its guard)" : ""}.`, report.panic ?? ""];
+  const brief = [...head, ...report.log.slice(-25).map((l) => l.slice(0, 220))].join("\n").slice(0, 5000);
+  const onGitHub = () => {
+    const version = `&version=${encodeURIComponent(`HubDeck ${appVersion ?? "?"}, ${osName()}`)}`;
+    api.openLink(`${REPO}/issues/new?template=bug.yml&title=${encodeURIComponent(`HubDeck stopped at ${at}`)}${version}&diagnostics=${encodeURIComponent(brief)}`).catch(() => {});
+  };
   const details = [`HubDeck ended without quitting at ${report.at}${report.restarted ? " (started again by its guard)" : ""}.`, report.panic ?? "", "", ...report.log].join("\n");
   return (
     <div className="banner is-warn" role="status">
       <Icon name="alert" />
-      <span className="grow">{t(report.restarted ? "crash.back" : "crash.stopped", { at })}</span>
+      <span className="grow">{sent ? t("insights.crashSent") : t(report.restarted ? "crash.back" : "crash.stopped", { at })}</span>
       <button className="tool small" onClick={() => navigator.clipboard.writeText(details).then(() => setCopied(true), () => {})}>
         <Icon name="copy" />
         {copied ? t("crash.copied") : t("crash.copy")}
@@ -2882,10 +2894,8 @@ function CrashBanner() {
         onClick={() => {
           // the moment people report most willingly (owner's pick 1a, 2026-10-16); the log is
           // scrubbed by crash_report, cut to what the form's address takes
-          const head = [`HubDeck ended without quitting at ${report.at}${report.restarted ? " (started again by its guard)" : ""}.`, report.panic ?? ""];
-          const brief = [...head, ...report.log.slice(-25).map((l) => l.slice(0, 220))].join("\n").slice(0, 5000);
-          const version = `&version=${encodeURIComponent(`HubDeck ${appVersion ?? "?"}, ${osName()}`)}`;
-          api.openLink(`${REPO}/issues/new?template=bug.yml&title=${encodeURIComponent(`HubDeck stopped at ${at}`)}${version}&diagnostics=${encodeURIComponent(brief)}`).catch(() => {});
+          if (direct) setSheet(true);
+          else onGitHub();
         }}
       >
         <Icon name="alert" />
@@ -2894,6 +2904,7 @@ function CrashBanner() {
       <button className="tool small" onClick={() => (api.crashSeen(), setReport(null))}>
         {t("crash.ok")}
       </button>
+      {sheet && <CrashSheet text={brief} onGitHub={onGitHub} onClose={() => setSheet(false)} onSent={() => (setSheet(false), setSent(true))} />}
     </div>
   );
 }
@@ -4492,6 +4503,7 @@ export function Banner({ live, view, onOpenProfiles, onOpenConnections }: { live
       <RingingBanner view={view} />
       <CrashBanner />
       <OfficialBanner />
+      <InsightsBanner />
       <AccessibilityBanner />
       {view.state?.interruptedTry && (
         // a restart in the middle of a try took the draft off the deck (owner, 2026-10-22)

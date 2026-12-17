@@ -42,6 +42,7 @@ pub mod iconpacks;
 mod icons;
 mod idle;
 pub mod images;
+pub mod insights;
 pub mod installed;
 pub mod languages;
 mod leds;
@@ -721,6 +722,7 @@ impl Engine {
         taste::init(data_dir);
         presses::init(data_dir);
         nudge::init(data_dir);
+        insights::init(data_dir);
         installed::init(data_dir);
         backup::daily(data_dir);
         let mut store = Store::load(data_dir);
@@ -943,6 +945,10 @@ impl Engine {
         let _ = self.tx.send(Msg::ProfilesChanged);
         let state = self.lock().state();
         publish_state(&self.app, state);
+    }
+
+    pub fn deck(&self) -> Deck {
+        self.app.state::<Deck>().inner().clone()
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -2672,11 +2678,15 @@ impl Worker {
                         Some(if short.is_empty() { format!("{code}") } else { format!("{code} {short}") })
                     })
                 };
+                insights::note_action(&action, false, result.is_err());
                 let _ = tx.send(Msg::CallDone(place, result));
             });
             return;
         }
         let result = self.executor.run(binding, event);
+        if !matches!(event, InputEvent::Press(false)) {
+            insights::note_action(&binding.action, !matches!(event, InputEvent::Press(_)), result.is_err());
+        }
         let was_failed = self.failed_keys.contains_key(&key_place);
         match &result {
             Ok(_) => {
@@ -4156,8 +4166,23 @@ impl Worker {
     }
 
     /// Advance animated GIFs whose next frame is due, and the panel clock once a minute.
+    /// What the keys show, for the weekly usage report (only after a yes): the profile's preset or the
+    /// screensaver, by name. Nothing while the screens are dark, a game runs or no keys are attached.
+    fn note_shown(&self) {
+        if !insights::counting() {
+            return;
+        }
+        let dark = self.blanked || self.arcade.is_some() || self.keys_on_deck() == 0;
+        let saver = self.saver_on.then(|| self.saver_pick().0);
+        let s = self.lock();
+        let profile = s.active_profile();
+        let look = profile.and_then(|p| p.effects.as_ref()).filter(|e| e.active()).map(|e| e.theme.clone().unwrap_or_default());
+        insights::note_shown(if dark { None } else { profile.map(|p| (p.id.as_str(), look.as_deref(), saver.as_deref())) });
+    }
+
     fn animate(&mut self, now: Instant) {
         self.pace_dial_scene(now);
+        self.note_shown();
         self.update_highlight(now);
         // a look tried and not renewed (the window closed mid-try): the deck and the lights go back
         let trial_over = {

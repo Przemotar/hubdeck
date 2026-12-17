@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.8
+
+- **Help improve HubDeck, only if you say yes.** After a few days HubDeck asks once whether it may send a weekly
+  report: which of its presets, screensavers and actions are used, and what breaks, by the place in the code. You see
+  the very report before you decide; your texts, names, apps and files are never in it. A no, or switching it off in
+  Settings > Help, deletes what was sent. Without a yes nothing is counted or sent. PRIVACY.md has the whole list.
+- **A crash report can be sent with one click**, after you have read it, without a GitHub account.
+- **Homebrew**: `brew install --cask przemotar/tap/hubdeck`.
+- The uninstaller can run without a window (`winget uninstall --silent`).
+
 ## 0.2.7
 
 - **Clockwork, a new preset for the whole device**, in Deck look. A brass watch movement runs at the edges of
