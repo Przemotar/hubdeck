@@ -106,15 +106,13 @@ impl Hub {
         }
         // each step timed (2026-10-14: an app that quit before the hand-back finished left the
         // dial refusing commands at the next start)
+        //
+        // Hand modules back and drop their HID handles *before* joining the scanner: on macOS
+        // hidapi's process-global IOHIDManager is scheduled on the scanner thread's CFRunLoop, and
+        // scan_loop calls hid_exit when it ends so the next Hub can init on a new thread. Exiting
+        // with devices still open, or leaving the manager on a dead run loop, traps in
+        // CFRunLoopAddSource after sleep/wake (EXC_BREAKPOINT / __CFCheckCFInfoPACSignature).
         let started = Instant::now();
-        if let Some(s) = self.scanner.take() {
-            let _ = s.join();
-        }
-        let scanner = started.elapsed();
-        for r in std::mem::take(&mut *lock(&self.shared.readers)) {
-            let _ = r.join();
-        }
-        let readers = started.elapsed();
         let dark = self.shared.dark.load(Ordering::SeqCst);
         for (id, m) in std::mem::take(&mut *lock(&self.shared.modules)) {
             let t = Instant::now();
@@ -122,7 +120,16 @@ impl Hub {
                 warn!("release {id}: {e} (after {:?})", t.elapsed());
             }
         }
-        log::info!("hub closed{}: scanner {scanner:?}, readers {:?}, hand-back {:?}", if dark { ", lights off" } else { "" }, readers - scanner, started.elapsed() - readers);
+        lock(&self.shared.paths).clear();
+        let handback = started.elapsed();
+        for r in std::mem::take(&mut *lock(&self.shared.readers)) {
+            let _ = r.join();
+        }
+        let readers = started.elapsed();
+        if let Some(s) = self.scanner.take() {
+            let _ = s.join();
+        }
+        log::info!("hub closed{}: hand-back {handback:?}, readers {:?}, scanner {:?}", if dark { ", lights off" } else { "" }, readers - handback, started.elapsed() - readers);
     }
 }
 
@@ -171,6 +178,18 @@ fn scan_loop(shared: Arc<Shared>, ready: Sender<Result<()>>) {
             // a module that answered is done retrying
             backoff.retain(|_, (t, _)| Instant::now() < *t + RETRY_AFTER * 5);
         }
+    }
+    drop(api);
+    // macOS: hidapi keeps one IOHIDManager for the process, scheduled on this thread's CFRunLoop.
+    // Tear it down here so the next Hub's HidApi::new / hid_enumerate can hid_init on a live thread
+    // (pause, sleep/resume). The rust crate never calls hid_exit itself.
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn hid_exit() -> i32;
+        }
+        // SAFETY: all module handles were released in Hub::shutdown before this thread is joined.
+        let _ = unsafe { hid_exit() };
     }
 }
 
