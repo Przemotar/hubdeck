@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ControlRef, LiveState } from "../deck";
 import { KeyDesigner, type OtherKey } from "./KeyDesigner";
 import { withLook } from "../editing";
-import { themeTitle, actionFits, ADVANCED_PARAMS, api, BACKGROUNDS, COMMON_SHORTCUTS, controlId, hasState, inWindow, newBinding, pressable, TURN_PARAMS, usePreview, type ActionDef, type Binding, type DialFace, type EngineView, type Gesture, type AppInfo, type InstalledItem, type Look, type Mode, type ParamDef, type Step, STEP_CONDITIONS } from "../engine";
+import { themeTitle, actionFits, ADVANCED_PARAMS, api, BACKGROUNDS, COMMON_SHORTCUTS, controlId, hasState, inWindow, newBinding, pressable, TURN_PARAMS, usePreview, withMonitorNames, type ActionDef, type Binding, type DialFace, type EngineView, type Gesture, type AppInfo, type InstalledItem, type Look, type Mode, type MonitorName, type ParamDef, type Step, STEP_CONDITIONS } from "../engine";
 import { actionName, localizeAction, specialKeyName, t, useLanguage, type Key } from "../i18n";
 import { installedMatches } from "../installed";
 import { hasIcon, Icon } from "./Icon";
@@ -20,14 +20,17 @@ const DEMO_GESTURE = demoParam("gesture") as Gesture | null;
 /** Save after the user stops typing, and right away when the control or profile changes. */
 function useDebouncedSave(save: (b: Binding | null) => void) {
   const timer = useRef<number | undefined>(undefined);
-  const pending = useRef<{ b: Binding | null } | null>(null);
+  // with the save of the moment it was typed in: the flush comes once another control or profile is
+  // already the current one, and wrote the typed binding over that one (2026-12-17)
+  const pending = useRef<(() => void) | null>(null);
   const flush = () => {
     window.clearTimeout(timer.current);
-    if (pending.current) save(pending.current.b);
+    const run = pending.current;
     pending.current = null;
+    run?.();
   };
   const schedule = (b: Binding | null, delay = 350) => {
-    pending.current = { b };
+    pending.current = () => save(b);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(flush, delay);
   };
@@ -541,6 +544,10 @@ function ParamField({
       );
       break;
     case "select":
+      if (def.key === "monitor") {
+        field = <MonitorField id={id} value={str} onChange={onChange} options={def.options} />;
+        break;
+      }
       field = (
         <select id={id} className="input" value={str} onChange={(e) => onChange(e.target.value)}>
           {def.options.map(([v, l]) => (
@@ -732,6 +739,36 @@ function StepsEditor({ steps, onChange, view }: { steps: Step[]; onChange: (s: S
  * are picked, not typed); typed while it is not. */
 /** Which service a list field comes from, for "Connect ... to pick from its list". */
 const SERVICE_NAMES: Record<string, string> = { obs: "OBS", streamlabs: "Streamlabs", ha: "Home Assistant", spotify: "Spotify", twitch: "Twitch" };
+
+/** The monitors' own names, asked again after a minute: a monitor answers over DDC/CI in 50 ms to seconds. */
+let monitorNames: { at: number; names: Promise<MonitorName[]> } | null = null;
+function askMonitorNames(): Promise<MonitorName[]> {
+  if (!monitorNames || Date.now() - monitorNames.at > 60_000)
+    monitorNames = { at: Date.now(), names: invoke<MonitorName[] | null>("names_list", { what: "monitor.physical", arg: null }).then((list) => list ?? [], () => []) };
+  return monitorNames.names;
+}
+
+/** Which monitor, with its own name beside its number ("Monitor 1: DELL U2723QE"). The monitors are
+ * asked only while an action with this field is open, never when the window opens. */
+function MonitorField({ id, value, onChange, options }: { id: string; value: string; onChange: (v: string) => void; options: [string, string][] }) {
+  const [names, setNames] = useState<MonitorName[]>([]);
+  useEffect(() => {
+    let mounted = true;
+    void askMonitorNames().then((list) => mounted && setNames(list));
+    return () => {
+      mounted = false;
+    };
+  }, []);
+  return (
+    <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)}>
+      {withMonitorNames(options, names).map(([v, l]) => (
+        <option key={v} value={v}>
+          {l}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 /**
  * A name a connected service knows, picked from its list (`names_list`): OBS scenes, sources,

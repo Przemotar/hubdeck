@@ -77,6 +77,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(DEMO_PANEL === "settings" || DEMO_PANEL === "plugins");
   // the full key editor, on one key (owner's "2 a", 2026-10-25)
   const [studio, setStudio] = useState<string | null>(null);
+  // it holds one profile's key: when the deck goes to another profile it closes (it wrote that key's look
+  // into the other profile, 2026-12-17)
+  useEffect(() => setStudio(null), [view.profile?.id]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(DEMO_PANEL === "plugins" ? "plugins" : "general");
   const [pluginsOpen, setPluginsOpen] = useState(DEMO_PANEL === "catalog");
   // "Use it" in the Plugins tab: the deck, with the library open at that plugin's actions
@@ -481,7 +484,7 @@ export default function App() {
         </Sheet>
       )}
       {guideOpen && !tourShown && <Guide onClose={() => setGuideOpen(false)} />}
-      {!tourShown && <WhatsNew onboarded={view.state?.onboarded} onOpenLook={() => (setSelected(null), setSaverOpen(false), setMusicOpen(false), setSettingsOpen(false), setLivingOpen(true))} />}
+      <WhatsNew onboarded={view.state?.onboarded} hold={tourShown || guideOpen} onOpenLook={() => (setSelected(null), setSaverOpen(false), setMusicOpen(false), setSettingsOpen(false), setLivingOpen(true))} />
       <ConfirmHost />
       {pluginFiles.length > 0 && <PluginFileSheet key={pluginFiles[0]} path={pluginFiles[0]} onClose={() => setPluginFiles((now) => now.slice(1))} />}
       {dropping && (

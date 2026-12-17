@@ -1,16 +1,15 @@
 //! The monitor's own speaker volume over DDC/CI on Windows.
 
-use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use crossbeam_channel::{Sender, unbounded};
 use windows::Win32::Devices::Display::{GetVCPFeatureAndVCPFeatureReply, PHYSICAL_MONITOR, SetVCPFeature};
 
-use super::brightness::{Which, platform::with_monitors};
+use super::brightness::{Levels, Which, level, newest, platform::with_monitors};
 
 const SPEAKER_VOLUME: u8 = 0x62;
 static WORKER: OnceLock<Sender<(Which, u32)>> = OnceLock::new();
-static KNOWN: Mutex<Option<HashMap<Which, f32>>> = Mutex::new(None);
+static KNOWN: Mutex<Levels> = Mutex::new(Levels::new());
 
 fn read_level(monitor: &PHYSICAL_MONITOR) -> Option<(u32, u32)> {
     let (mut current, mut max) = (0, 0);
@@ -40,15 +39,10 @@ fn worker() -> &'static Sender<(Which, u32)> {
         std::thread::Builder::new()
             .name("monitor-volume".into())
             .spawn(move || {
-                while let Ok(mut job) = rx.recv() {
-                    // Coalesce consecutive writes while keeping overlapping targets in order.
-                    for next in rx.try_iter() {
-                        if next.0 != job.0 {
-                            write_level(job.0, job.1);
-                        }
-                        job = next;
+                while let Ok(job) = rx.recv() {
+                    for (which, percent) in newest(std::iter::once(job).chain(rx.try_iter())) {
+                        write_level(which, percent);
                     }
-                    write_level(job.0, job.1);
                 }
             })
             .expect("spawn monitor volume thread");
@@ -57,22 +51,17 @@ fn worker() -> &'static Sender<(Which, u32)> {
 }
 
 pub fn get(which: Which) -> Result<f32, String> {
-    if let Some(value) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|known| known.get(&which)) {
-        return Ok(*value);
-    }
-
-    let levels = with_monitors(which, |monitor| {
-        let (current, max) = read_level(monitor)?;
-        (current <= max).then_some(current as f32 * 100.0 / max as f32)
-    })?;
-    let value = *levels.first().ok_or("no selected monitor reports volume over DDC/CI")?;
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(*known.get_or_insert_with(HashMap::new).entry(which).or_insert(value))
+    level(&KNOWN, which, || {
+        let levels = with_monitors(which, |monitor| {
+            let (current, max) = read_level(monitor)?;
+            (current <= max).then_some(current as f32 * 100.0 / max as f32)
+        })?;
+        levels.first().copied().ok_or_else(|| "no selected monitor reports volume over DDC/CI".into())
+    })
 }
 
 pub fn set(which: Which, value: f32) {
     let value = value.clamp(0.0, 100.0);
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    known.get_or_insert_with(HashMap::new).insert(which, value);
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).set(which, value);
     let _ = worker().send((which, value.round() as u32));
 }

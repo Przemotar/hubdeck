@@ -259,12 +259,16 @@ impl Module {
 
     /// Hand keys and dial back to their firmware (idle animation). Knobs, faders and the base keep the
     /// colour they were last sent, for as long as USB has power; `dark` turns their lights off first.
-    /// Under the device lock (and the writer's, for the lights), so it never lands inside a picture or
-    /// between two colours, and nothing is sent after it.
+    /// Under the pictures' lock and the device's (and the writer's, for the lights), so it never lands inside
+    /// a picture or between two colours, and nothing is sent after it. A picture is on its way 25 of every
+    /// 40 ms while the deck moves, and since pictures have a handle of their own (2026-10-26) the device's
+    /// lock alone did not wait for it.
     pub fn release(&self, dark: bool) -> Result<()> {
         let last = last_reports(self.kind(), dark);
         // only for the lights: the LED thread's colours go through this handle
         let writer = self.writer.as_ref().filter(|_| last.iter().any(|r| matches!(r, Report::Output(_)))).map(|w| w.lock());
+        #[cfg(any(windows, target_os = "macos"))]
+        let _pictures = self.pictures.as_ref().map(|p| p.lock());
         let device = self.device.lock();
         if self.released.swap(true, Ordering::SeqCst) {
             return Ok(());

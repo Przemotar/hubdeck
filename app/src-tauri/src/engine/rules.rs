@@ -157,8 +157,8 @@ fn value(name: &str, now: &Now) -> Option<String> {
         return Some(now.sample.and_then(|s| s.get(m)).map(|v| m.format(v)).unwrap_or_else(|| "–".into()));
     }
     Some(match name {
-        "time" => now.clock.format("%H:%M").to_string(),
-        "date" => now.clock.format("%d.%m").to_string(),
+        "time" => super::when::time(now.clock),
+        "date" => super::when::date(now.clock),
         "song" => now.track.map(|(t, _, _)| t.to_string()).unwrap_or_default(),
         "artist" => now.track.map(|(_, a, _)| a.to_string()).unwrap_or_default(),
         "app" => {

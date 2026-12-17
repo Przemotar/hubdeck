@@ -34,6 +34,19 @@ pub fn shell_open(target: &str) -> Result<(), String> {
     platform::shell_open(target).map_err(|e| format!("cannot open \"{target}\": {e}"))
 }
 
+/// [`shell_open`] on a thread made for this one call: Windows wants COM there (some programs' own openers
+/// use it) and to be done before the thread ends.
+pub fn shell_open_beside(target: &str) -> Result<(), String> {
+    if crate::automation::blocks_opening(target) {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    let opened = platform::shell_open_beside(target);
+    #[cfg(not(windows))]
+    let opened = platform::shell_open(target);
+    opened.map_err(|e| format!("cannot open \"{target}\": {e}"))
+}
+
 #[cfg(windows)]
 mod platform {
     use std::ffi::c_void;
@@ -42,7 +55,7 @@ mod platform {
     use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::Power::{DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, PowerRegisterSuspendResumeNotification};
     use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
-    use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DEVICE_NOTIFY_CALLBACK, DefWindowProcW, DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
         RegisterClassW, SW_HIDE, SW_SHOWNORMAL, SetWindowLongPtrW, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
@@ -126,11 +139,27 @@ mod platform {
     }
 
     pub fn shell_open(target: &str) -> Result<(), String> {
+        execute(target, 0)
+    }
+
+    pub fn shell_open_beside(target: &str) -> Result<(), String> {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+        // SAFETY: a plain call; let go below on the same thread, only when it was taken here.
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
+        let opened = execute(target, SEE_MASK_NOASYNC);
+        if com {
+            // SAFETY: pairs with the call above.
+            unsafe { CoUninitialize() };
+        }
+        opened
+    }
+
+    fn execute(target: &str, how: u32) -> Result<(), String> {
         let file = HSTRING::from(target);
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             // no error dialog from the shell: the error goes to the app's banner instead
-            fMask: SEE_MASK_FLAG_NO_UI,
+            fMask: SEE_MASK_FLAG_NO_UI | how,
             lpFile: PCWSTR(file.as_ptr()),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()

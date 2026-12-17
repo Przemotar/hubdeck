@@ -4169,6 +4169,16 @@ button.chip.is-active {
   gap: 26px;
   padding: 32px;
 }
+.tour-desk-tips {
+  margin: 0 auto;
+  padding: 0 0 0 18px;
+  max-width: 560px;
+  display: grid;
+  gap: 8px;
+  text-align: left;
+  color: var(--tx2);
+  line-height: 1.5;
+}
 .tour-focus-head {
   display: flex;
   flex-direction: column;

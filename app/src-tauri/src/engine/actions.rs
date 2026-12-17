@@ -109,7 +109,9 @@ fn zones(none: &str) -> ParamKind {
 
 pub fn catalog() -> Vec<ActionDef> {
     #[cfg(windows)]
-    let monitor_inputs = || ParamKind::Select { options: options(&[("17", "HDMI 1 (17)"), ("18", "HDMI 2 (18)"), ("15", "DisplayPort 1 (15)"), ("16", "DisplayPort 2 (16)"), ("27", "USB-C / DP Alt (27)"), ("custom", "Custom code")]) };
+    let monitor_inputs = || ParamKind::Select {
+        options: options(&[("17", "HDMI 1 (17)"), ("18", "HDMI 2 (18)"), ("15", "DisplayPort 1 (15)"), ("16", "DisplayPort 2 (16)"), ("27", "USB-C / DP Alt (27)"), ("custom", "Custom code")]),
+    };
     use InputKind::*;
     vec![
         ActionDef {
@@ -385,16 +387,36 @@ pub fn catalog() -> Vec<ActionDef> {
             id: "core.monitorInput",
             name: "Monitor input",
             group: "System",
-            description: "Switches the selected monitor's video input. Turn to cycle a list, press to select one input or toggle two. Requires DDC/CI input switching on Windows.",
+            description: "Switches the selected monitor's video input. Turn to cycle a list, press to select one input or toggle two. Requires DDC/CI input switching on Windows. Some monitors stop answering once another input is on the screen: then switch back on the monitor.",
             inputs: vec![Press, Turn],
             params: vec![
                 p("monitor", "Monitor", ParamKind::Select { options: options(&[("1", "Monitor 1"), ("2", "Monitor 2"), ("3", "Monitor 3")]) }, json!("1")),
-                p("mode", "Mode", ParamKind::Select { options: options(&[("single", "Press selects Input A"), ("cycle", "Turn cycles inputs, press selects A"), ("toggle", "Press or turn toggles A / B"), ("read", "Press shows current input code")]) }, json!("single")),
+                p(
+                    "mode",
+                    "Mode",
+                    ParamKind::Select {
+                        options: options(&[
+                            ("single", "Press selects Input A"),
+                            ("cycle", "Turn cycles inputs, press selects A"),
+                            ("toggle", "Press or turn toggles A / B"),
+                            ("read", "Press shows current input code"),
+                        ]),
+                    },
+                    json!("single"),
+                ),
                 ParamDef { when: Some(("mode", vec!["", "single", "cycle", "toggle"])), ..p("input", "Input A", monitor_inputs(), json!("17")) },
-                ParamDef { help: Some("Use the decimal DDC/CI input code for your monitor."), when: Some(("input", vec!["custom"])), ..p("customInput", "Input code", ParamKind::Number { min: 1.0, max: 255.0, step: 1.0 }, json!(17)) },
+                ParamDef {
+                    help: Some("Use the decimal DDC/CI input code for your monitor."),
+                    when: Some(("input", vec!["custom"])),
+                    ..p("customInput", "Input code", ParamKind::Number { min: 1.0, max: 255.0, step: 1.0 }, json!(17))
+                },
                 ParamDef { when: Some(("mode", vec!["cycle", "toggle"])), ..p("inputB", "Input B", monitor_inputs(), json!("18")) },
                 ParamDef { when: Some(("inputB", vec!["custom"])), ..p("customInputB", "Input B code", ParamKind::Number { min: 1.0, max: 255.0, step: 1.0 }, json!(18)) },
-                ParamDef { help: Some("Enter input codes in knob order, separated by commas. For example: 17, 15, 27. Leave blank to cycle A and B."), when: Some(("mode", vec!["cycle"])), ..p("cycleInputs", "Inputs to cycle", ParamKind::Text { multiline: false }, json!("")) },
+                ParamDef {
+                    help: Some("Enter input codes in knob order, separated by commas. For example: 17, 15, 27. Leave blank to cycle A and B."),
+                    when: Some(("mode", vec!["cycle"])),
+                    ..p("cycleInputs", "Inputs to cycle", ParamKind::Text { multiline: false }, json!(""))
+                },
             ],
             icon: "monitor",
         },
@@ -1393,8 +1415,20 @@ pub fn all() -> Vec<ActionDef> {
     list
 }
 
+/// The built-in actions, made once.
+fn built_in() -> &'static [ActionDef] {
+    static CATALOG: std::sync::OnceLock<Vec<ActionDef>> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(catalog)
+}
+
 pub fn find(id: &str) -> Option<ActionDef> {
-    all().into_iter().find(|a| a.id == id)
+    built_in().iter().find(|a| a.id == id).cloned().or_else(|| super::plugins::actions().into_iter().find(|a| a.id == id))
+}
+
+/// Whether HubDeck, or an installed plugin, has this action. Asked for every key of every picture: making the
+/// whole catalog for each answer took 1.2 ms a picture, 3 % of a core (2026-12-17).
+pub fn known(id: &str) -> bool {
+    built_in().iter().any(|a| a.id == id) || super::plugins::has_action(id)
 }
 
 /// Read a string param, falling back to the definition's default.

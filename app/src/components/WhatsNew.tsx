@@ -46,7 +46,13 @@ const markSeen = (line: string) => {
 };
 
 /** Shows itself once per release line after an update; `onboarded` false is a first install. */
-export function WhatsNew({ onboarded, onOpenLook }: { onboarded: boolean | undefined; onOpenLook: () => void }) {
+export function WhatsNew({ onboarded, hold, onOpenLook }: {
+  onboarded: boolean | undefined;
+  /** The tour or the guide is on screen: it waits. It must be there all the same, to see a first install: without it every new
+   * user got "What's new" over the guide right after the tour (2026-12-17). */
+  hold?: boolean;
+  onOpenLook: () => void;
+}) {
   useLanguage();
   const version = useAppVersion();
   const [open, setOpen] = useState(false);
@@ -69,13 +75,13 @@ export function WhatsNew({ onboarded, onOpenLook }: { onboarded: boolean | undef
     return () => window.removeEventListener("hubdeck:whats-new", show);
   }, []);
   useEffect(() => {
-    if (!open) return;
+    if (!open || hold) return;
     okRef.current?.focus();
     const on = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), close());
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
   });
-  if (!open || !release || !line) return null;
+  if (!open || hold || !release || !line) return null;
   const close = () => {
     if (!asked) markSeen(line);
     setOpen(false);

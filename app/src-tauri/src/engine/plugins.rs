@@ -143,6 +143,10 @@ pub fn actions() -> Vec<ActionDef> {
     ACTIONS.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+pub fn has_action(id: &str) -> bool {
+    ACTIONS.read().unwrap_or_else(|e| e.into_inner()).iter().any(|a| a.id == id)
+}
+
 struct Plugin {
     manifest: Manifest,
     dir: PathBuf,
@@ -155,6 +159,7 @@ struct Plugin {
 /// not the PowerShell under it (2026-10-17). Chrome and VS Code keep their helpers the same way.
 struct Running {
     child: Child,
+    since: Instant,
     #[cfg(windows)]
     _job: Option<job::Job>,
 }
@@ -165,6 +170,7 @@ impl Running {
         let _job = job::contain(&child);
         Self {
             child,
+            since: Instant::now(),
             #[cfg(windows)]
             _job,
         }
@@ -224,12 +230,68 @@ mod job {
     }
 }
 
+/// Who is connected now: one connection a plugin (a new one takes the place of the old), any number of local
+/// scripts (all are `api`; until 2026-12-17 only the last one heard the deck, and nobody once any had left).
+#[derive(Default)]
+struct Outbox(HashMap<String, Vec<Sender<String>>>);
+
+const API_CLIENTS: &str = "api";
+
+impl Outbox {
+    fn join(&mut self, who: &str, tx: Sender<String>) {
+        let lines = self.0.entry(who.to_string()).or_default();
+        if who != API_CLIENTS {
+            lines.clear();
+        }
+        lines.push(tx);
+    }
+
+    /// This connection ended; a newer one of the same plugin stays.
+    fn leave(&mut self, who: &str, tx: &Sender<String>) {
+        if let Some(lines) = self.0.get_mut(who) {
+            lines.retain(|l| !l.same_channel(tx));
+        }
+    }
+
+    fn close(&mut self, who: &str) {
+        self.0.remove(who);
+    }
+
+    fn has(&self, who: &str) -> bool {
+        self.0.get(who).is_some_and(|l| !l.is_empty())
+    }
+
+    fn send(&self, who: &str, message: &str) {
+        for tx in self.0.get(who).into_iter().flatten() {
+            let _ = tx.send(message.to_string());
+        }
+    }
+}
+
+/// Takes a connection out of [`Outbox`] however it ends.
+struct Line<'a> {
+    host: &'a Host,
+    who: String,
+    tx: Sender<String>,
+    engine: Sender<Msg>,
+}
+
+impl Drop for Line<'_> {
+    fn drop(&mut self) {
+        let mut outbox = self.host.outbox.lock().unwrap_or_else(|e| e.into_inner());
+        outbox.leave(&self.who, &self.tx);
+        if self.who != API_CLIENTS && !outbox.has(&self.who) {
+            let _ = self.engine.send(Msg::PluginGone(self.who.clone()));
+        }
+    }
+}
+
 struct Host {
     /// Installed plugins; Stream Deck plugins installed from the window join while HubDeck runs.
     plugins: RwLock<Vec<Plugin>>,
     api_token: String,
     /// plugin id -> messages to its connection.
-    outbox: Mutex<HashMap<String, Sender<String>>>,
+    outbox: Mutex<Outbox>,
     /// plugin id -> its running program.
     children: Mutex<HashMap<String, Running>>,
     /// plugin id -> (restarts so far, what happened last), for the plugins page.
@@ -366,7 +428,7 @@ pub fn start(data_dir: &Path, engine: Sender<Msg>) {
     let host = Host {
         plugins: RwLock::new(plugins),
         api_token,
-        outbox: Mutex::new(HashMap::new()),
+        outbox: Mutex::default(),
         children: Mutex::new(HashMap::new()),
         status: Mutex::new(HashMap::new()),
         port,
@@ -450,8 +512,16 @@ fn launch_sd(p: &Plugin, sd: &super::sdplugins::SdManifest, port: u16) {
     }
 }
 
-/// A plugin that crashed is started again, up to `MAX_RESTARTS` times, a few seconds later.
+/// A plugin that crashed is started again, up to `MAX_RESTARTS` times in a row, a few seconds later.
 const MAX_RESTARTS: u32 = 5;
+/// One that ran this long before it crashed starts a new row: the deck runs for weeks, and a plugin that fell
+/// once a week stayed down for good after the fifth.
+const STEADY: Duration = Duration::from_secs(600);
+
+/// The restarts counted so far, after a run of this long.
+fn restarts_after(restarts: u32, ran: Duration) -> u32 {
+    if ran >= STEADY { 0 } else { restarts }
+}
 
 fn watch() {
     let mut exited_at: HashMap<String, Instant> = HashMap::new();
@@ -461,10 +531,10 @@ fn watch() {
         let mut ended = Vec::new();
         for (id, child) in host.children.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
             if let Ok(Some(code)) = child.try_wait() {
-                ended.push((id.clone(), code.to_string()));
+                ended.push((id.clone(), code.to_string(), child.since.elapsed()));
             }
         }
-        for (id, code) in ended {
+        for (id, code, ran) in ended {
             host.children.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             // stopped on the Plugins page: not a crash, nothing to start again
             if host.held.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
@@ -472,11 +542,17 @@ fn watch() {
             }
             log::warn!("plugin {id} stopped ({code})");
             exited_at.insert(id.clone(), Instant::now());
-            host.status.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_insert((0, String::new())).1 = format!("stopped ({code})");
+            let mut status = host.status.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = status.entry(id).or_insert((0, String::new()));
+            *entry = (restarts_after(entry.0, ran), format!("stopped ({code})"));
         }
         let due: Vec<String> = exited_at.iter().filter(|(_, at)| at.elapsed() >= Duration::from_secs(3)).map(|(id, _)| id.clone()).collect();
         for id in due {
             exited_at.remove(&id);
+            // stopped by hand in the seconds since it fell
+            if host.held.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
+                continue;
+            }
             let restarts = {
                 let mut status = host.status.lock().unwrap_or_else(|e| e.into_inner());
                 let entry = status.entry(id.clone()).or_insert((0, String::new()));
@@ -503,7 +579,7 @@ pub fn stop_one(id: &str) -> Result<(), String> {
         let _ = child.kill();
         let _ = child.wait();
     }
-    host.outbox.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    host.outbox.lock().unwrap_or_else(|e| e.into_inner()).close(id);
     host.status.lock().unwrap_or_else(|e| e.into_inner()).entry(id.to_string()).or_insert((0, String::new())).1 = "stopped by you".into();
     log::info!("plugin {id} stopped by the user");
     Ok(())
@@ -603,7 +679,7 @@ pub fn list() -> Vec<PluginInfo> {
                 version: p.manifest.version.clone(),
                 actions: p.manifest.actions.len(),
                 status: s,
-                connected: outbox.contains_key(&p.manifest.id),
+                connected: outbox.has(&p.manifest.id),
                 restarts,
                 permissions: p.manifest.permissions.clone(),
                 cpu: pids.get(&p.manifest.id).and_then(|pid| sys.process(*pid)).map(|pr| pr.cpu_usage()),
@@ -681,7 +757,7 @@ pub fn remove(id: &str) -> Result<(), String> {
     uninstall(id);
     host.held.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     host.status.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
-    host.outbox.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    host.outbox.lock().unwrap_or_else(|e| e.into_inner()).close(id);
     let mut last = String::new();
     for _ in 0..20 {
         match std::fs::remove_dir_all(&dir) {
@@ -764,7 +840,8 @@ fn connection(stream: TcpStream, engine: Sender<Msg>) -> Result<(), String> {
     }
     log::info!("plugin {who} connected");
     let (tx, rx): (Sender<String>, Receiver<String>) = unbounded();
-    host.outbox.lock().unwrap_or_else(|e| e.into_inner()).insert(who.clone(), tx);
+    host.outbox.lock().unwrap_or_else(|e| e.into_inner()).join(&who, tx.clone());
+    let _line = Line { host, who: who.clone(), tx, engine: engine.clone() };
     if sd_dir.is_some() {
         let _ = ws
             .send(Message::text(json!({"event": "deviceDidConnect", "device": super::sdplugins::DEVICE, "deviceInfo": {"name": "HubDeck", "size": {"columns": 5, "rows": 3}, "type": 7}}).to_string()));
@@ -795,7 +872,8 @@ fn connection(stream: TcpStream, engine: Sender<Msg>) -> Result<(), String> {
             Ok(m @ (Message::Text(_) | Message::Binary(_))) => {
                 let t = json_text(&m).unwrap_or_default();
                 if let (Ok(v), Some(dir)) = (serde_json::from_str::<Value>(t), &sd_dir) {
-                    for out in super::sdplugins::incoming(&who, dir, &v) {
+                    let shown = host.visible.lock().unwrap_or_else(|e| e.into_inner()).get(v["context"].as_str().unwrap_or("")).map(|(p, a, _)| (p.clone(), a.clone()));
+                    for out in super::sdplugins::incoming(&who, dir, &v, shown.as_ref()) {
                         match out {
                             super::sdplugins::Incoming::Engine(m) => {
                                 let _ = engine.send(Msg::FromPlugin { plugin: who.clone(), message: m });
@@ -822,7 +900,6 @@ fn connection(stream: TcpStream, engine: Sender<Msg>) -> Result<(), String> {
             }
         }
     }
-    host.outbox.lock().unwrap_or_else(|e| e.into_inner()).remove(&who);
     Ok(())
 }
 
@@ -832,17 +909,15 @@ pub fn send_to(plugin: &str, message: Value) {
     let Some(host) = HOST.get() else { return };
     let sd = host.plugins.read().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p.manifest.id == plugin && p.manifest.sd.is_some());
     let message = if sd { super::sdplugins::outgoing(&message) } else { Some(message) };
-    if let (Some(message), Some(tx)) = (message, host.outbox.lock().unwrap_or_else(|e| e.into_inner()).get(plugin)) {
-        let _ = tx.send(message.to_string());
+    if let Some(message) = message {
+        host.outbox.lock().unwrap_or_else(|e| e.into_inner()).send(plugin, &message.to_string());
     }
 }
 
 /// A message already in a Stream Deck plugin's words.
 fn send_raw(plugin: &str, message: &Value) {
-    if let Some(host) = HOST.get()
-        && let Some(tx) = host.outbox.lock().unwrap_or_else(|e| e.into_inner()).get(plugin)
-    {
-        let _ = tx.send(message.to_string());
+    if let Some(host) = HOST.get() {
+        host.outbox.lock().unwrap_or_else(|e| e.into_inner()).send(plugin, &message.to_string());
     }
 }
 
@@ -999,6 +1074,38 @@ pub fn set_titles(now: HashMap<String, (String, String, Value, String)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connection_that_ends_leaves_the_newer_one() {
+        let (old, _a) = unbounded();
+        let (new, hears) = unbounded();
+        let mut o = Outbox::default();
+        o.join("com.example.plugin", old.clone());
+        o.join("com.example.plugin", new);
+        // it came back before the server saw the old connection end
+        o.leave("com.example.plugin", &old);
+        o.send("com.example.plugin", "keyDown");
+        assert_eq!(hears.try_iter().collect::<Vec<_>>(), ["keyDown"]);
+        assert!(o.has("com.example.plugin") && !o.has("api"));
+    }
+
+    #[test]
+    fn every_local_script_hears_the_deck() {
+        let ((one, a), (two, b)) = (unbounded(), unbounded());
+        let mut o = Outbox::default();
+        o.join(API_CLIENTS, one.clone());
+        o.join(API_CLIENTS, two);
+        o.send(API_CLIENTS, "1");
+        o.leave(API_CLIENTS, &one);
+        o.send(API_CLIENTS, "2");
+        assert_eq!((a.try_iter().collect::<Vec<_>>(), b.try_iter().collect::<Vec<_>>()), (vec!["1".to_string()], vec!["1".to_string(), "2".to_string()]));
+    }
+
+    #[test]
+    fn a_crash_after_a_long_run_does_not_count_with_the_old_ones() {
+        assert_eq!(restarts_after(5, Duration::from_secs(5)), 5, "it falls at once: given up on");
+        assert_eq!(restarts_after(5, STEADY), 0);
+    }
 
     #[test]
     fn manifest_becomes_catalog_entries() {

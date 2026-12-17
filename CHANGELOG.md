@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.2.7
+
+- **Clockwork, a new preset for the whole device**, in Deck look. A brass watch movement runs at the edges of
+  the keys, behind your icons; its balance wheel swings on the dial, behind the clock, the volume or Mochi;
+  knobs, faders and the edge glow in brass. A press winds the train, and the lights flash with it.
+- **Cyber rig and Fuji and sakura are drawn anew.** Cyber rig is now the engine hall inside a computer
+  as big as a cathedral: fans, a tank of glowing coolant, pulses running to the processor and three
+  small robots on duty; a press is an overload that runs along the traces. Fuji and sakura is the same
+  view come alive: the mountain, the gate and the blossom mirrored in a lake, a boatman with a lantern,
+  and a day that turns from dawn to dusk in fifteen minutes; a press shakes petals loose and they float
+  on the water. A profile that wears one of them shows the new one by itself.
+- **Monitor controls** (Windows, by @CanDoAnything, #21): switch a monitor's input and set its volume from a
+  key, a knob or a fader, over DDC/CI; monitors are listed by name.
+- **Linux, a big step** (by @CatJak, #29): passwords and tokens are kept (Secret Service, KWallet), hotkeys
+  with modifiers, lights to the music, switching the sound output, the monitors' brightness on KDE Plasma,
+  and the hardware sensors.
+- **HubDeck starts at once when the password store is locked** (Linux): the window, the tray and the deck
+  no longer wait for its password, and a service whose password could not be read says why.
+- **Dates and hours as your computer writes them** (#33): the screensaver's clock and `{date}` and `{time}`
+  in a label show 12/16 and 4:05 PM where that is the habit. Settings > Text on the deck can fix either.
+- **Mac: the Dock icon can be hidden** (#32), in Settings > General > Startup; HubDeck stays in the menu bar.
+- **A key you hold ends when you let it go, whatever the deck shows by then.** When a page or a profile changed
+  while "talk while held" was down, or the keys module dropped off USB for a moment, the microphone stayed on; a
+  Stream Deck plugin's key could act on a page where nobody had pressed it. "Talk while held" also works as a
+  key's hold gesture now.
+- **The lights and the dial come back at the first touch** after the screensaver or dark screens; the lights
+  kept the screensaver's colour, or stayed dark, until something else changed them.
+- **Opening a program no longer stops the moving keys**: Windows takes 30-160 ms to start one, and over two
+  seconds for a network folder that is not there.
+- **Two monitors changed at the same time both follow** (brightness): the second one's change could get lost. A
+  knob for one monitor goes on from what "All monitors" has set, and a monitor that does not answer no longer
+  slows the deck.
+- **Less work for the processor**: a moving scene costs the keys' drawing a third less, and behind dark screens
+  (a locked computer, the night) HubDeck rests.
+- **Presets switch on without a pause**: all of them are prepared in the background now, not only some, and the
+  big seasonal ones only in their season, which saves about 100 MB of memory.
+- **Plugins**: one that sets its key's picture itself no longer flickers at a press; one that crashes now and
+  then over weeks is always started again; several local scripts can listen to the deck at once.
+- **What you change in the window stays where you made it.** A label typed on one key and another key picked right
+  after it, in the window or on the deck, put the first key's action over the second. In a profile's settings,
+  "Fill empty keys" and then a new name took the filled keys away, and a name or a colour was lost when the panel
+  was closed by a click beside it or Esc. Deck look and the key editor, left open while the deck went to another
+  profile, could write one profile's keys into the other.
+- **A Stream Deck plugin that answers late no longer changes another key**: when the deck had gone to another
+  profile meanwhile, its settings could replace those of whatever key stood at that place.
+- **A pinned deck stays on its profile during a call**, and after a call the deck goes back where it was also when
+  profiles do not follow your apps.
+- Picking another profile ends a try of a ready-made one or a draft; "next profile" and "previous profile" skip
+  drafts and the ready-made ones that are not switched on; a plugin that crashes takes its picture and lights off
+  the deck; a two-state Stream Deck key comes back from another page as you left it; "Preview on the deck" shows a
+  preset picked as the screensaver.
+- **The first minutes**: the deck the tour makes really becomes your home profile; its app keys are filled from the
+  apps installed here when few were seen in use yet, with whole names ("Chrome", not "Google Chrom"); "What's new"
+  no longer opens over the guide of somebody who has just installed HubDeck. Without a deck the welcome says what to
+  check, and HubDeck tells you while the official MasterHUB app runs beside it.
+- **Profiles in a shared folder** (OneDrive, Dropbox): a change from your other computer is always noticed, and a
+  file caught half copied no longer makes its profile disappear.
+- Going to sleep, shutting down or quitting waits for the picture on its way to the keys before it hands the
+  deck back, and a computer that wakes for a moment and sleeps again leaves the deck alone.
+
 ## 0.2.6
 
 - **Two new presets for the season**, in Deck look:

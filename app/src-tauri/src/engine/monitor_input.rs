@@ -46,9 +46,7 @@ pub fn run(params: &Value, event: InputEvent) -> Result<(), String> {
         ("read", InputEvent::Press(true)) => Command::Read,
         ("toggle", InputEvent::Press(true)) => Command::Cycle { inputs: cycle_inputs(params, "")?, delta: 1 },
         (_, InputEvent::Press(true)) => Command::Select(input_a()?),
-        ("cycle", InputEvent::Turn(delta)) if delta != 0 => {
-            Command::Cycle { inputs: cycle_inputs(params, param_str(params, "cycleInputs"))?, delta: i32::from(delta) }
-        }
+        ("cycle", InputEvent::Turn(delta)) if delta != 0 => Command::Cycle { inputs: cycle_inputs(params, param_str(params, "cycleInputs"))?, delta: i32::from(delta) },
         ("toggle", InputEvent::Turn(delta)) if delta % 2 != 0 => Command::Cycle { inputs: cycle_inputs(params, "")?, delta: 1 },
         _ => return Ok(()),
     };
@@ -83,10 +81,9 @@ fn cycle_inputs(params: &Value, list: &str) -> Result<Vec<u8>, String> {
     let inputs = if list.trim().is_empty() {
         vec![input_code(params, "input", "customInput", 17)?, input_code(params, "inputB", "customInputB", 18)?]
     } else {
-        list.split(',').map(|item| {
-            item.trim().parse::<u8>().ok().filter(|n| *n > 0)
-                .ok_or_else(|| format!("invalid monitor input code {item:?}, enter decimal codes from 1 to 255"))
-        }).collect::<Result<Vec<_>, _>>()?
+        list.split(',')
+            .map(|item| item.trim().parse::<u8>().ok().filter(|n| *n > 0).ok_or_else(|| format!("invalid monitor input code {item:?}, enter decimal codes from 1 to 255")))
+            .collect::<Result<Vec<_>, _>>()?
     };
     let mut unique = Vec::new();
     for input in inputs {
@@ -108,8 +105,7 @@ fn execute(monitor: usize, command: &Command) -> Result<u8, String> {
             // SAFETY: the handle is valid inside the callback and current is writable.
             let replied = unsafe { GetVCPFeatureAndVCPFeatureReply(handle, INPUT_SOURCE, None, &mut current, None) };
             // Some monitors include unrelated data in the high byte of the input reply.
-            (replied != 0).then_some((current & 0xff) as u8)
-                .ok_or_else(|| format!("monitor {monitor} did not report its current input over DDC/CI"))
+            (replied != 0).then_some((current & 0xff) as u8).ok_or_else(|| format!("monitor {monitor} did not report its current input over DDC/CI"))
         };
         let input = match command {
             Command::Select(input) => *input,
@@ -143,5 +139,29 @@ fn input_label(input: u8) -> String {
         18 => "HDMI 2".into(),
         27 => "USB-C".into(),
         _ => format!("Input {input}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn inputs_come_from_the_list_the_custom_code_or_the_defaults() {
+        assert_eq!(cycle_inputs(&json!({}), ""), Ok(vec![17, 18]));
+        assert_eq!(cycle_inputs(&json!({"input": "15", "inputB": "custom", "customInputB": 27}), ""), Ok(vec![15, 27]));
+        // the typed list wins over A and B; a code twice counts once
+        assert_eq!(cycle_inputs(&json!({"input": "15"}), " 17, 15 ,17"), Ok(vec![17, 15]));
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_cycled_is_refused() {
+        assert!(cycle_inputs(&json!({}), "17").is_err());
+        assert!(cycle_inputs(&json!({}), "17, 300").is_err());
+        assert!(cycle_inputs(&json!({}), "17, 0").is_err());
+        assert!(cycle_inputs(&json!({"input": "17", "inputB": "17"}), "").is_err());
+        assert!(input_code(&json!({"input": "custom", "customInput": 1.5}), "input", "customInput", 17).is_err());
     }
 }

@@ -400,10 +400,20 @@ pub struct ShaderLayer {
 /// A layer's compiled program: its bind group layout and its `step`, `under`, `over` pipelines.
 type Compiled = (wgpu::BindGroupLayout, Option<wgpu::ComputePipeline>, Option<wgpu::ComputePipeline>, Option<wgpu::ComputePipeline>);
 
-/// The programs compiled so far, by name and code: a layer made again reuses its program.
-fn compiled() -> &'static std::sync::Mutex<std::collections::HashMap<u64, Compiled>> {
-    static COMPILED: OnceLock<std::sync::Mutex<std::collections::HashMap<u64, Compiled>>> = OnceLock::new();
+/// The programs compiled so far, by name and code: a layer made again reuses its program. None: it does
+/// not compile on this card and is not tried again (the deck asks for its scene at every picture, and a big
+/// one takes seconds to fail).
+type Programs = std::sync::Mutex<std::collections::HashMap<u64, Option<Compiled>>>;
+
+fn compiled() -> &'static Programs {
+    static COMPILED: OnceLock<Programs> = OnceLock::new();
     COMPILED.get_or_init(Default::default)
+}
+
+/// The programs kept for the next time are let go (those of a running layer live on in it).
+#[cfg(test)]
+pub fn forget_programs() {
+    compiled().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 impl ShaderLayer {
@@ -422,11 +432,14 @@ impl ShaderLayer {
         // the lock is let go before compiling (a guard in the match would hold it into the insert)
         let kept = compiled().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         let (layout, step, under, over) = match kept {
-            Some(c) => c,
+            Some(c) => c?,
             None => {
-                let c = Self::compile(device, name, &code, body)?;
-                compiled().lock().unwrap_or_else(|e| e.into_inner()).insert(key, c.clone());
-                c
+                let c = Self::compile(device, name, &code, body);
+                // a card lost while it compiled says nothing about the program
+                if c.is_some() || !gpu.is_lost() {
+                    compiled().lock().unwrap_or_else(|e| e.into_inner()).insert(key, c.clone());
+                }
+                c?
             }
         };
         Self::with(gpu.clone(), layout, step, under, over, state)
@@ -724,6 +737,17 @@ mod tests {
         assert!(worn(MOST, false));
         // the owner's rate, 24 a second: hours and days as the comment says
         assert!((5..8).contains(&(QUIET / 24 / 3600)) && (3..5).contains(&(MOST / 24 / 86400)));
+    }
+
+    #[test]
+    fn a_program_that_does_not_compile_is_tried_once() {
+        if get().is_none() {
+            return; // no card here
+        }
+        assert!(ShaderLayer::new("broken on purpose", "fn under( no program", (1, 1)).is_none());
+        let refused = compiled().lock().unwrap_or_else(|e| e.into_inner()).values().filter(|c| c.is_none()).count();
+        assert_eq!(refused, 1, "kept as refused: the next picture does not compile it again");
+        assert!(ShaderLayer::new("broken on purpose", "fn under( no program", (1, 1)).is_none());
     }
 
     /// Does the driver give its notes back when the card is closed? (Measured, not assumed.)

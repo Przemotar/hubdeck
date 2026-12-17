@@ -201,7 +201,7 @@ impl Binding {
         if self.action.is_empty() {
             return self.look.clone();
         }
-        if super::actions::find(&self.action).is_none() {
+        if !super::actions::known(&self.action) {
             return Look { icon: Some("x".into()), bg: Some("#3a3a40".into()), fg: Some("#b8b8c0".into()), image: None, ..self.look.clone() };
         }
         if state != Some(true) {
@@ -783,6 +783,15 @@ pub struct Settings {
     /// The font for text on the deck, a family on this computer (None = HubDeck's own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck_font: Option<String>,
+    /// How the deck writes a date and the hours by itself (`when.rs`): `dmy` or `mdy`, `24` or `12`;
+    /// None = as this computer does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_order: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_hours: Option<String>,
+    /// macOS: no icon in the Dock, HubDeck stays in the menu bar (#32).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hide_dock: bool,
     /// During a call the deck shows the profile linked to the call app and stays on it.
     #[serde(default = "yes")]
     pub call_switch: bool,
@@ -810,19 +819,24 @@ pub fn profiles_dir_of(data_dir: &Path) -> PathBuf {
     profiles_dir(data_dir, &settings)
 }
 
-/// A cheap fingerprint of a profiles folder: changes when a file is added, removed or rewritten.
-pub fn folder_stamp(dir: &Path) -> (usize, Option<std::time::SystemTime>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return (0, None) };
-    let mut n = 0;
-    let mut newest = None;
-    for e in entries.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")) {
-        n += 1;
-        let t = e.metadata().and_then(|m| m.modified()).ok();
-        if t > newest {
-            newest = t;
-        }
-    }
-    (n, newest)
+/// A cheap fingerprint of a profiles folder: changes when a file is added, removed or rewritten, also by one
+/// older than the rest (a sync tool keeps the other computer's time; the newest time alone missed it,
+/// 2026-12-17). None when the folder cannot be listed.
+pub fn folder_stamp(dir: &Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .map(|e| {
+            let m = e.metadata().ok();
+            (e.file_name(), m.as_ref().and_then(|m| m.modified().ok()), m.map(|m| m.len()))
+        })
+        .collect();
+    files.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    files.hash(&mut h);
+    Some(h.finish())
 }
 
 fn full() -> u8 {
@@ -878,6 +892,9 @@ impl Default for Settings {
             count_presses: false,
             app_icons: icon_mode(),
             deck_font: None,
+            date_order: None,
+            clock_hours: None,
+            hide_dock: false,
             language: english(),
             call_switch: true,
         }
@@ -917,12 +934,29 @@ impl Store {
     }
 
     /// Read the profiles again (another PC changed the shared folder).
-    pub fn reload_profiles(&mut self) {
-        self.profiles = Self::read_profiles(&self.dir);
+    /// The profiles as the folder has them now. One whose file is there but cannot be read (a sync tool is
+    /// writing it) stays as it was: without it the deck left its profile. False when one was kept so.
+    pub fn reload_profiles(&mut self) -> bool {
+        let (mut now, unread) = Self::read_files(&self.dir);
+        let mut kept = false;
+        for (id, p) in &self.profiles {
+            if !now.contains_key(id) && unread.contains(&format!("{}.json", safe_file_name(id))) {
+                now.insert(id.clone(), p.clone());
+                kept = true;
+            }
+        }
+        self.profiles = now;
+        !kept
     }
 
     fn read_profiles(dir: &Path) -> BTreeMap<String, Profile> {
+        Self::read_files(dir).0
+    }
+
+    /// The profiles in a folder and the names of the files that could not be read.
+    fn read_files(dir: &Path) -> (BTreeMap<String, Profile>, Vec<String>) {
         let mut profiles = BTreeMap::new();
+        let mut unread = Vec::new();
         if let Ok(entries) = std::fs::read_dir(dir) {
             for e in entries.flatten() {
                 let path = e.path();
@@ -934,11 +968,14 @@ impl Store {
                         profiles.insert(p.id.clone(), p);
                     }
                     // a broken file is skipped, never fatal; it stays on disk for the user to fix
-                    Err(err) => log::warn!("skipping profile {}: {err}", path.display()),
+                    Err(err) => {
+                        log::warn!("skipping profile {}: {err}", path.display());
+                        unread.push(e.file_name().to_string_lossy().into_owned());
+                    }
                 }
             }
         }
-        profiles
+        (profiles, unread)
     }
 
     pub fn save_profile(&mut self, profile: Profile) -> std::io::Result<()> {
@@ -1075,6 +1112,36 @@ mod tests {
         assert_eq!(again.profiles.len(), 1);
         assert_eq!(again.profiles[&p.id], p);
         assert_eq!(safe_file_name("../evil"), "___evil");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_synced_folder_is_read_again_and_a_half_written_file_loses_nothing() {
+        let dir = std::env::temp_dir().join(format!("mh-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = Store::load(&dir);
+        let (a, b) = (Profile::new("From the other PC"), Profile::new("Edited here"));
+        store.save_profile(a.clone()).unwrap();
+        store.save_profile(b.clone()).unwrap();
+        let folder = store.dir().to_path_buf();
+        let file = folder.join(format!("{}.json", safe_file_name(&a.id)));
+        let before = folder_stamp(&folder);
+        assert_eq!(folder_stamp(&folder), before);
+        // the other PC's older edit arrives with its own time: not the newest file of the folder
+        std::fs::write(&file, serde_json::to_vec(&Profile { name: "Renamed there".into(), ..a.clone() }).unwrap()).unwrap();
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+        assert_ne!(folder_stamp(&folder), before);
+        assert!(store.reload_profiles());
+        assert_eq!(store.profiles[&a.id].name, "Renamed there");
+        // caught half written: the profile stays, and it is to be looked at again
+        std::fs::write(&file, b"{\"id\": ").unwrap();
+        assert!(!store.reload_profiles());
+        assert_eq!(store.profiles[&a.id].name, "Renamed there");
+        // deleted on the other PC: gone here too
+        std::fs::remove_file(&file).unwrap();
+        assert!(store.reload_profiles());
+        assert!(!store.profiles.contains_key(&a.id) && store.profiles.contains_key(&b.id));
+        assert_eq!(folder_stamp(&dir.join("nowhere")), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

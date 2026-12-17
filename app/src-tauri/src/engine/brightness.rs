@@ -3,8 +3,9 @@
 //! and shows that right away. Monitors without DDC/CI (most laptop panels, some TVs) are skipped;
 //! on Linux KDE Plasma does the talking (`kscreen-doctor`).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Sender, unbounded};
 
@@ -22,8 +23,84 @@ impl Which {
 }
 
 static WORKER: OnceLock<Sender<(Which, u32)>> = OnceLock::new();
-/// Last value we set (or read) per target, 0..=100.
-static KNOWN: Mutex<Option<HashMap<Which, f32>>> = Mutex::new(None);
+static KNOWN: Mutex<Levels> = Mutex::new(Levels::new());
+
+/// A monitor that does not answer holds the engine (and the deck's pictures) while it is asked, and a knob
+/// asks at every detent: after a silence it is asked again only this much later.
+const ASK_AGAIN: Duration = Duration::from_secs(10);
+
+/// What each target is believed to show, 0..=100: as last set, or read once. Also for the monitors' volume.
+pub(super) struct Levels {
+    all: Option<f32>,
+    /// Set by the last "all", for a monitor not touched on its own since.
+    everyone: Option<f32>,
+    one: BTreeMap<usize, f32>,
+    /// Targets that gave no value, when, and why.
+    silent: Vec<(Which, Instant, String)>,
+}
+
+impl Levels {
+    pub(super) const fn new() -> Self {
+        Self { all: None, everyone: None, one: BTreeMap::new(), silent: Vec::new() }
+    }
+
+    fn known(&self, which: Which) -> Option<f32> {
+        match which {
+            Which::All => self.all,
+            Which::One(n) => self.one.get(&n).copied().or(self.everyone),
+        }
+    }
+
+    pub(super) fn set(&mut self, which: Which, value: f32) {
+        match which {
+            // a knob for one monitor goes on from what "all" has set, not from its own old value
+            Which::All => {
+                (self.all, self.everyone) = (Some(value), Some(value));
+                self.one.clear();
+            }
+            Which::One(n) => {
+                self.one.insert(n, value);
+                // "all" is read from the first monitor
+                if n == 1 {
+                    self.all = Some(value);
+                }
+            }
+        }
+    }
+}
+
+/// The value of `levels` for this target, asked from the monitor with `read` the first time.
+pub(super) fn level(levels: &Mutex<Levels>, which: Which, read: impl FnOnce() -> Result<f32, String>) -> Result<f32, String> {
+    {
+        let mut l = levels.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = l.known(which) {
+            return Ok(v);
+        }
+        l.silent.retain(|(_, at, _)| at.elapsed() < ASK_AGAIN);
+        if let Some((_, _, why)) = l.silent.iter().find(|(w, _, _)| *w == which) {
+            return Err(why.clone());
+        }
+    }
+    let got = read();
+    let mut l = levels.lock().unwrap_or_else(|e| e.into_inner());
+    match &got {
+        Ok(v) if which == Which::All => l.all = Some(*v),
+        Ok(v) => l.set(which, *v),
+        Err(why) => l.silent.push((which, Instant::now(), why.clone())),
+    }
+    got
+}
+
+/// Of the waiting changes only the newest for each target, in the order they were asked for (a spinning
+/// dial asks faster than a monitor answers).
+pub(super) fn newest(jobs: impl IntoIterator<Item = (Which, u32)>) -> Vec<(Which, u32)> {
+    let mut out: Vec<(Which, u32)> = Vec::new();
+    for job in jobs {
+        out.retain(|(which, _)| *which != job.0);
+        out.push(job);
+    }
+    out
+}
 
 fn worker() -> &'static Sender<(Which, u32)> {
     WORKER.get_or_init(|| {
@@ -31,17 +108,11 @@ fn worker() -> &'static Sender<(Which, u32)> {
         std::thread::Builder::new()
             .name("brightness".into())
             .spawn(move || {
-                while let Ok(mut job) = rx.recv() {
-                    // only the newest value per target matters when the dial spins
-                    for next in rx.try_iter() {
-                        if next.0 == job.0 {
-                            job = next;
-                        } else if let Err(e) = platform::set(job.0, job.1) {
+                while let Ok(job) = rx.recv() {
+                    for (which, value) in newest(std::iter::once(job).chain(rx.try_iter())) {
+                        if let Err(e) = platform::set(which, value) {
                             log::warn!("brightness: {e}");
                         }
-                    }
-                    if let Err(e) = platform::set(job.0, job.1) {
-                        log::warn!("brightness: {e}");
                     }
                 }
             })
@@ -52,18 +123,13 @@ fn worker() -> &'static Sender<(Which, u32)> {
 
 /// The brightness we believe the target has now, reading it from the monitor the first time.
 pub fn get(which: Which) -> Result<f32, String> {
-    if let Some(v) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|k| k.get(&which)) {
-        return Ok(*v);
-    }
-    let v = platform::get(which)? as f32;
-    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(which, v);
-    Ok(v)
+    level(&KNOWN, which, || platform::get(which).map(|v| v as f32))
 }
 
 /// Ask for a new brightness (0..=100); returns at once, the worker talks to the monitor.
 pub fn set(which: Which, value: f32) {
     let value = value.clamp(0.0, 100.0);
-    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(which, value);
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).set(which, value);
     let _ = worker().send((which, value.round() as u32));
 }
 
@@ -98,8 +164,8 @@ pub fn refresh_names() {
 #[cfg(windows)]
 pub(super) mod platform {
     use windows::Win32::Devices::Display::{
-        CapabilitiesRequestAndCapabilitiesReply, DestroyPhysicalMonitors, GetCapabilitiesStringLength, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
-        GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR, SetMonitorBrightness,
+        CapabilitiesRequestAndCapabilitiesReply, DestroyPhysicalMonitors, GetCapabilitiesStringLength, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR, GetPhysicalMonitorsFromHMONITOR,
+        PHYSICAL_MONITOR, SetMonitorBrightness,
     };
     use windows::Win32::Foundation::{LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
@@ -171,7 +237,8 @@ pub(super) mod platform {
                 }
             }
             Some(String::new())
-        }).unwrap_or_default()
+        })
+        .unwrap_or_default()
     }
 
     pub fn get(which: Which) -> Result<u32, String> {
@@ -440,6 +507,52 @@ mod tests {
         edid[93] = 0xFE;
         assert_eq!(platform::edid_model(&edid), None);
         assert_eq!(platform::edid_model(&edid[..100]), None);
+    }
+
+    /// Reads the attached monitors' own names and says how long they took to answer:
+    /// `cargo test -p hubdeck read_monitor_names -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn read_monitor_names() {
+        let started = std::time::Instant::now();
+        println!("{:?} in {} ms", platform::descriptions(), started.elapsed().as_millis());
+    }
+
+    #[test]
+    fn two_monitors_changed_at_once_both_get_their_last_value() {
+        let (a, b) = (Which::One(1), Which::One(2));
+        // the second monitor's change was thrown away and the first one's sent twice (until 2026-12-17)
+        assert_eq!(newest([(a, 10), (b, 60), (a, 20), (b, 70)]), [(a, 20), (b, 70)]);
+        assert_eq!(newest([(a, 10), (Which::All, 50), (a, 20)]), [(Which::All, 50), (a, 20)], "the order stays");
+    }
+
+    #[test]
+    fn one_monitor_goes_on_from_what_all_has_set() {
+        let levels = Mutex::new(Levels::new());
+        let set = |w, v| levels.lock().unwrap().set(w, v);
+        let shown = |w| level(&levels, w, || panic!("no need to ask the monitor")).unwrap();
+        set(Which::One(1), 80.0);
+        set(Which::All, 30.0);
+        assert_eq!((shown(Which::One(1)), shown(Which::One(2))), (30.0, 30.0));
+        set(Which::One(2), 45.0);
+        assert_eq!((shown(Which::All), shown(Which::One(2))), (30.0, 45.0));
+        set(Which::One(1), 60.0);
+        assert_eq!(shown(Which::All), 60.0, "all is what the first one shows");
+    }
+
+    #[test]
+    fn a_monitor_that_does_not_answer_is_not_asked_at_every_detent() {
+        let levels = Mutex::new(Levels::new());
+        let mut asked = 0;
+        for _ in 0..5 {
+            let _ = level(&levels, Which::All, || {
+                asked += 1;
+                Err("silence".into())
+            });
+        }
+        assert_eq!(asked, 1);
+        assert_eq!(level(&levels, Which::One(2), || Ok(40.0)), Ok(40.0), "another one is asked");
     }
 
     #[test]

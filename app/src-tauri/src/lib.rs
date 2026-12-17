@@ -288,8 +288,7 @@ pub fn run() {
         .manage(Deck::default())
         .setup(move |app| {
             let _ = engine::exec::APP.set(app.handle().clone());
-            let commit = env!("HUBDECK_COMMIT");
-            log::info!("HubDeck {}{} starting", app.package_info().version, if commit.is_empty() { String::new() } else { format!(" ({commit})") });
+            log::info!("HubDeck {} starting", app.package_info().version);
             log_panics();
             if testing.is_none() || automation::real_deck() {
                 take_the_deck_lock();
@@ -322,6 +321,10 @@ pub fn run() {
                 let mut s = engine.lock();
                 s.store.settings.autostart_offered = true;
                 let _ = s.store.save_settings();
+            }
+            #[cfg(target_os = "macos")]
+            if engine.lock().store.settings.hide_dock {
+                let _ = app.handle().set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
             app.manage(engine);
             // after manage: the registry write took long enough for another thread to ask for the
@@ -538,6 +541,8 @@ pub fn run() {
             engine::commands::profiles_dir_set,
             engine::commands::screens_get,
             engine::commands::screens_set,
+            engine::commands::dock_hidden,
+            engine::commands::dock_hide,
             engine::commands::deck_fonts,
             engine::commands::image_thumb,
             engine::commands::pet_preview,
@@ -581,6 +586,7 @@ pub fn run() {
             engine::assistant::profile_try,
             engine::assistant::draft_settle,
             engine::commands::page_set,
+            engine::commands::official_running,
             engine::commands::page_create,
             engine::commands::page_rename,
             engine::commands::page_delete,

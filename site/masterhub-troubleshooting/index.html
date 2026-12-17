@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MasterHUB not working? Blank keys, modules not found</title>
+<meta name="description" content="Keys go blank, a module is not found, or the MasterHUB drops off USB: what causes it on a Cooler Master MasterHUB and what to do, step by step.">
+<meta name="theme-color" content="#0c0b11">
+<meta property="og:title" content="MasterHUB not working? Blank keys, modules not found">
+<meta property="og:description" content="Keys go blank, a module is not found, or the MasterHUB drops off USB: what causes it on a Cooler Master MasterHUB and what to do, step by step.">
+<meta property="og:image" content="https://przemotar.github.io/hubdeck/images/og.png">
+<meta property="og:url" content="https://przemotar.github.io/hubdeck/masterhub-troubleshooting/">
+<meta property="og:type" content="article">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://przemotar.github.io/hubdeck/masterhub-troubleshooting/">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Why do my MasterHUB keys go blank when I press them?", "acceptedAnswer": {"@type": "Answer", "text": "The keys module has a loose contact with the base and drops off USB for a moment. Take it off the base and put it back firmly."}}, {"@type": "Question", "name": "Why is a MasterHUB module not found?", "acceptedAnswer": {"@type": "Answer", "text": "Usually another app holds the deck or the module has no contact. Quit the other app, take the module off, wait a few seconds and put it back."}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "HubDeck", "item": "https://przemotar.github.io/hubdeck/"}, {"@type": "ListItem", "position": 2, "name": "When the MasterHUB does not work", "item": "https://przemotar.github.io/hubdeck/masterhub-troubleshooting/"}]}</script>
+<link rel="icon" href="../images/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0c0b11;--line:#262433;--text:#ecebf3;--muted:#b5b1c6;--dim:#8c88a0;--accent:#8b7cf6;--soft:#c4bafc}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:400 17px/1.65 'IBM Plex Sans',system-ui,sans-serif}
+a{color:var(--soft);text-underline-offset:3px}a:hover{color:#fff}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.wrap{max-width:760px;margin:0 auto;padding:0 24px}
+header{border-bottom:1px solid var(--line)}header .wrap{display:flex;align-items:center;gap:12px;height:60px}
+header a{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;font-weight:700}header img{width:28px;height:28px;border-radius:7px}
+header .get{margin-left:auto;font-size:14px;font-weight:600;color:#110e22;background:var(--accent);padding:7px 14px;border-radius:7px}header .get:hover{background:var(--soft);color:#110e22}
+h1{font-size:clamp(30px,5vw,42px);line-height:1.12;letter-spacing:-.015em;margin:56px 0 18px}
+h2{font-size:23px;line-height:1.3;margin:44px 0 12px}.answer{font-size:19px;line-height:1.6;margin:0 0 8px}
+p{margin:0 0 14px}ul,ol{margin:0 0 14px;padding-left:22px}li{margin:7px 0}li::marker{color:var(--dim)}
+code,pre{font-family:'IBM Plex Mono',ui-monospace,Consolas,monospace;font-size:.88em}code{background:#1d1b29;border:1px solid var(--line);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+pre{background:#16151f;border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow-x:auto}
+figure{margin:34px 0 0}figure img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}figcaption{margin-top:10px;font-size:14px;color:var(--dim)}
+nav.more{margin:56px 0 0;border-top:1px solid var(--line);padding-top:22px}nav.more ul{list-style:none;padding:0;margin:8px 0 0}
+footer{margin:56px 0 48px;font-size:14px;color:var(--dim)}
+</style>
+</head>
+<body>
+<header><div class="wrap"><a href="../"><img src="../images/icon.png" alt="" width="28" height="28">HubDeck</a><a class="get" href="https://github.com/Przemotar/hubdeck/releases/latest">Download</a></div></header>
+<main class="wrap">
+<h1>When the MasterHUB does not work</h1>
+<p class="answer">Most MasterHUB trouble has one of three causes: a module with a loose contact on the base, two apps fighting for the deck, or a module that stopped answering. Taking the module off the base and putting it back firmly solves the first and the last.</p>
+<h2>The keys go blank for a moment when I press them</h2>
+<p>If Windows plays its unplug sound at the same time, the module lost contact with the base. Take it off and put it back firmly, so that it sits flat.</p>
+<h2>A module is not found, or does not react</h2>
+<ol>
+<li>Quit every other app that drives the deck. The official app and HubDeck cannot run at the same time.</li>
+<li>Take the module off the base, wait a few seconds, put it back.</li>
+<li>Connect the base straight to the computer instead of through a USB hub.</li>
+<li>In HubDeck, open Settings &gt; Diagnostics. It reads each module, shows what happened to it in the last hour and writes nothing to it.</li>
+</ol>
+<h2>The picture is turned the wrong way</h2>
+<p>The base can lie flat or stand. In HubDeck, set <b>Base turned</b> under the drawing of the deck; the pictures on the keys and the dial turn with it.</p>
+<h2>On a Mac, the keys or the dial stop taking pictures</h2>
+<p>This can happen after HubDeck restarts. It tries to restart the module by itself; taking it off the base and putting it back always helps.</p>
+<h2>On Linux, the deck is not found</h2>
+<p>The udev rule is missing. <a href="../masterhub-linux/">How to install it</a>, then run <code>hubdeck cli doctor</code>.</p>
+<h2>Still stuck?</h2>
+<p>Ask on <a href="https://przemotar.github.io/hubdeck/discord/">the Discord</a> or <a href="https://github.com/Przemotar/hubdeck/issues">open an issue</a> with the diagnostics file from Settings &gt; Diagnostics. For a broken module or its warranty, contact Cooler Master.</p>
+<nav class="more" aria-label="More about the MasterHUB"><b>More about the MasterHUB</b>
+<ul>
+<li><a href="../masterhub-software/">A free alternative to the MasterHUB software</a></li>
+<li><a href="../masterhub-mac/">The MasterHUB on a Mac</a></li>
+<li><a href="../masterhub-linux/">The MasterHUB on Linux</a></li>
+<li><a href="../stream-deck-plugins-masterhub/">Stream Deck plugins on the MasterHUB</a></li>
+<li><a href="../">HubDeck, the whole page</a></li>
+</ul></nav>
+<footer>HubDeck is free and open source (MIT or Apache-2.0). It is not made, endorsed or supported by Cooler Master; MasterHUB is their product's name. Stream Deck is Elgato's. <a href="https://github.com/Przemotar/hubdeck">Source code</a></footer>
+</main>
+</body>
+</html>

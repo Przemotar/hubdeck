@@ -143,7 +143,8 @@ On NVIDIA under Wayland, if the window opens empty or black (a WebKitGTK issue),
 The whole deck works: keys, dial, knobs, faders, rollers and the base's light. So do system and
 per-app volume, microphone mute, media keys and now-playing with cover art (MPRIS), the installed
 apps and their icons, idle and lock detection, and typing, hotkeys and scrolling through a virtual
-keyboard. Monitor brightness is the one integration still missing. `hubdeck cli doctor` checks
+keyboard. Passwords are kept in the Secret Service or KWallet, lights follow the music, and KDE Plasma's
+monitor brightness works; other desktops' does not yet. `hubdeck cli doctor` checks
 these pieces on the machine and prints what works (run it with HubDeck closed: it takes the modules
 from the app for a moment).
 
@@ -170,8 +171,8 @@ reports are checked on a deck first.
 - Elgato Marketplace plugins with copy protection do not run, also when the Stream Deck app has
   them (Elgato keeps their files encrypted on disk); the catalog says which ones come only through
   Elgato's app. Plugins from their authors' own pages run.
-- Twitch sign-in is off until the app registration is done. Linux: monitor brightness is not wired
-  up yet; the udev rule above must be installed for the deck and for typing, hotkeys and scrolling.
+- Twitch sign-in is off until the app registration is done. Linux: monitor brightness works on KDE Plasma
+  only; the udev rule above must be installed for the deck and for typing, hotkeys and scrolling.
 - A module that drops off USB when you press it (Windows plays its unplug sound, the keys go blank
   for a moment) has a loose contact with the base: take it off and put it back firmly.
 
@@ -206,7 +207,8 @@ registration), a shared profiles gallery, more than one base.
   keys, and a mode that games can read), type text, scroll.
 - System, per-app, "app in front" and microphone volume (per app on macOS 14.2 or later); microphone mute for every app; switch the
   speakers or microphone; play sounds (a small soundboard).
-- Multimedia (play, pause, tracks), now playing with cover art, seek in 12 players; monitor brightness (DDC/CI);
+- Multimedia (play, pause, tracks), now playing with cover art, seek in 12 players; monitor brightness (DDC/CI),
+  and on Windows the monitor's input and volume;
   system monitor (CPU, memory, GPU, temperatures, on macOS too); clock and timer; deck brightness.
 - On the dial for fun and focus: Mochi, a pet that gets hungry, sleepy and happy (with a picture of
   your own as its body if you like), Pomodoro and the weather; screensavers for the whole deck.
@@ -293,7 +295,7 @@ registration), a shared profiles gallery, more than one base.
 
 ## The living deck
 
-![Deck look: the presets with the seasonal ones first, and the deck live on the right with First Star Window behind the icons](docs/images/hubdeck-living-deck.png)
+![Deck look: the presets with the seasonal ones first, and the deck live on the right with Clockwork behind the icons](docs/images/hubdeck-living-deck.png)
 
 <p align="center">
   <a href="https://przemotar.github.io/hubdeck/media/hubdeck-presets.mp4"><img src="docs/images/hubdeck-presets.gif" width="640" alt="The twelve presets one after another as the deck shows them, with a press on key 8 in each"></a>
@@ -310,6 +312,9 @@ thumbnail moves when you point at it) and your deck as it really is, live: the d
 while you try it, a click on a key in the preview presses it, and nothing is kept until you click
 **Apply** (it is saved in the profile). The presets:
 
+- **Clockwork**, for the whole device: a brass watch movement runs at the edges of the keys, its balance
+  wheel swings on the dial behind what the dial shows, and the knobs, faders and edge glow in brass; a
+  press winds the train and the lights flash with it
 - Christmas: **Gingerbread Village** (gingerbread people skating in a village baked for Christmas,
   while somebody slowly eats the cookie moon), **First Star Window** (Christmas Eve from inside a
   warm cottage; snow settles on your icons and a press knocks it off) and **The Tree in the Room** (a
@@ -323,17 +328,18 @@ while you try it, a click on a key in the preview presses it, and nothing is kep
   moon)
 - **Golden autumn** and **Mushroom hunt**: a forest against the low sun, and the inside of an old
   forest with ceps and fly agarics on the floor
-- **Fuji and sakura**, **Koi pond** and **Tokyo Rain**: a bright day at Mount Fuji, a pond seen from
-  above, a street at night through wet glass
-- **Code rain**, **Synthwave**, **Cyber rig**, **Nebula** and **Spectrum**: the last one shows what
-  plays on your speakers (on a Mac from macOS 14.2; HubDeck listens only while it is on and records
+- **Fuji and sakura**, **Koi pond** and **Tokyo Rain**: a lake under Mount Fuji where a
+  day turns from dawn to dusk in fifteen minutes, a pond seen from above, a street at night through wet
+  glass
+- **Code rain**, **Synthwave**, **Cyber rig**, **Nebula** and **Spectrum**: Cyber rig is the engine
+  hall inside a giant computer, with three small robots on duty; the last one shows what plays on your speakers (on a Mac from macOS 14.2; HubDeck listens only while it is on and records
   nothing)
 
 Seasonal presets come first in their season, each with its season's mark; outside their dates
 (autumn Sep 1 - Nov 30, Halloween Oct 1 - Nov 5, Christmas Dec 1 - Jan 6, New Year Dec 27 - Jan 2, winter Dec 1 - Feb 29)
 they wait in a closed "Out of season" row, still there to pick.
 
-Mushroom hunt, Fuji and sakura and Koi pond are drawn as one picture for a deck lying flat or
+Mushroom hunt, Fuji and sakura, Koi pond and Cyber rig are drawn as one picture for a deck lying flat or
 standing upright. **Keys**, in the same view, gives every key a style and a light on the icons,
 and they stay when you change the preset; **Save as mine** keeps a look of your own.
 
@@ -385,7 +391,7 @@ GitHub Actions, and each release lists the files' SHA-256. The source is all her
 **Linux?**
 Experimental, and checked on a real deck (Fedora 44 / KDE Wayland). Build it from the source below
 and install `packaging/linux/70-masterhub.rules`; the deck and its system integrations (volume,
-media, apps, idle/lock, typing) work, except monitor brightness. `hubdeck cli doctor` reports what
+media, apps, idle/lock, typing) work; monitor brightness on KDE Plasma only. `hubdeck cli doctor` reports what
 the machine supports. The System monitor reads the kernel's sensors: CPU temperature, AMD GPU load,
 temperature and memory, and Intel GPU temperature where the driver gives one (not Intel's load).
 

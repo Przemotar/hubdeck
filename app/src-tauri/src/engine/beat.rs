@@ -870,13 +870,7 @@ mod linux {
             }
             let big = self.big == Some(true);
             let whole = self.pending.len() / 4 * 4;
-            let samples = self.pending[..whole]
-                .chunks_exact(4)
-                .map(|b| {
-                    let w = [b[0], b[1], b[2], b[3]];
-                    if big { f32::from_be_bytes(w) } else { f32::from_le_bytes(w) }
-                })
-                .collect();
+            let samples = self.pending[..whole].as_chunks::<4>().0.iter().map(|w| if big { f32::from_be_bytes(*w) } else { f32::from_le_bytes(*w) }).collect();
             self.pending.drain(..whole);
             samples
         }

@@ -69,6 +69,24 @@ pub fn hide_main(app: &AppHandle) {
     });
 }
 
+/// macOS: HubDeck with its icon in the Dock or only in the menu bar (#32). Without the icon there is no
+/// app menu either; the window opens from the menu bar. Elsewhere there is no such icon.
+pub fn dock(app: &AppHandle, hide: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let policy = if hide { tauri::ActivationPolicy::Accessory } else { tauri::ActivationPolicy::Regular };
+        if let Err(e) = app.set_activation_policy(policy) {
+            log::warn!("Dock icon: {e}");
+        }
+        // the change takes the window behind the other apps: it was open, so it comes back
+        if app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+            show_main(app);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, hide);
+}
+
 pub fn show_main(app: &AppHandle) {
     HIDDEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     HIDDEN_NOW.store(false, std::sync::atomic::Ordering::SeqCst);

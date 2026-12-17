@@ -40,10 +40,11 @@ enum Cmd {
 
 static WORKER: OnceLock<Sender<Cmd>> = OnceLock::new();
 
-pub fn start(engine: Sender<Msg>, url: String, token: Option<String>) {
+/// The token is read on the worker's thread: the store can wait for the user (`secrets.rs`).
+pub fn start(engine: Sender<Msg>, url: String) {
     let (tx, rx) = unbounded();
     if WORKER.set(tx).is_ok() {
-        std::thread::Builder::new().name("homeassistant".into()).spawn(move || run(engine, url, token, rx)).expect("spawn home assistant thread");
+        std::thread::Builder::new().name("homeassistant".into()).spawn(move || run(engine, url, super::secrets::get("homeassistant"), rx)).expect("spawn home assistant thread");
     }
 }
 
@@ -146,7 +147,7 @@ fn run(engine: Sender<Msg>, mut url: String, mut token: Option<String>, rx: Rece
         match rx.recv() {
             Ok(Cmd::Request(r)) => {
                 let Some(tok) = token.clone() else {
-                    error("set the Home Assistant address and token in the profile panel under Connections".into());
+                    error(super::secrets::missing("homeassistant", "set the Home Assistant address and token in the profile panel under Connections"));
                     continue;
                 };
                 match service_call(&r) {

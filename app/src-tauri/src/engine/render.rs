@@ -1949,13 +1949,19 @@ pub fn dial_body_svg(body: &str, rotation: i32) -> String {
 
 /// JPEG quality. USB is not the bottleneck (a 14 KB panel image takes ~11 ms), so keep icons crisp.
 pub const KEY_QUALITY: u8 = 98;
-const DIAL_QUALITY: u8 = 90;
+pub const DIAL_QUALITY: u8 = 90;
 
 pub struct Renderer {
     options: usvg::Options<'static>,
     /// Key tiles drawn before, by the hash of their SVG (one per key look and GIF frame).
     tiles: std::sync::Mutex<TileCache>,
+    /// All keys' backgrounds, or all their content, put together on one panel, by the hash of what is in it:
+    /// while a scene moves behind keys that stand still both are the same in every picture.
+    panels: std::sync::Mutex<Vec<(u64, std::sync::Arc<tiny_skia::Pixmap>)>>,
 }
+
+/// Whole panels kept: the backgrounds, the content and the icons of one keys module, and of what it showed before.
+const PANELS_KEPT: usize = 6;
 
 /// Key tiles (and moving keys' layers) kept in each of the cache's two generations (a tile is
 /// 25-40 KB): a page of GIFs or of moving keys keeps its whole cycle; the most it holds is two
@@ -1993,13 +1999,22 @@ impl TileCache {
 impl Default for Renderer {
     fn default() -> Self {
         let options = usvg::Options { fontdb: FONTS.clone(), font_family: FONT_FAMILY.into(), ..Default::default() };
-        Self { options, tiles: Default::default() }
+        Self { options, tiles: Default::default(), panels: Default::default() }
     }
 }
 
 impl Renderer {
     pub fn jpeg(&self, svg: &str) -> Result<Vec<u8>, String> {
         self.jpeg_with(svg, None)
+    }
+
+    /// An SVG drawn on nothing.
+    pub fn pixmap(&self, svg: &str) -> Result<tiny_skia::Pixmap, String> {
+        let tree = usvg::Tree::from_str(svg, &self.options).map_err(|e| e.to_string())?;
+        let size = tree.size().to_int_size();
+        let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height()).ok_or("empty image")?;
+        resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
+        Ok(pixmap)
     }
 
     /// `quality`: override the default for this image size (used by the rendering comparison).
@@ -2027,17 +2042,14 @@ impl Renderer {
     /// background), the canvas's `under`, the keys' content, the canvas's `over`; the content is
     /// drawn as it always is.
     pub fn panel_pixmap_with(&self, tiles: &[Tile], canvas: Option<&mut super::canvas::Canvas>) -> Result<tiny_skia::Pixmap, String> {
-        let mut panel = tiny_skia::Pixmap::new(PANEL_W, PANEL_H).ok_or("empty image")?;
-        panel.fill(tiny_skia::Color::BLACK);
-        let first = tiles.iter().map(|t| (t, if t.layers.is_empty() { &t.svg } else { &t.layers[0] }));
+        let mut panel;
         match canvas {
             Some(c) => {
-                self.draw_tiles(&mut panel, first)?;
+                panel = self.together(true, tiles.iter().map(|t| (t, if t.layers.is_empty() { &t.svg } else { &t.layers[0] })))?.as_ref().clone();
                 // the content (icons, labels, pictures) on its own first: its cover is the mask the
                 // effects settle on and light through (and the halo behind it is made from, so
                 // before `under`), then it goes on the panel as before
-                let mut content = tiny_skia::Pixmap::new(PANEL_W, PANEL_H).ok_or("empty image")?;
-                self.draw_tiles(&mut content, tiles.iter().filter_map(|t| t.layers.get(1).map(|l| (t, l))))?;
+                let content = self.together(false, tiles.iter().filter_map(|t| t.layers.get(1).map(|l| (t, l))))?;
                 c.content(content.data());
                 // a test build can keep the keys' content as raw RGBA, premultiplied, 480x272 (to try
                 // other halos behind it offline: scripts/ui/halo-lab.py)
@@ -2049,8 +2061,7 @@ impl Renderer {
                 c.under(panel.data_mut());
                 // the icons alone (the content without its text), for layers that make objects of them
                 if c.wants_icons() {
-                    let mut icons = tiny_skia::Pixmap::new(PANEL_W, PANEL_H).ok_or("empty image")?;
-                    self.draw_tiles(&mut icons, tiles.iter().filter_map(|t| t.icons.as_ref().map(|l| (t, l))))?;
+                    let icons = self.together(false, tiles.iter().filter_map(|t| t.icons.as_ref().map(|l| (t, l))))?;
                     c.icons(icons.data());
                 }
                 blit(&mut panel, &content, 0, 0);
@@ -2058,10 +2069,45 @@ impl Renderer {
                 c.over(panel.data_mut());
             }
             None => {
+                panel = tiny_skia::Pixmap::new(PANEL_W, PANEL_H).ok_or("empty image")?;
+                panel.fill(tiny_skia::Color::BLACK);
                 let drawings = tiles.iter().flat_map(|t| if t.layers.is_empty() { vec![(t, &t.svg)] } else { t.layers.iter().map(|l| (t, l)).collect() });
                 self.draw_tiles(&mut panel, drawings)?;
             }
         }
+        Ok(panel)
+    }
+
+    /// These drawings on an empty panel, or on a black one: kept, and only looked up while none of them changes.
+    fn together<'a>(&self, black: bool, drawings: impl Iterator<Item = (&'a Tile, &'a String)>) -> Result<std::sync::Arc<tiny_skia::Pixmap>, String> {
+        use std::hash::{Hash, Hasher};
+        let drawings: Vec<_> = drawings.collect();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        black.hash(&mut h);
+        for (tile, svg) in &drawings {
+            (tile.x, tile.y, svg).hash(&mut h);
+        }
+        let key = h.finish();
+        let mut kept = self.panels.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = kept.iter().position(|(k, _)| *k == key) {
+            // the last used is the last to go
+            let used = kept.remove(i);
+            let panel = used.1.clone();
+            kept.push(used);
+            return Ok(panel);
+        }
+        drop(kept);
+        let mut panel = tiny_skia::Pixmap::new(PANEL_W, PANEL_H).ok_or("empty image")?;
+        if black {
+            panel.fill(tiny_skia::Color::BLACK);
+        }
+        self.draw_tiles(&mut panel, drawings.into_iter())?;
+        let panel = std::sync::Arc::new(panel);
+        let mut kept = self.panels.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.len() >= PANELS_KEPT {
+            kept.remove(0);
+        }
+        kept.push((key, panel.clone()));
         Ok(panel)
     }
 
@@ -3118,6 +3164,31 @@ mod timing {
             .collect();
         let jpeg = r.panel_jpeg(&panel_tiles(&looks, 0, &PanelGeometry::default()), Some(92)).unwrap();
         std::fs::write(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/key-marks.jpg"), jpeg).unwrap();
+    }
+
+    #[test]
+    fn the_still_part_of_a_picture_is_kept_until_a_key_changes() {
+        let geometry = PanelGeometry::default();
+        let tiles = |label: &str| {
+            let mut l = vec![Look { icon: Some("music".into()), label: Some("Same".into()), t: 0.0001, ..Look::default() }; 15];
+            l[7].label = Some(label.into());
+            panel_tiles(&l, 0, &geometry)
+        };
+        let of = |r: &Renderer, label: &str, layer: usize| {
+            let t = tiles(label);
+            r.together(layer == 0, t.iter().filter_map(|t| t.layers.get(layer).map(|l| (t, l)))).unwrap()
+        };
+        let r = Renderer::default();
+        let first = of(&r, "a", 1);
+        assert!(std::sync::Arc::ptr_eq(&first, &of(&r, "a", 1)), "the same keys are not put together again");
+        let other = of(&r, "b", 1);
+        assert_ne!(first.data(), other.data(), "a changed label shows at once");
+        assert_eq!(other.data(), of(&Renderer::default(), "b", 1).data(), "as drawn anew");
+        assert_ne!(of(&r, "a", 0).data()[3], first.data()[3], "the backgrounds lie on black, the content on nothing");
+        for i in 0..20 {
+            of(&r, &format!("{i}"), 1);
+        }
+        assert!(r.panels.lock().unwrap().len() <= PANELS_KEPT);
     }
 
     #[test]

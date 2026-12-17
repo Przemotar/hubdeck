@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, baseKind, canRun, DISCORD, inSeasonFirst, outOfSeason, SEASON_ICON, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, seasonDates, seasonOf, themeTitle, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
+import { api, editProfile, type Look, baseKind, canRun, DISCORD, inSeasonFirst, outOfSeason, SEASON_ICON, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, seasonDates, seasonOf, themeTitle, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
 import { getLanguage, t, useLanguage, type Key } from "../i18n";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
@@ -20,7 +20,7 @@ const ORDER: Cat[] = ["scene", "canvas", "blocks", "light", "inhabitant", "react
 const DEPTH: Record<Cat, [number, number, number]> = { scene: [0, 0, 1], canvas: [1, 0, 0], blocks: [0, 1, 0], light: [0, 1, 0], inhabitant: [1, 0, 0], reaction: [1, 0, 0], page: [1, 0, 0], finish: [1, 0, 0], skin: [0, 1, 0] };
 /** Each preset's mark: its icon on its own colour (a grey line icon did not read, UX review). */
 const MARK: Record<string, [string, string]> = {
-  "halloween-hill": ["ghost", "#7c4dff"], "halloween-hollow": ["flame", "#f97316"], "japan-tokyo-rain": ["cloud-rain", "#db2777"], "newyear-midnight": ["party-popper", "#d4a017"], "christmas-gingerbread": ["cookie", "#c2703d"], "christmas-tree": ["trees", "#16a34a"], "winter-frost-pane": ["trees", "#60a5fa"], "winter-aurora": ["mountain-snow", "#34d399"], "christmas-first-star": ["sparkles", "#f59e0b"],
+  "halloween-hill": ["ghost", "#7c4dff"], "halloween-hollow": ["flame", "#f97316"], "japan-tokyo-rain": ["cloud-rain", "#db2777"], "clockwork": ["settings", "#b45309"], "newyear-midnight": ["party-popper", "#d4a017"], "christmas-gingerbread": ["cookie", "#c2703d"], "christmas-tree": ["trees", "#16a34a"], "winter-frost-pane": ["trees", "#60a5fa"], "winter-aurora": ["mountain-snow", "#34d399"], "christmas-first-star": ["sparkles", "#f59e0b"],
   "halloween-night": ["ghost", "#7c4dff"], "halloween-lanterns": ["flame", "#f97316"], "halloween-spooky": ["skull", "#22a35a"],
   "poland-autumn": ["leaf", "#d4a017"], "poland-hunt": ["trees", "#8a5a2b"], "japan-sakura": ["mountain-snow", "#e0607e"], "japan-koi": ["fish", "#1f8fbf"],
   "matrix-rain": ["binary", "#16a34a"], "dev-editor": ["code", "#3b82f6"], "neon-synthwave": ["sunset", "#ec4899"], "neon-circuit": ["cpu", "#06b6d4"],
@@ -181,7 +181,9 @@ function Preview({ profile, page, module, turn, onPress }: { profile?: string; p
 
 export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClose }: { view: EngineView; keysModule?: string; keysCount?: number; keysTurn?: number; onClose: () => void }) {
   useLanguage();
-  const profile = view.profile;
+  // the profile being dressed: the one on the deck, until something was changed; then it stays this one, whatever
+  // the deck goes to meanwhile (Discard put its keys into the other profile, 2026-12-17)
+  const [profile, setProfile] = useState(view.profile);
   const page = view.state?.page ?? null;
   const start = useRef<{ effects?: DeckEffects; controls?: Profile["controls"]; id?: string; saver?: Profile["saver"] }>({ effects: profile?.effects, controls: profile?.controls, id: profile?.id, saver: profile?.saver });
   const [draft, setDraft] = useState<Draft>(() => draftOf(profile?.effects, profile?.saver));
@@ -342,12 +344,21 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
   const ids = profile ? Array.from({ length: keysCount }, (_, i) => controlId("keys", i, page)).filter((id) => profile.controls[id]) : [];
   const looks = ids.map((id) => profile?.controls[id].look ?? {});
   const skin = looks.length && looks.every((l) => l.skin === looks[0].skin) ? (looks[0].skin ?? null) : null;
+  /** The looks of some controls changed, shown at once and saved on the profile as it is stored now. */
+  const dress = (change: (look: Look, id: string) => Look, ids: string[]) => {
+    if (!profile) return;
+    const dressed = (p: Profile): Profile => {
+      const controls = { ...p.controls };
+      for (const id of ids) if (controls[id]) controls[id] = { ...controls[id], look: change(controls[id].look ?? {}, id) };
+      return { ...p, controls };
+    };
+    setProfile(dressed(profile));
+    editProfile(profile.id, dressed).catch((e) => setToast(String(e)));
+  };
   const wear = (s: Skin | undefined) => {
     if (!profile || !ids.length) return;
-    const controls = { ...profile.controls };
-    for (const id of ids) controls[id] = { ...controls[id], look: skinned(controls[id].look ?? {}, s) };
     setSkinMoved(true);
-    api.saveProfile({ ...profile, controls }).catch((e) => setToast(String(e)));
+    dress((look) => skinned(look, s), ids);
   };
 
   // knobs and faders with a colour of their own: they keep it over the preset (owner's "2 a", 2026-10-30)
@@ -358,9 +369,7 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
     : [];
   const backToPreset = (ids: string[]) => {
     if (!profile) return;
-    const controls = { ...profile.controls };
-    for (const id of ids) controls[id] = { ...controls[id], look: { ...controls[id].look, led: undefined, ledEffect: undefined, ledSpeed: undefined } };
-    api.saveProfile({ ...profile, controls }).catch((e) => setToast(String(e)));
+    dress((look) => ({ ...look, led: undefined, ledEffect: undefined, ledSpeed: undefined }), ids);
   };
   // the preset as this profile's own screensaver, or back to what it had (the shared one) when switched off
   const saverOf = (d: Draft): Profile["saver"] =>
@@ -369,12 +378,24 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
     JSON.stringify(effectsOf(draft.layers, draft)) !== JSON.stringify(effectsOf(layersOf(start.current.effects), draftOf(start.current.effects, start.current.saver))) ||
     JSON.stringify(saverOf(draft) ?? null) !== JSON.stringify(start.current.saver ?? null) ||
     skinMoved;
+  const restart = (p: Profile) => {
+    start.current = { effects: p.effects, controls: p.controls, id: p.id, saver: p.saver };
+    undo.current = [];
+    setProfile(p);
+    setDraft(draftOf(p.effects, p.saver));
+    setFocus(null);
+  };
+  useEffect(() => {
+    if (!view.profile) return;
+    if (view.profile.id === profile?.id) setProfile(view.profile);
+    else if (!dirty) restart(view.profile);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.profile, dirty]);
   const apply = () => {
     if (!profile) return;
     const fx = effectsOf(draft.layers, draft);
     const saver = saverOf(draft);
-    api
-      .saveProfile({ ...profile, effects: fx.layers?.length ? fx : undefined, saver })
+    editProfile(profile.id, (p) => ({ ...p, effects: fx.layers?.length ? fx : undefined, saver }))
       .then(() => {
         start.current = { effects: fx.layers?.length ? fx : undefined, controls: profile.controls, id: profile.id, saver };
         setDraft((d) => ({ ...d, layers: d.layers.filter((l) => l.on !== false), changed: false }));
@@ -388,7 +409,8 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
     setDraft(draftOf(start.current.effects, start.current.saver));
     undo.current = [];
     setFocus(null);
-    if (skinMoved && profile && start.current.controls) api.saveProfile({ ...profile, controls: start.current.controls }).catch(() => {});
+    const before = start.current.controls;
+    if (skinMoved && before) dress((look, id) => before[id]?.look ?? look, Object.keys(before));
     setSkinMoved(false);
     setToast(t("look.discarded"));
   };
@@ -698,7 +720,7 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
           )}
         </section>
         <section className="studio-pane dl-right">
-          <Preview profile={profile.id} page={page} module={keysModule} turn={keysTurn} onPress={(i) => api.effectsPress(i).catch(() => {})} />
+          <Preview profile={view.profile?.id ?? profile.id} page={page} module={keysModule} turn={keysTurn} onPress={(i) => api.effectsPress(i).catch(() => {})} />
           <div className="dl-under">
             <button className="tool small" onClick={() => setIconsOn((v) => !v)} aria-pressed={!iconsOn}>
               <Icon name={iconsOn ? "eye" : "eye-off"} />

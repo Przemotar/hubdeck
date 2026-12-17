@@ -205,6 +205,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     return buttons ? (window.confirm(String(message)) ? ok : "Cancel") : (window.alert(String(message)), ok);
   },
   deck_fonts: () => ["Arial", "Meiryo", "Segoe UI", "Yu Gothic"],
+  dock_hidden: () => false,
   screens_get: () => ({ brightness: 100, blankAfterMinutes: 0, blankWhenLocked: true }),
   integrations_get: () => ({ obsUrl: "ws://127.0.0.1:4455", obsPasswordSet: true, haUrl: "http://homeassistant.local:8123", haTokenSet: true, streamlabsUrl: "ws://127.0.0.1:59650", streamlabsTokenSet: false }),
   plugins_list: () => [
@@ -267,6 +268,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   names_list: ({ what, arg }) => {
     const same = (xs: string[]) => xs.map((x) => ({ value: x, label: x }));
     const lists: Record<string, { value: string; label: string }[]> = {
+      "monitor.physical": [{ value: "1", label: "DELL U2723QE" }, { value: "2", label: "" }],
       "obs.scene": same(["Starting soon", "Live", "Be right back", "Ending"]),
       "obs.input": same(["Mic/Aux", "Desktop Audio", "Camera", "Game capture"]),
       "obs.transition": same(["Cut", "Fade", "Stinger"]),

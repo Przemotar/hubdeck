@@ -3,7 +3,7 @@ performance counters (they do not work on the owner's PC). Rust names its thread
 SetThreadDescription, so each thread's name is read back with GetThreadDescription and its CPU time
 with GetThreadTimes, at the start and the end of the window.
 
-    .venv/Scripts/python -I scripts/thread-cpu.py [seconds=30] [exe name=hubdeck.exe]
+    .venv/Scripts/python -I scripts/thread-cpu.py [seconds=30] [exe name=hubdeck.exe] [only this process id]
 
 Prints each thread's share of one core over the window, the busiest first, and the total."""
 import ctypes, ctypes.wintypes as wt, subprocess, sys, time
@@ -66,7 +66,7 @@ def sample(pid):
     return out
 
 
-for pid in pids():
+for pid in [int(sys.argv[3])] if len(sys.argv) > 3 else pids():
     a = sample(pid)
     t0 = time.time()
     time.sleep(seconds)

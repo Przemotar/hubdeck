@@ -3,7 +3,7 @@ import { askInWindow, confirmed, open, save, told } from "../confirm";
 import { invoke } from "@tauri-apps/api/core";
 import type { ControlRef, LiveState, ModuleKind } from "../deck";
 import { pageSources } from "../pages";
-import { api, canRun, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPicture, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
+import { api, editProfile, editScreens, canRun, outOfSeason, withUpright, type FrameCost, FX_OPTIONS, FX_TINT, fxName, GPU_KINDS, type FxKind, type FxLayer, SKIN_MOTION, type Skin, type Look, GAMES_ENABLED, pageReachable, setPreviewSalt, type AppInfo, type AppsState, type CrashReport, type LightSettings, LED_EFFECTS, METRICS, type EngineView, type GameSummary, type Imported, type Metric, type Moved, type PluginInfo, type LocalPlugin, type InstalledItem, type PresetSummary, type Profile, type ProfileSummary, type Screens, triedPresets, DISCORD, SAVER_SCENES, saverOf, knownScreens, SAVER_FROM_LOOK, saverPicture, saverPreset, PRESETS_HIDDEN, presetThumb, THEMES, themeTitle, layersOf } from "../engine";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
 import { AssistantPanel, refreshNudge, useNudge, useSetUp } from "./Assistant";
@@ -329,10 +329,36 @@ const appLabel = (entry: string) => entry.replace(/\.exe\b/i, "");
 /** Shown as a tab: as stored, else profiles without apps are and app profiles are not. */
 const inBar = (p: ProfileSummary) => p.inBar ?? p.apps.length === 0;
 
-/** Change one stored profile (rename, show in the bar...). */
-async function editProfile(id: string, change: (p: Profile) => Profile) {
-  const p = await api.profile(id);
-  await api.saveProfile(change(p));
+/**
+ * A panel's fields of the shown profile. What is typed (`type`) shows at once and is saved by `commit`, or when
+ * the panel goes away (a click beside it, Escape, a touch on the deck); only the changed fields are saved, so a
+ * panel left open never puts an old copy of the profile back (2026-12-17). `fix` may correct the result.
+ */
+function useProfileDraft(profile: Profile | null, onError: (e: string) => void, fix: (next: Profile, before: Profile) => Profile = (next) => next) {
+  const [draft, setDraft] = useState<Profile | null>(profile);
+  const typed = useRef<Partial<Profile>>({});
+  const id = profile?.id;
+  const save = (to: string, change: Partial<Profile>) => {
+    typed.current = {};
+    // a profile keeps its name when the field is left empty
+    if (change.name !== undefined && !change.name.trim()) delete change.name;
+    if (Object.keys(change).length) editProfile(to, (p) => fix({ ...p, ...change }, p)).catch((e) => onError(String(e)));
+  };
+  const latest = useRef(save);
+  latest.current = save;
+  useEffect(() => setDraft(profile && { ...profile, ...typed.current }), [profile]);
+  useEffect(() => () => void (id && latest.current(id, { ...typed.current })), [id]);
+  return {
+    draft,
+    type: (change: Partial<Profile>) => {
+      typed.current = { ...typed.current, ...change };
+      setDraft((d) => d && { ...d, ...change });
+    },
+    commit: (change: Partial<Profile> = {}) => {
+      setDraft((d) => d && { ...d, ...change });
+      if (id) save(id, { ...typed.current, ...change });
+    },
+  };
 }
 
 function deleteProfile(p: ProfileSummary) {
@@ -1393,32 +1419,27 @@ function PanelHead({ title, crumb, icon, onClose }: { title: string; crumb?: str
 export function EdgePanel({ view, onClose, onAll }: { view: EngineView; onClose: () => void; onAll: () => void }) {
   useLanguage();
   const profile = view.profile;
-  const [draft, setDraft] = useState<Profile | null>(profile);
   const [message, setMessage] = useState<string | null>(null);
+  // his own edge colour is the more particular setting: the preset's colours leave the edge, not the
+  // controls (owner's "1 a", 2026-10-30)
+  const { draft, type, commit } = useProfileDraft(profile, setMessage, (next, before) => {
+    if (next.edge === before.edge || !next.effects?.lights) return next;
+    const to = (next.effects.lightsTo ?? ["edge", "controls"]).filter((p) => p !== "edge");
+    return { ...next, effects: { ...next.effects, lights: to.length ? next.effects.lights : undefined, lightsTo: to.length ? to : undefined } };
+  });
   // the style every profile follows, named in the first choice (owner's pick 2a, 2026-10-16: a
   // profile color that did nothing under Rainbow was confusing; one choice that works at once)
   const [style, setStyle] = useState<string | null>(null);
-  useEffect(() => setDraft(profile), [profile?.id]);
   useEffect(() => {
     api.lights().then((l) => setStyle(l.style), () => setStyle(null));
   }, []);
   if (!profile || !draft) return null;
-  const commit = (next: Profile) => {
-    // his own edge colour wins: the preset's colours on the lights go off (owner's "1 a", 2026-10-30)
-    // his own edge colour is the more particular setting: the preset's colour leaves the edge only
-    if (next.edge !== profile.edge && next.effects?.lights) {
-      const to = (next.effects.lightsTo ?? ["edge", "controls"]).filter((p) => p !== "edge");
-      next = { ...next, effects: { ...next.effects, lights: to.length ? next.effects.lights : undefined, lightsTo: to.length ? to : undefined } };
-    }
-    setDraft(next);
-    api.saveProfile(next).catch((e) => setMessage(String(e)));
-  };
   const mode = !draft.edge ? "follow" : draft.edgeEffect ? "effect" : "color";
   const styleName = style === "rainbow" ? t("lights.rainbow") : style === "color" ? t("lights.oneColor") : style === "profile" ? t("lights.profileColor") : style === "off" ? t("lights.off") : "";
   const pick = (next: "follow" | "color" | "effect") => {
-    if (next === "follow") commit({ ...draft, edge: undefined, edgeEffect: undefined, edgeSpeed: undefined });
-    else if (next === "color") commit({ ...draft, edge: draft.edge ?? draft.color ?? "#8b7cf6", edgeEffect: undefined, edgeSpeed: undefined });
-    else commit({ ...draft, edge: draft.edge ?? draft.color ?? "#8b7cf6", edgeEffect: draft.edgeEffect ?? "breathing", edgeSpeed: draft.edgeSpeed ?? 50 });
+    if (next === "follow") commit({ edge: undefined, edgeEffect: undefined, edgeSpeed: undefined });
+    else if (next === "color") commit({ edge: draft.edge ?? draft.color ?? "#8b7cf6", edgeEffect: undefined, edgeSpeed: undefined });
+    else commit({ edge: draft.edge ?? draft.color ?? "#8b7cf6", edgeEffect: draft.edgeEffect ?? "breathing", edgeSpeed: draft.edgeSpeed ?? 50 });
   };
   return (
     <aside className="inspector sectioned side-panel edge-panel">
@@ -1439,7 +1460,7 @@ export function EdgePanel({ view, onClose, onAll }: { view: EngineView; onClose:
               <div className="row between">
                 <span className="label">{t("profile.color")}</span>
                 <label className="color">
-                  <input type="color" value={draft.color ?? "#8b7cf6"} aria-label={t("profile.color")} onChange={(e) => setDraft({ ...draft, color: e.target.value })} onBlur={() => commit(draft)} />
+                  <input type="color" value={draft.color ?? "#8b7cf6"} aria-label={t("profile.color")} onChange={(e) => type({ color: e.target.value })} onBlur={() => commit()} />
                 </label>
               </div>
             )}
@@ -1449,12 +1470,12 @@ export function EdgePanel({ view, onClose, onAll }: { view: EngineView; onClose:
           <div className="row between">
             <span className="label">{t("look.color")}</span>
             <label className="color">
-              <input type="color" value={draft.edge} aria-label={t("look.color")} onChange={(e) => setDraft({ ...draft, edge: e.target.value })} onBlur={() => commit(draft)} />
+              <input type="color" value={draft.edge} aria-label={t("look.color")} onChange={(e) => type({ edge: e.target.value })} onBlur={() => commit()} />
               <span className="mono">{draft.edge.toUpperCase()}</span>
             </label>
           </div>
         )}
-        {mode === "effect" && <EffectFields idPrefix="edge" effect={draft.edgeEffect} speed={draft.edgeSpeed} onChange={(edgeEffect, edgeSpeed) => commit({ ...draft, edgeEffect: edgeEffect ?? "breathing", edgeSpeed })} />}
+        {mode === "effect" && <EffectFields idPrefix="edge" effect={draft.edgeEffect} speed={draft.edgeSpeed} onChange={(edgeEffect, edgeSpeed) => commit({ edgeEffect: edgeEffect ?? "breathing", edgeSpeed })} />}
       </section>
       <section className="sec end">
         <button className="tool align-start" onClick={onAll}>
@@ -1561,6 +1582,7 @@ export const FX_ORDER: FxKind[] = [
   "hollowhill",
   "lanternhollow",
   "tokyorain",
+  "clockwork",
   "midnightriver",
   "gingerbread",
   "christmastree",
@@ -1695,20 +1717,21 @@ export const FX_COST: Record<FxKind, { ms: number; moves: boolean }> = withUprig
   koi: { ms: 0.6, moves: true },
   mushrooms: { ms: 0.5, moves: false },
   woodland: { ms: 0.7, moves: true },
-  fuji: { ms: 0.7, moves: true },
+  fuji: { ms: 2.5, moves: true },
   matrix: { ms: 0.7, moves: true },
   code: { ms: 0.7, moves: true },
   synthwave: { ms: 0.7, moves: true },
   ink: { ms: 0.7, moves: true },
   nebula: { ms: 0.7, moves: true },
   spectrum: { ms: 0.7, moves: true },
-  circuit: { ms: 0.7, moves: true },
+  circuit: { ms: 2.1, moves: true },
   orbit: { ms: 0.7, moves: true },
   vinyl: { ms: 0.7, moves: true },
   impasto: { ms: 0.7, moves: true },
   hollowhill: { ms: 1.9, moves: true },
   lanternhollow: { ms: 1.9, moves: true },
   tokyorain: { ms: 1.9, moves: true },
+  clockwork: { ms: 2.0, moves: true },
   midnightriver: { ms: 2.0, moves: true },
   gingerbread: { ms: 3.7, moves: true },
   christmastree: { ms: 2.6, moves: true },
@@ -1833,9 +1856,10 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
     setDraft(next);
     api.saveProfile(next).catch((e) => setMessage(String(e)));
   };
-  const commitShared = (next: Screens) => {
-    setShared(next);
-    api.setScreens(next).catch((e) => setMessage(String(e)));
+  // only what changed: the deck's brightness may have been turned on the deck since the panel opened
+  const commitShared = (change: Partial<Screens>) => {
+    setShared((s) => s && { ...s, ...change });
+    editScreens((s) => ({ ...s, ...change })).catch((e) => setMessage(String(e)));
   };
   // a preset's layers go with it: the engine does not know the presets
   const layersFor = (effect: string) => {
@@ -1847,7 +1871,7 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
   const pick = (effect: string, afterMinutes = now.afterMinutes) => {
     const layers = effect === now.effect ? nowLayers : layersFor(effect);
     if (now.own) commitProfile({ ...draft, saver: { effect, afterMinutes, layers } });
-    else commitShared({ ...shared, saver: effect, saverAfterMinutes: afterMinutes, saverLayers: layers });
+    else commitShared({ saver: effect, saverAfterMinutes: afterMinutes, saverLayers: layers });
   };
   const own = (on: boolean) => commitProfile({ ...draft, saver: on ? { effect: now.effect, afterMinutes: now.afterMinutes, layers: nowLayers } : undefined });
   const name = (id: string) => (id === SAVER_FROM_LOOK ? t("saver.fromLook") : saverPicture(id) ? t("saver.picture") : saverPreset(id) ? themeTitle(saverPreset(id)!) : t(`saver.scene.${id}` as Key));
@@ -1962,7 +1986,7 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
             </div>
           </details>
         )}
-        <button className="tool align-start" disabled={!now.effect} onClick={() => api.saverTry(now.effect).catch((e) => setMessage(String(e)))}>
+        <button className="tool align-start" disabled={!now.effect} onClick={() => api.saverTry(now.effect, nowLayers ?? layersFor(now.effect)).catch((e) => setMessage(String(e)))}>
           <Icon name="play" />
           {t("saver.try")}
         </button>
@@ -1974,7 +1998,7 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
           <label htmlFor="saver-dial" className="label">
             {t("saver.dial")}
           </label>
-          <select id="saver-dial" className="input" value={shared.saverDial ?? "clock"} onChange={(e) => commitShared({ ...shared, saverDial: e.target.value as Screens["saverDial"] })}>
+          <select id="saver-dial" className="input" value={shared.saverDial ?? "clock"} onChange={(e) => commitShared({ saverDial: e.target.value as Screens["saverDial"] })}>
             {(["clock", "same", "off"] as const).map((d) => (
               <option key={d} value={d}>
                 {t(`saver.dial.${d}` as Key)}
@@ -1986,7 +2010,7 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
           <label htmlFor="saver-lights" className="label">
             {t("saver.lights")}
           </label>
-          <select id="saver-lights" className="input" value={shared.saverLights ?? "scene"} onChange={(e) => commitShared({ ...shared, saverLights: e.target.value as Screens["saverLights"] })}>
+          <select id="saver-lights" className="input" value={shared.saverLights ?? "scene"} onChange={(e) => commitShared({ saverLights: e.target.value as Screens["saverLights"] })}>
             {(["scene", "same", "off"] as const).map((d) => (
               <option key={d} value={d}>
                 {t(`saver.lights.${d}` as Key)}
@@ -1998,7 +2022,7 @@ export function SaverPanel({ view, onClose }: { view: EngineView; onClose: () =>
           <label htmlFor="saver-blank" className="label">
             {t("screens.after")}
           </label>
-          <select id="saver-blank" className="input" value={shared.blankAfterMinutes} onChange={(e) => commitShared({ ...shared, blankAfterMinutes: Number(e.target.value) })}>
+          <select id="saver-blank" className="input" value={shared.blankAfterMinutes} onChange={(e) => commitShared({ blankAfterMinutes: Number(e.target.value) })}>
             {[0, 5, 10, 15, 30, 60].map((m) => (
               <option key={m} value={m}>
                 {m === 0 ? t("screens.never") : t("screens.minutes", { count: m })}
@@ -2017,23 +2041,18 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
   useLanguage();
   const profile = view.profile;
   const state = view.state;
-  const [draft, setDraft] = useState<Profile | null>(profile);
+  const [message, setMessage] = useState<string | null>(null);
+  const { draft, type, commit } = useProfileDraft(profile, setMessage);
   const [apps, setApps] = useState("");
   const known = useApps(view.state?.foreground);
   const [issues, setIssues] = useState<{ control: string; message: string }[]>([]);
   useEffect(() => {
     if (profile?.id) api.checkProfile(profile.id).then(setIssues, () => setIssues([]));
   }, [profile?.id, profile]);
-  const [message, setMessage] = useState<string | null>(null);
   useEffect(() => {
-    setDraft(profile);
     setApps(profile?.apps.join(", ") ?? "");
   }, [profile?.id]);
   if (!profile || !draft || !state) return null;
-  const commit = (next: Profile) => {
-    setDraft(next);
-    api.saveProfile(next).catch((e) => setMessage(String(e)));
-  };
   const isFallback = state.fallback === profile.id;
   return (
     <aside className="inspector sectioned side-panel">
@@ -2043,7 +2062,7 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
           <label htmlFor="profile-name" className="label">
             {t("profile.name")}
           </label>
-          <input id="profile-name" className="input" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} onBlur={() => draft.name.trim() && commit(draft)} />
+          <input id="profile-name" className="input" value={draft.name} onChange={(e) => type({ name: e.target.value })} onBlur={() => commit()} />
         </div>
         <AppLinks
           apps={known}
@@ -2051,7 +2070,7 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
           foreground={state.foreground}
           onChange={(next) => {
             setApps(next.join(", "));
-            commit({ ...draft, apps: next });
+            commit({ apps: next });
           }}
         />
         <details className="field">
@@ -2061,8 +2080,11 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
             className="input mono"
             placeholder="obs64.exe, chrome.exe: YouTube"
             value={apps}
-            onChange={(e) => setApps(e.target.value)}
-            onBlur={() => commit({ ...draft, apps: apps.split(",").map((a) => a.trim()).filter(Boolean) })}
+            onChange={(e) => {
+              setApps(e.target.value);
+              type({ apps: e.target.value.split(",").map((a) => a.trim()).filter(Boolean) });
+            }}
+            onBlur={() => commit()}
           />
           <p className="help">{t("profile.appsHelp")}</p>
         </details>
@@ -2085,11 +2107,11 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
           value={draft.panel?.kind ?? "keys"}
           onChange={async (e) => {
             const kind = e.target.value;
-            if (kind === "keys") return commit({ ...draft, panel: undefined });
-            if (kind === "clock") return commit({ ...draft, panel: { kind: "clock" } });
-            if (kind === "graph") return commit({ ...draft, panel: { kind: "graph", metric: "cpu" } });
+            if (kind === "keys") return commit({ panel: undefined });
+            if (kind === "clock") return commit({ panel: { kind: "clock" } });
+            if (kind === "graph") return commit({ panel: { kind: "graph", metric: "cpu" } });
             const image = await pickImage().catch((err) => (setMessage(String(err)), null));
-            if (image) commit({ ...draft, panel: { kind: "picture", image } });
+            if (image) commit({ panel: { kind: "picture", image } });
           }}
         >
           <option value="keys">{t("profile.panelKeys")}</option>
@@ -2098,7 +2120,7 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
           <option value="graph">{t("profile.panelGraph")}</option>
         </select>
         {draft.panel?.kind === "graph" && (
-          <select className="input" aria-label={t("profile.panelGraph")} value={draft.panel.metric} onChange={(e) => commit({ ...draft, panel: { kind: "graph", metric: e.target.value as Metric } })}>
+          <select className="input" aria-label={t("profile.panelGraph")} value={draft.panel.metric} onChange={(e) => commit({ panel: { kind: "graph", metric: e.target.value as Metric } })}>
             {METRICS.map((m) => (
               <option key={m} value={m}>
                 {t(`metric.${m}`)}
@@ -2107,7 +2129,7 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
           </select>
         )}
         {draft.panel?.kind === "picture" && (
-          <button className="tool align-start" onClick={() => pickImage().then((image) => image && commit({ ...draft, panel: { kind: "picture", image } }), (err) => setMessage(String(err)))}>
+          <button className="tool align-start" onClick={() => pickImage().then((image) => image && commit({ panel: { kind: "picture", image } }), (err) => setMessage(String(err)))}>
             <Icon name="image" />
             {t("look.changePicture")}
           </button>
@@ -2172,11 +2194,7 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
             title={t("profile.adaptHelp")}
             onClick={() =>
               api.adaptProfile(profile.id).then(
-                (moved) => {
-                  setMessage(movedNote(moved, profile.pages) || t("profile.adaptNothing"));
-                  // the panel keeps a draft of the whole profile: take the adapted one
-                  if (moved.length) api.profile(profile.id).then(setDraft, () => {});
-                },
+                (moved) => setMessage(movedNote(moved, profile.pages) || t("profile.adaptNothing")),
                 (e) => setMessage(String(e)),
               )
             }
@@ -2310,8 +2328,10 @@ function StartupSettings() {
   useLanguage();
   const [on, setOn] = useState<boolean | null>(null);
   const [error, setError] = useState("");
+  const [noDock, setNoDock] = useState(false);
   useEffect(() => {
     api.autostart().then(setOn, () => {});
+    api.dockHidden().then(setNoDock, () => {});
   }, []);
   if (on === null) return null;
   const mac = navigator.userAgent.includes("Mac");
@@ -2330,6 +2350,15 @@ function StartupSettings() {
         {t(mac ? "startup.mac" : "startup.windows")}
       </label>
       <p className="help">{error || t("startup.help")}</p>
+      {mac && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={noDock} onChange={(e) => (setNoDock(e.target.checked), api.dockHide(e.target.checked).catch((err) => setError(String(err))))} />
+            {t("startup.noDock")}
+          </label>
+          <p className="help">{t("startup.noDockHelp")}</p>
+        </>
+      )}
     </section>
   );
 }
@@ -2803,6 +2832,31 @@ function AccessibilityBanner() {
   );
 }
 
+/** The official app runs beside HubDeck: both write to the deck, the keys flicker and modules stop answering. Said
+ * until it is quit; looked at again every few seconds while the window is open. */
+function OfficialBanner() {
+  useLanguage();
+  const [runs, setRuns] = useState(false);
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return setRuns(demoParam("banner")?.includes("official") ?? false);
+    let live = true;
+    const check = () => api.officialRunning().then((v) => live && setRuns(v === true), () => {});
+    check();
+    const timer = window.setInterval(() => !document.hidden && check(), 8000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+  if (!runs) return null;
+  return (
+    <div className="banner is-warn" role="status">
+      <Icon name="alert" />
+      <span className="grow">{t("banner.official")}</span>
+    </div>
+  );
+}
+
 /** After HubDeck ended without quitting (a crash, Task Manager): when, and the details to copy. */
 function CrashBanner() {
   useLanguage();
@@ -3154,10 +3208,11 @@ function ScreensSettings() {
     api.screens().then(setS, () => {});
   }, []);
   if (!s) return null;
-  const save = (next: Screens) => {
+  const save = (change: Partial<Screens>) => {
+    const next = { ...s, ...change };
     setS(next);
     setPreviewSalt(`${next.appIcons ?? ""}|${next.deckFont ?? ""}`);
-    api.setScreens(next).catch(() => {});
+    editScreens((now) => ({ ...now, ...change })).catch(() => {});
   };
   return (
     <section className="sec">
@@ -3169,17 +3224,17 @@ function ScreensSettings() {
           </label>
           <span className="mono value">{s.brightness}%</span>
         </div>
-        <input id="screen-brightness" className="range" type="range" min={5} max={100} step={5} value={s.brightness} style={{ "--fill": `${((s.brightness - 5) / 95) * 100}%` } as React.CSSProperties} onChange={(e) => save({ ...s, brightness: Number(e.target.value) })} />
+        <input id="screen-brightness" className="range" type="range" min={5} max={100} step={5} value={s.brightness} style={{ "--fill": `${((s.brightness - 5) / 95) * 100}%` } as React.CSSProperties} onChange={(e) => save({ brightness: Number(e.target.value) })} />
       </div>
       <label className="check">
-        <input type="checkbox" checked={s.blankWhenLocked} onChange={(e) => save({ ...s, blankWhenLocked: e.target.checked })} />
+        <input type="checkbox" checked={s.blankWhenLocked} onChange={(e) => save({ blankWhenLocked: e.target.checked })} />
         {t("screens.locked")}
       </label>
       <div className="field">
         <label htmlFor="blank-after" className="label">
           {t("screens.after")}
         </label>
-        <select id="blank-after" className="input" value={s.blankAfterMinutes} onChange={(e) => save({ ...s, blankAfterMinutes: Number(e.target.value) })}>
+        <select id="blank-after" className="input" value={s.blankAfterMinutes} onChange={(e) => save({ blankAfterMinutes: Number(e.target.value) })}>
           {[0, 5, 10, 15, 30, 60].map((m) => (
             <option key={m} value={m}>
               {m === 0 ? t("screens.never") : t("screens.minutes", { count: m })}
@@ -3201,7 +3256,7 @@ function ScreensSettings() {
         <label htmlFor="app-icons" className="label">
           {t("screens.appIcons")}
         </label>
-        <select id="app-icons" className="input" value={s.appIcons ?? "icon"} onChange={(e) => save({ ...s, appIcons: e.target.value as Screens["appIcons"] })}>
+        <select id="app-icons" className="input" value={s.appIcons ?? "icon"} onChange={(e) => save({ appIcons: e.target.value as Screens["appIcons"] })}>
           <option value="icon">{t("screens.appIconsIcon")}</option>
           <option value="fill">{t("screens.appIconsFill")}</option>
           <option value="fillLabel">{t("screens.appIconsFillLabel")}</option>
@@ -3223,10 +3278,11 @@ function DeckTextSettings() {
     api.deckFonts().then(setFonts, () => {});
   }, []);
   if (!s) return null;
-  const save = (next: Screens) => {
+  const save = (change: Partial<Screens>) => {
+    const next = { ...s, ...change };
     setS(next);
     setPreviewSalt(`${next.appIcons ?? ""}|${next.deckFont ?? ""}`);
-    api.setScreens(next).catch(() => {});
+    editScreens((now) => ({ ...now, ...change })).catch(() => {});
   };
   const family = s.deckFont ? `"${s.deckFont}", "IBM Plex Sans", sans-serif` : `"IBM Plex Sans", sans-serif`;
   return (
@@ -3236,7 +3292,7 @@ function DeckTextSettings() {
         <label htmlFor="deck-font" className="label">
           {t("screens.font")}
         </label>
-        <select id="deck-font" className="input" value={s.deckFont ?? ""} onChange={(e) => save({ ...s, deckFont: e.target.value })}>
+        <select id="deck-font" className="input" value={s.deckFont ?? ""} onChange={(e) => save({ deckFont: e.target.value })}>
           <option value="">{t("screens.fontOwn")}</option>
           {fonts
             .filter((f) => f !== "IBM Plex Sans")
@@ -3255,6 +3311,27 @@ function DeckTextSettings() {
             {label}
           </span>
         ))}
+      </div>
+      <div className="field">
+        <label htmlFor="deck-date" className="label">
+          {t("screens.date")}
+        </label>
+        <select id="deck-date" className="input" value={s.dateOrder ?? ""} onChange={(e) => save({ dateOrder: e.target.value as Screens["dateOrder"] })}>
+          <option value="">{t("screens.asComputer")}</option>
+          <option value="dmy">{t("screens.dateDmy")}</option>
+          <option value="mdy">{t("screens.dateMdy")}</option>
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="deck-hours" className="label">
+          {t("screens.hours")}
+        </label>
+        <select id="deck-hours" className="input" value={s.clockHours ?? ""} onChange={(e) => save({ clockHours: e.target.value as Screens["clockHours"] })}>
+          <option value="">{t("screens.asComputer")}</option>
+          <option value="24">{t("screens.hours24")}</option>
+          <option value="12">{t("screens.hours12")}</option>
+        </select>
+        <p className="help">{t("screens.whenHelp")}</p>
       </div>
     </section>
   );
@@ -4414,6 +4491,7 @@ export function Banner({ live, view, onOpenProfiles, onOpenConnections }: { live
       <UpdateBanner />
       <RingingBanner view={view} />
       <CrashBanner />
+      <OfficialBanner />
       <AccessibilityBanner />
       {view.state?.interruptedTry && (
         // a restart in the middle of a try took the draft off the deck (owner, 2026-10-22)

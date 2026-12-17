@@ -185,11 +185,12 @@ fn remember(kind: &str, data: &Value, source: Option<&str>) {
     }
 }
 
-/// Start the worker; `url` and `password` come from the settings and the credential store.
-pub fn start(engine: Sender<Msg>, url: String, password: Option<String>) {
+/// Start the worker; `url` comes from the settings. The password is read on the worker's thread: the store
+/// can wait for the user (`secrets.rs`).
+pub fn start(engine: Sender<Msg>, url: String) {
     let (tx, rx) = unbounded();
     if WORKER.set(tx).is_ok() {
-        std::thread::Builder::new().name("obs".into()).spawn(move || Worker::new(engine, url, password).run(rx)).expect("spawn obs thread");
+        std::thread::Builder::new().name("obs".into()).spawn(move || Worker::new(engine, url, super::secrets::get("obs")).run(rx)).expect("spawn obs thread");
     }
 }
 
@@ -408,7 +409,7 @@ impl Worker {
         }
         let mut identify = json!({"rpcVersion": 1, "eventSubscriptions": EVENTS});
         if let Some(auth) = hello["d"].get("authentication") {
-            let password = self.password.as_deref().ok_or("OBS asks for a password; set it in the profile panel under OBS")?;
+            let password = self.password.as_deref().ok_or_else(|| super::secrets::missing("obs", "OBS asks for a password; set it in the profile panel under OBS"))?;
             identify["authentication"] = json!(auth_string(password, auth["salt"].as_str().unwrap_or(""), auth["challenge"].as_str().unwrap_or("")));
         }
         socket.send(Message::text(json!({"op": 1, "d": identify}).to_string())).map_err(|e| e.to_string())?;

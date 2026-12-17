@@ -285,6 +285,7 @@ const en = {
   "banner.restarted": "restarted, reconnecting…",
   "banner.restarting": "Restarting…",
   "banner.restart": "Restart module",
+  "banner.official": "The official MasterHUB app is running too. Quit it, also its icon by the clock: two apps cannot drive the deck at once.",
   "banner.paused": "The deck is paused: keys and dial show their own animation and nothing reacts.",
   "banner.resume": "Resume",
 
@@ -320,6 +321,10 @@ const en = {
 
   // welcome
   "welcome.title": "Welcome to HubDeck",
+  "welcome.noneTitle": "Connect your deck",
+  "welcome.tipCable": "Nothing shows? Try another port of the computer, without a USB hub in between.",
+  "welcome.tipOfficial": "Quit the official MasterHUB app, also its icon by the clock: two apps cannot drive the deck at once.",
+  "welcome.tipLinux": "On Linux the deck needs a permission once: run hubdeck cli doctor, it says what to do.",
   "welcome.none": "No deck found yet. Connect the base with its USB-C cable; modules show up as soon as they are attached.",
   "welcome.found": { one: "Found {count} module: {list}.", other: "Found {count} modules: {list}." },
   "welcome.skip": "Skip",
@@ -434,6 +439,16 @@ const en = {
   "screens.font": "Font on the deck",
   "screens.fontOwn": "HubDeck's own (IBM Plex Sans)",
   "screens.fontHelp": "For text on the keys and the dial. A letter the font lacks (Japanese, Chinese, Korean...) comes from another font on this computer that has it.",
+  "screens.date": "Date",
+  "screens.hours": "Hours",
+  "screens.asComputer": "As this computer",
+  "screens.dateDmy": "Day first (16.12)",
+  "screens.dateMdy": "Month first (12/16)",
+  "screens.hours24": "24 hours (16:05)",
+  "screens.hours12": "12 hours (4:05 PM)",
+  "screens.whenHelp": "For the screensaver's clock, the clock across the keys, and {date} and {time} in a label. A Clock key has its own hours.",
+  "startup.noDock": "Hide the icon in the Dock",
+  "startup.noDockHelp": "HubDeck stays in the menu bar; its window opens from there.",
   "look.fitAuto": "Auto",
   "look.fitIcon": "Like an icon",
   "look.fitFill": "Whole key",
@@ -1442,6 +1457,9 @@ const en = {
   "effects.kind.tokyorain": "Tokyo Rain",
   "effects.theme.japan-tokyo-rain": "Japan: Tokyo Rain",
   "effects.theme.japan-tokyo-rain.help": "A Tokyo street at night seen through wet glass: neon boards over the street, their light mirrored in the wet road, drops running down every key. A press lights a neon sign over that key. Your key styles stay.",
+  "effects.kind.clockwork": "Clockwork",
+  "effects.theme.clockwork": "Clockwork",
+  "effects.theme.clockwork.help": "The inside of a fine old watch, running: gilt wheels, fifteen rubies, a moon that rises. A press jumps a wheel by a tooth and the whole train follows; every 15 seconds it winds itself. With a dial module its balance swings there, behind what the dial shows.",
   "effects.kind.midnightriver": "Midnight over the river",
   "effects.theme.newyear-midnight": "New Year: Midnight over the River",
   "effects.theme.newyear-midnight.help": "New Year's Eve over an old town and a winter river: fireworks open slowly and shine in the water, a crowd watches from the snowy bank, and once a round the windows go dark for the great golden willow. A press sends up a rocket of your own from that key. Your key styles stay.",
@@ -1465,7 +1483,7 @@ const en = {
   "effects.theme.halloween-hill.help": "A violet Halloween night through the keys: a crooked manor with lit windows on its knoll, a harvest moon behind a dead tree, a graveyard with an iron fence, carved jack-o'-lanterns glowing in the ground fog, bats and a spider. A press sends a wave of candle light through the fog and a flock of bats out of the key. Your key styles stay.",
   "effects.theme.halloween-hollow.help": "A misty graveyard hollow under a low amber moon: jack-o'-lanterns with their own faces, an owl in the dead tree, a black cat, bats, will-o'-the-wisps, falling leaves and now and then a witch across the moon. A press is a gust: the candles gutter and roar back with smoke and sparks. Your key styles stay.",
   "effects.theme.neon-circuit": "Neon: cyber rig",
-  "effects.theme.neon-circuit.help": "A carbon-fibre board behind your icons with glowing circuit traces, pulses of cyan and magenta light running along them, HUD brackets at every key's corners; a press sends a power surge racing out along the traces and the key's brackets flare. Your key styles stay.",
+  "effects.theme.neon-circuit.help": "The engine hall inside a computer as big as a cathedral: three fans turning, a tank and tubes of glowing coolant, pulses of light running to the processor and three small robots on duty. A press is an overload: sparks fly, the robots jump, the surge runs along the traces and the fans spin up. Your key styles stay.",
   "effects.theme.space-orbit": "Space: in orbit",
   "effects.theme.space-orbit.help": "The Earth's curved edge across the bottom of the deck as seen from a station: the thin blue line of the air, the sun rising over the edge, city lights on the night side, an aurora wavering on the right; a press sends a scanner ping out from the key. Your key styles stay.",
   "effects.theme.music-vinyl": "Music studio: turntable",
@@ -1486,7 +1504,7 @@ const en = {
   "effects.theme.music-spectrum.help": "The spectrum of what plays behind your icons: sixteen bars from the bass to the highs in lit segments, their reflection on the floor, the wall glowing on each beat; with no music they breathe low. A press sends a wave of sound over the keys. HubDeck listens to the sound going to your speakers only while this is on; nothing is recorded. Your key styles stay.",
   "effects.theme.japan-koi": "Japan: koi pond",
   "effects.theme.poland-autumn.help": "A forest in autumn colours against the low sun seen through the keys, leaves of maple, oak and birch tumbling down and settling on your icons, mushrooms on the keys' floors; a press throws leaves out of the key and makes its mushroom bounce. Your key styles stay.",
-  "effects.theme.japan-sakura.help": "A bright day through the keys: Mount Fuji with its snow cap, the red sun behind it, cherry branches in blossom from the top corners, a torii standing in the lake and all of it mirrored in the water; petals fall and settle on your icons, a press blows them off in a gust. Your key styles stay.",
+  "effects.theme.japan-sakura.help": "A spring lake under Mount Fuji, all of it there twice in the water: the red sun, a torii, cherry branches, a boatman with a lantern. The day turns from a pink dawn through a blue noon to a glowing dusk in fifteen minutes. A press shakes petals loose, and they float on the lake for a while. Your key styles stay.",
   "effects.theme.poland-hunt.help": "Inside an old forest in the morning: pine and beech trunks through all three rows, shafts of sun through the canopy, fog drifting low, ferns and moss on the floor with ceps, bay boletes, fly agarics and chanterelles growing there; a press makes a mushroom bounce. Your key styles stay.",
   "effects.theme.japan-koi.help": "A koi pond under your icons: koi of six kinds swimming among lily pads; a press is food, they gather at that key and a ring spreads on the water. Petals drift over it. Your key styles stay.",
   "effects.react": "Answers presses",
@@ -1751,7 +1769,7 @@ const en = {
   "tour.whyMusic": "you listen in {app}",
   "tour.whyMixed": "nothing stands out",
   "tour.noModules": "Attach a module to the base first: the tour shows everything on your deck.",
-  "tour.promise": "About 5 minutes · 5 parts on your deck · nothing of yours changes",
+  "tour.promise": "About 5 minutes · part by part, on your deck · nothing of yours changes",
   "tour.make": "Make my deck",
   "tour.making": "Making your deck…",
   "tour.deckNow": "Your new deck, on your modules now",
@@ -2239,6 +2257,7 @@ const pl: Partial<Record<Key, Text>> = {
   "banner.restarted": "uruchomiony ponownie, łączę…",
   "banner.restarting": "Uruchamiam ponownie…",
   "banner.restart": "Uruchom moduł ponownie",
+  "banner.official": "Działa też oficjalna aplikacja MasterHUB. Zamknij ją, także jej ikonę przy zegarze: dwie aplikacje nie mogą naraz sterować deckiem.",
   "banner.paused": "Urządzenie jest wstrzymane: klawisze i dial pokazują własną animację i nic nie reaguje.",
   "banner.resume": "Wznów",
 
@@ -2271,6 +2290,10 @@ const pl: Partial<Record<Key, Text>> = {
   "pages.confirmDelete": "Usunąć stronę „{name}” razem z jej klawiszami?",
 
   "welcome.title": "Witaj w HubDeck",
+  "welcome.noneTitle": "Podłącz swój deck",
+  "welcome.tipCable": "Nic się nie pokazuje? Spróbuj innego portu w komputerze, bez huba USB po drodze.",
+  "welcome.tipOfficial": "Zamknij oficjalną aplikację MasterHUB, także jej ikonę przy zegarze: dwie aplikacje nie mogą naraz sterować deckiem.",
+  "welcome.tipLinux": "Na Linuksie deck potrzebuje raz uprawnienia: uruchom hubdeck cli doctor, powie, co zrobić.",
   "welcome.none": "Nie znaleziono jeszcze urządzenia. Podłącz podstawę kablem USB-C; moduły pojawią się, gdy tylko je założysz.",
   "welcome.found": {
     one: "Znaleziono {count} moduł: {list}.",
@@ -2388,6 +2411,16 @@ const pl: Partial<Record<Key, Text>> = {
   "screens.font": "Czcionka na decku",
   "screens.fontOwn": "Własna HubDecka (IBM Plex Sans)",
   "screens.fontHelp": "Dla tekstu na klawiszach i dialu. Znak, którego czcionka nie ma (japoński, chiński, koreański...), bierze się z innej czcionki na tym komputerze, która go ma.",
+  "screens.date": "Data",
+  "screens.hours": "Godziny",
+  "screens.asComputer": "Jak na tym komputerze",
+  "screens.dateDmy": "Najpierw dzień (16.12)",
+  "screens.dateMdy": "Najpierw miesiąc (12/16)",
+  "screens.hours24": "24-godzinne (16:05)",
+  "screens.hours12": "12-godzinne (4:05 PM)",
+  "screens.whenHelp": "Dla zegara wygaszacza, zegara na wszystkich klawiszach oraz {date} i {time} w podpisie. Klawisz z zegarem ma własne ustawienie godzin.",
+  "startup.noDock": "Ukryj ikonę w Docku",
+  "startup.noDockHelp": "HubDeck zostaje na pasku menu i stamtąd otwierasz jego okno.",
   "look.fitAuto": "Auto",
   "look.fitIcon": "Jak ikona",
   "look.fitFill": "Cały klawisz",
@@ -3394,6 +3427,9 @@ const pl: Partial<Record<Key, Text>> = {
   "effects.kind.tokyorain": "Tokyo Rain",
   "effects.theme.japan-tokyo-rain": "Japonia: Tokyo Rain",
   "effects.theme.japan-tokyo-rain.help": "Nocna ulica Tokio widziana przez mokrą szybę: neony nad ulicą, ich światło odbite w mokrej jezdni, krople spływające po każdym klawiszu. Wciśnięcie zapala neon nad tym klawiszem. Twoje style klawiszy zostają.",
+  "effects.kind.clockwork": "Mechanizm zegarowy",
+  "effects.theme.clockwork": "Mechanizm zegarowy",
+  "effects.theme.clockwork.help": "Wnętrze starego zegarka w ruchu: złocone koła, piętnaście rubinów i wschodzący księżyc. Naciśnięcie przeskakuje koło o ząb, a za nim idzie cały mechanizm; co 15 sekund sam się nakręca. Z modułem diala balans waha się tam, za tym, co dial pokazuje.",
   "effects.kind.midnightriver": "Północ nad rzeką",
   "effects.theme.newyear-midnight": "Sylwester: Północ nad rzeką",
   "effects.theme.newyear-midnight.help": "Sylwester nad starym miastem i zimową rzeką: fajerwerki otwierają się powoli i odbijają w wodzie, tłum patrzy z zaśnieżonego brzegu, a raz w każdej rundzie okna gasną dla wielkiej złotej wierzby. Wciśnięcie wystrzeliwuje Twoją rakietę z tego klawisza. Twoje style klawiszy zostają.",
@@ -3417,7 +3453,7 @@ const pl: Partial<Record<Key, Text>> = {
   "effects.theme.halloween-hill.help": "Fioletowa noc Halloween widziana przez klawisze: krzywy dwór z oświetlonymi oknami na pagórku, księżyc w pełni za martwym drzewem, cmentarz z żelaznym płotem, wydrążone dynie świecące w przyziemnej mgle, nietoperze i pająk. Wciśnięcie puszcza przez mgłę falę światła świec i stado nietoperzy z klawisza. Twoje style klawiszy zostają.",
   "effects.theme.halloween-hollow.help": "Zamglona dolina z cmentarzem pod nisko wiszącym bursztynowym księżycem: dynie-latarnie, każda z inną twarzą, sowa na martwym drzewie, czarny kot, nietoperze, błędne ogniki, spadające liście, a czasem czarownica na tle księżyca. Wciśnięcie to podmuch: świece przygasają i buchają z powrotem z dymem i iskrami. Twoje style klawiszy zostają.",
   "effects.theme.neon-circuit": "Neon: cyber sprzęt",
-  "effects.theme.neon-circuit.help": "Płyta z włókna węglowego za ikonami ze świecącymi ścieżkami obwodu, po których biegną impulsy cyjanu i magenty, narożniki HUD przy każdym klawiszu; wciśnięcie puszcza przepięcie po ścieżkach, a narożniki klawisza rozbłyskują. Twoje style klawiszy zostają.",
+  "effects.theme.neon-circuit.help": "Maszynownia komputera wielkiego jak katedra: trzy wentylatory, zbiornik i rurki ze świecącym chłodziwem, impulsy światła biegnące do procesora i trzy małe roboty na dyżurze. Wciśnięcie to przeciążenie: lecą iskry, roboty podskakują, fala biegnie ścieżkami, a wentylatory przyspieszają. Twoje style klawiszy zostają.",
   "effects.theme.space-orbit": "Kosmos: na orbicie",
   "effects.theme.space-orbit.help": "Zakrzywiona krawędź Ziemi u dołu decku widziana ze stacji: cienka niebieska linia atmosfery, słońce wschodzące nad krawędzią, światła miast po nocnej stronie, zorza falująca po prawej; wciśnięcie puszcza z klawisza impuls skanera. Twoje style klawiszy zostają.",
   "effects.theme.music-vinyl": "Studio muzyczne: gramofon",
@@ -3438,7 +3474,7 @@ const pl: Partial<Record<Key, Text>> = {
   "effects.theme.music-spectrum.help": "Widmo tego, co gra, za ikonami: szesnaście słupków od basu do sopranów w świecących segmentach, ich odbicie na podłodze, ściana rozbłyskuje na każde uderzenie; bez muzyki słupki oddychają nisko. Wciśnięcie puszcza falę dźwięku po klawiszach. HubDeck słucha dźwięku idącego do głośników tylko, gdy to jest włączone; nic nie jest nagrywane. Twoje style klawiszy zostają.",
   "effects.theme.japan-koi": "Japonia: staw koi",
   "effects.theme.poland-autumn.help": "Las w jesiennych kolorach pod niskie słońce widziany przez klawisze, liście klonu, dębu i brzozy spadają i osiadają na ikonach, grzyby na dnach klawiszy; wciśnięcie wyrzuca liście z klawisza, a jego grzyb podskakuje. Twoje style klawiszy zostają.",
-  "effects.theme.japan-sakura.help": "Jasny dzień widziany przez klawisze: góra Fuji w czapie śniegu, czerwone słońce za nią, kwitnące gałęzie wiśni z górnych rogów, brama torii w jeziorze i wszystko odbite w wodzie; płatki spadają i osiadają na ikonach, wciśnięcie zdmuchuje je podmuchem. Twoje style klawiszy zostają.",
+  "effects.theme.japan-sakura.help": "Wiosenne jezioro pod górą Fuji, a w wodzie wszystko drugi raz: czerwone słońce, brama torii, gałęzie wiśni, przewoźnik z lampionem. W kwadrans dzień mija od różowego świtu przez błękitne południe po żarzący się zmierzch. Wciśnięcie strąca płatki, które jeszcze chwilę pływają po jeziorze. Twoje style klawiszy zostają.",
   "effects.theme.poland-hunt.help": "Wnętrze starego lasu o poranku: pnie sosen i buków przez wszystkie trzy rzędy, smugi słońca przez korony, nisko płynąca mgła, paprocie i mech na dnie lasu, a na nim prawdziwki, podgrzybki, muchomory i kurki; wciśnięcie podrzuca grzyba. Twoje style klawiszy zostają.",
   "effects.theme.japan-koi.help": "Staw koi pod ikonami: koi sześciu odmian pływają między liśćmi lotosu; wciśnięcie to karma, zbierają się przy tym klawiszu, a po wodzie rozchodzi się krąg. Nad stawem płyną płatki. Twoje style klawiszy zostają.",
   "effects.react": "Reaguje na wciśnięcia",
@@ -3702,7 +3738,7 @@ const pl: Partial<Record<Key, Text>> = {
   "tour.whyMusic": "słuchasz w {app}",
   "tour.whyMixed": "nic się nie wyróżnia",
   "tour.noModules": "Najpierw wepnij moduł do podstawy: pokaz dzieje się na twoim decku.",
-  "tour.promise": "Około 5 minut · 5 części na twoim decku · nic twojego się nie zmienia",
+  "tour.promise": "Około 5 minut · część po części, na twoim decku · nic twojego się nie zmienia",
   "tour.make": "Zrób mój deck",
   "tour.making": "Robię twój deck…",
   "tour.deckNow": "Twój nowy deck, już na twoich modułach",
@@ -4146,6 +4182,27 @@ const ACTIONS_PL: Record<string, ActionText> = {
   "core.brightness": {
     name: "Jasność monitora",
     description: "Jasność ustawiana w samym monitorze przez DDC/CI: gałki i dial ją zmieniają, suwaki ustawiają. Działa na większości monitorów stacjonarnych, nie na ekranach laptopów.",
+    params: {
+      monitor: { label: "Monitor", options: { all: "Wszystkie monitory", "1": "Monitor 1", "2": "Monitor 2", "3": "Monitor 3" } },
+      step: { label: "Krok na ząbek (%)" },
+    },
+  },
+  "core.monitorInput": {
+    name: "Wejście monitora",
+    description: "Przełącza wejście obrazu w wybranym monitorze. Obracanie przechodzi przez listę, naciśnięcie wybiera jedno wejście albo przełącza między dwoma. Monitor musi pozwalać na zmianę wejścia przez DDC/CI (tylko Windows). Niektóre monitory przestają odpowiadać, gdy pokazują inne wejście: wtedy wróć przyciskiem na monitorze.",
+    params: {
+      monitor: { label: "Monitor", options: { "1": "Monitor 1", "2": "Monitor 2", "3": "Monitor 3" } },
+      mode: { label: "Tryb", options: { single: "Naciśnięcie wybiera wejście A", cycle: "Obracanie zmienia wejścia, naciśnięcie wybiera A", toggle: "Naciśnięcie lub obrót przełącza A / B", read: "Naciśnięcie pokazuje kod obecnego wejścia" } },
+      input: { label: "Wejście A", options: { custom: "Własny kod" } },
+      customInput: { label: "Kod wejścia", help: "Wpisz dziesiętny kod wejścia DDC/CI swojego monitora." },
+      inputB: { label: "Wejście B", options: { custom: "Własny kod" } },
+      customInputB: { label: "Kod wejścia B" },
+      cycleInputs: { label: "Wejścia po kolei", help: "Kody wejść w kolejności obracania, oddzielone przecinkami, np. 17, 15, 27. Puste: na zmianę A i B." },
+    },
+  },
+  "core.monitorVolume": {
+    name: "Głośność monitora",
+    description: "Zmienia głośność głośników w samym monitorze przez DDC/CI (tylko Windows): gałka, rolka i dial ją zmieniają, suwak ustawia. Monitor musi pozwalać na zmianę głośności przez DDC/CI.",
     params: {
       monitor: { label: "Monitor", options: { all: "Wszystkie monitory", "1": "Monitor 1", "2": "Monitor 2", "3": "Monitor 3" } },
       step: { label: "Krok na ząbek (%)" },
@@ -4635,12 +4692,7 @@ function localizeParam(actionId: string, p: ParamDef): ParamDef {
   const tr = actionTexts()?.[actionId]?.params?.[p.key];
   if (!tr) return p;
   const out = { ...p, label: tr.label ?? p.label, help: p.help && (tr.help ?? p.help) } as ParamDef;
-  if (out.type === "select" && tr.options) out.options = out.options.map(([v, l]) => {
-    const label = tr.options![v];
-    const monitorPrefix = `Monitor ${v} — `;
-    if (label && p.key === "monitor" && l.startsWith(monitorPrefix)) return [v, `${label} — ${l.slice(monitorPrefix.length)}`];
-    return [v, label ?? l];
-  });
+  if (out.type === "select" && tr.options) out.options = out.options.map(([v, l]) => [v, tr.options![v] ?? l]);
   return out;
 }
 

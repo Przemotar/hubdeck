@@ -2,7 +2,7 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { canRun, controlId, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates, THEMES } from "./engine";
+import { canRun, controlId, editor, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates, THEMES, withMonitorNames } from "./engine";
 import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
 import type { ModuleInfo } from "./deck";
@@ -286,6 +286,17 @@ describe("seasons (owner, 2026-11-27: out of season a preset folds, it does not 
   });
 });
 
+describe("the monitors' own names beside their numbers", () => {
+  const options: [string, string][] = [["all", "Wszystkie monitory"], ["1", "Monitor 1"], ["2", "Monitor 2"]];
+  it("stay numbers until the monitors answer, and where one gives no name", () => {
+    expect(withMonitorNames(options, [])).toEqual(options);
+    expect(withMonitorNames(options, [{ value: "1", label: "DELL U2723QE" }, { value: "2", label: "" }])).toEqual([["all", "Wszystkie monitory"], ["1", "Monitor 1: DELL U2723QE"], ["2", "Monitor 2"]]);
+  });
+  it("give a monitor past the listed ones its own line, in the window's language", () => {
+    expect(withMonitorNames([["1", "モニター 1"]], [{ value: "1", label: "" }, { value: "4", label: "LG" }])).toEqual([["1", "モニター 1"], ["4", "モニター 4: LG"]]);
+  });
+});
+
 describe("the lists of installed apps (#28: they ended at H)", () => {
   const apps = Array.from({ length: 400 }, (_, i) => ({ name: `${String.fromCharCode(65 + Math.floor((i * 26) / 400))} app ${i}`, target: `C:/a${i}.exe`, exe: `C:/a${i}.exe`, source: "startMenu" }));
   it("show every app, to the last letter", () => {
@@ -319,5 +330,33 @@ describe("presets a card cannot run (DirectX 12 without Vulkan)", () => {
     const gone = THEMES.map((th) => th.id).filter((id) => !ids(["midnightriver", "gingerbread"]).includes(id));
     expect(gone.sort()).toEqual(["christmas-gingerbread", "newyear-midnight"]);
     expect(ids([])).toHaveLength(THEMES.length);
+  });
+});
+
+describe("edits of what is stored (a panel left open never puts an old copy back)", () => {
+  it("makes each edit on what is stored now, one after another", async () => {
+    let stored: Record<string, number> = { keys: 2, name: 0 };
+    const wait = () => new Promise((r) => setTimeout(r, 2));
+    const edit = editor(
+      async () => (await wait(), stored),
+      async (v) => (await wait(), void (stored = v)),
+    );
+    const first = edit((v) => ({ ...v, name: 1 }));
+    const second = edit((v) => ({ ...v, edge: 5 }));
+    stored = { ...stored, keys: 12 };
+    await Promise.all([first, second]);
+    expect(stored).toEqual({ keys: 12, name: 1, edge: 5 });
+  });
+  it("goes on after one that failed", async () => {
+    let stored = 1;
+    let fail = true;
+    const edit = editor(async () => stored, async (v: number) => {
+      if (fail) throw new Error("disk full");
+      stored = v;
+    });
+    await expect(edit((v) => v + 1)).rejects.toThrow("disk full");
+    fail = false;
+    await edit((v) => v + 1);
+    expect(stored).toBe(2);
   });
 });

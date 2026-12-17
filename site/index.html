@@ -256,6 +256,7 @@
   footer .wrap { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 24px 48px; }
   footer p + p { margin-top: 8px; }
   footer nav { display: flex; flex-wrap: wrap; gap: 8px 20px; align-content: start; justify-content: flex-end; }
+  footer nav[aria-label=Guides] { grid-column: 1 / -1; order: -1; justify-content: flex-start; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
   footer a { color: var(--muted); }
   @media (max-width: 800px) { footer .wrap { grid-template-columns: 1fr; } footer nav { justify-content: flex-start; } }
 </style>
@@ -404,8 +405,11 @@
     </div>
 
     <div class="presets">
-      <h3>16 presets <span>Spectrum reacts to what plays on your speakers</span></h3>
+      <h3>19 presets <span>Spectrum reacts to what plays on your speakers</span></h3>
       <ul class="pgrid">
+        <li><img src="images/presets/clockwork.webp" alt="Clockwork preset: a brass watch movement behind the icons" loading="lazy"><span>Clockwork</span><small>With the dial</small></li>
+        <li><img src="images/presets/christmas-gingerbread.webp" alt="Gingerbread Village preset" loading="lazy"><span>Gingerbread Village</span><small>Christmas</small></li>
+        <li><img src="images/presets/newyear-midnight.webp" alt="Midnight over the River preset" loading="lazy"><span>Midnight over the River</span><small>New Year</small></li>
         <li><img src="images/presets/christmas-first-star.webp" alt="First Star Window preset across the 15 keys" loading="lazy"><span>First Star Window</span><small>Christmas</small></li>
         <li><img src="images/presets/christmas-tree.webp" alt="The Tree in the Room preset" loading="lazy"><span>The Tree in the Room</span><small>Christmas</small></li>
         <li><img src="images/presets/winter-aurora.webp" alt="Aurora over the Spruces preset" loading="lazy"><span>Aurora over the Spruces</span><small>Winter</small></li>
@@ -569,6 +573,13 @@ sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre>
       <p><b style="color:var(--muted)">HubDeck is an independent project. It is not affiliated with, made, endorsed or supported by Cooler Master.</b> "Cooler Master" and "MasterHUB" are trademarks of their owner and are used here only to name the hardware HubDeck works with.</p>
       <p>Made by Przemek Tarkowski · <a href="mailto:przemotar+hubdeck@gmail.com">przemotar+hubdeck@gmail.com</a> · MIT or Apache-2.0</p>
     </div>
+    <nav aria-label="Guides">
+      <a href="masterhub-software/">A free alternative to the MasterHUB software</a>
+      <a href="masterhub-mac/">MasterHUB on a Mac</a>
+      <a href="masterhub-linux/">MasterHUB on Linux</a>
+      <a href="stream-deck-plugins-masterhub/">Stream Deck plugins on the MasterHUB</a>
+      <a href="masterhub-troubleshooting/">When the MasterHUB does not work</a>
+    </nav>
     <nav aria-label="Footer">
       <a href="https://github.com/Przemotar/hubdeck">GitHub</a>
       <a href="https://github.com/Przemotar/hubdeck/releases">Releases</a>
