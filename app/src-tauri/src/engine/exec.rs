@@ -597,6 +597,24 @@ impl Executor {
                 out.feedback = Some(Feedback { value: Some(value / 100.0), caption: "Brightness".into() });
             }
 
+            #[cfg(windows)]
+            ("core.monitorInput", InputEvent::Press(true) | InputEvent::Turn(_)) => super::monitor_input::run(p, input)?,
+
+            #[cfg(windows)]
+            ("core.monitorVolume", InputEvent::Turn(_) | InputEvent::Slide(_)) => {
+                use super::monitor_volume;
+
+                let which = brightness::Which::from_param(param_str(p, "monitor"));
+                let value = match input {
+                    InputEvent::Turn(d) => monitor_volume::get(which)? + param_f64(p, "step", 5.0) as f32 * d as f32,
+                    InputEvent::Slide(v) => v as f32,
+                    InputEvent::Press(_) => unreachable!("matched above"),
+                };
+                let value = value.clamp(0.0, 100.0);
+                monitor_volume::set(which, value);
+                out.feedback = Some(Feedback { value: Some(value / 100.0), caption: "Monitor volume".into() });
+            }
+
             ("obs.scene", InputEvent::Press(true)) => obs::request(obs::Request::Scene(param_str(p, "scene").trim().to_string())),
             ("obs.record", InputEvent::Press(true)) => obs::request(obs::Request::ToggleRecord),
             ("obs.stream", InputEvent::Press(true)) => obs::request(obs::Request::ToggleStream),
