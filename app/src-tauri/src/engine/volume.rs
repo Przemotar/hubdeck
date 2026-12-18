@@ -794,6 +794,93 @@ mod platform {
         streams("sink-inputs").into_iter().find(|s| s.names.iter().any(|n| same_app(n, app))).ok_or_else(|| format!("{app} {}", super::SILENT))
     }
 
+    /// The levels HubDeck has set per app. Some players (Spotify) put their own stream back to 100 % at
+    /// every new track; the watcher below puts it back to the level set here.
+    static HELD: std::sync::Mutex<Vec<(String, f32)>> = std::sync::Mutex::new(Vec::new());
+    static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn hold(app: &str, level: f32) {
+        {
+            let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+            held.retain(|(a, _)| norm(a) != norm(app));
+            // Full volume is the player's own default: nothing to keep.
+            if level < 0.99 {
+                held.push((app.to_string(), level));
+            }
+        }
+        if !WATCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            std::thread::spawn(watch_streams);
+        }
+    }
+
+    /// Finds the streams of the held apps and sets back those that jumped to 100 %. Remembers each held
+    /// stream's index, so a later change is answered at once, without listing the streams. The level
+    /// HubDeck set stays until a key, knob or fader sets another (or 100 %), whatever a mixer says.
+    fn restore_held(known: &mut std::collections::HashMap<String, (String, std::time::Instant)>) {
+        let held = HELD.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        known.clear();
+        if held.is_empty() {
+            return;
+        }
+        for s in streams("sink-inputs") {
+            let Some((app, want)) = held.iter().find(|(a, _)| s.names.iter().any(|n| same_app(n, a))) else { continue };
+            let mut at = std::time::Instant::now() - std::time::Duration::from_secs(1);
+            if s.level.is_some_and(|l| l >= 0.99) && set_stream(&s.index, *want) {
+                at = std::time::Instant::now();
+                log::info!("{app} went back to 100 %: set to {}% again", (want * 100.0).round() as u32);
+            }
+            known.insert(s.index, (app.clone(), at));
+        }
+    }
+
+    fn set_stream(index: &str, level: f32) -> bool {
+        pactl(&["set-sink-input-volume", index, &format!("{}%", (level * 100.0).round() as u32)]).is_ok()
+    }
+
+    /// Follows the sound server's events. A change on a stream already held is answered at once with
+    /// the held level (the player's reset to 100 % is heard for as short a time as possible); a new
+    /// or unknown stream is looked up first. Our own change events are skipped for a moment.
+    fn watch_streams() {
+        use std::collections::HashMap;
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        let mut known: HashMap<String, (String, Instant)> = HashMap::new();
+        loop {
+            let child = Command::new("pactl").env("LC_ALL", "C").arg("subscribe").stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+            if let Ok(mut child) = child {
+                if let Some(out) = child.stdout.take() {
+                    for line in BufReader::new(out).lines().map_while(Result::ok) {
+                        if !line.contains("sink-input") {
+                            continue;
+                        }
+                        let index = line.rsplit('#').next().unwrap_or("").trim().to_string();
+                        if line.contains("'remove'") {
+                            known.remove(&index);
+                        } else if line.contains("'change'") && known.contains_key(&index) {
+                            let (app, last) = known[&index].clone();
+                            if last.elapsed() > Duration::from_millis(150) {
+                                // The level is read now: HubDeck may have set another since.
+                                let want = HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(a, _)| a == &app).map(|(_, l)| *l);
+                                match want {
+                                    Some(want) if set_stream(&index, want) => {
+                                        known.insert(index, (app, Instant::now()));
+                                    }
+                                    Some(_) => {}
+                                    None => restore_held(&mut known),
+                                }
+                            }
+                        } else if line.contains("'new'") || line.contains("'change'") {
+                            restore_held(&mut known);
+                        }
+                    }
+                }
+                let _ = child.wait();
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    }
+
     pub fn init_thread() {}
 
     /// The programs recording from the microphone now (`application.name` of each source output).
@@ -838,7 +925,11 @@ mod platform {
             Target::Mic => pactl(&["set-source-volume", "@DEFAULT_SOURCE@", &value]).map(|_| ()),
             Target::App(app) => {
                 let s = stream_for(app)?;
-                pactl(&["set-sink-input-volume", &s.index, &value]).map(|_| ())
+                let done = pactl(&["set-sink-input-volume", &s.index, &value]).map(|_| ());
+                if done.is_ok() {
+                    hold(app, level.clamp(0.0, 1.0));
+                }
+                done
             }
             Target::Others(mapped) => {
                 for s in streams("sink-inputs").into_iter().filter(|s| !s.names.iter().any(|n| mapped.iter().any(|m| same_app(n, m)))) {
