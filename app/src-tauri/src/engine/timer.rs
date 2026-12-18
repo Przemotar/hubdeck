@@ -372,7 +372,52 @@ pub fn ring() {
         {
             let _ = std::process::Command::new("afplay").arg("/System/Library/Sounds/Glass.aiff").status();
         }
+        #[cfg(target_os = "linux")]
+        {
+            // The sound module plays it (rodio: ALSA, PipeWire or PulseAudio, whatever the desktop has).
+            // The file lives in the user's own runtime folder, which no other user can write to.
+            let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+            let file = dir.join("hubdeck-timer-alarm.wav");
+            if !file.exists() {
+                let _ = std::fs::write(&file, alarm_wav());
+            }
+            super::sound::send(super::sound::Cmd::Play { file: file.to_string_lossy().into_owned(), volume: 0.8, device: String::new(), mode: super::sound::Mode::Restart });
+        }
     });
+}
+
+/// Three short beeps (880 Hz, 16-bit mono WAV), each faded in and out so that it does not click.
+#[cfg(target_os = "linux")]
+fn alarm_wav() -> Vec<u8> {
+    const RATE: u32 = 44_100;
+    let (beep, gap) = ((RATE as f32 * 0.18) as usize, (RATE as f32 * 0.12) as usize);
+    let mut samples: Vec<i16> = Vec::new();
+    for _ in 0..3 {
+        for n in 0..beep {
+            let fade = (n.min(beep - n) as f32 / (RATE as f32 * 0.01)).min(1.0);
+            let wave = (2.0 * std::f32::consts::PI * 880.0 * n as f32 / RATE as f32).sin();
+            samples.push((wave * fade * 0.5 * i16::MAX as f32) as i16);
+        }
+        samples.extend(std::iter::repeat_n(0, gap));
+    }
+    let data = (samples.len() * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&RATE.to_le_bytes());
+    wav.extend_from_slice(&(RATE * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data.to_le_bytes());
+    for sample in samples {
+        wav.extend_from_slice(&sample.to_le_bytes());
+    }
+    wav
 }
 
 #[cfg(test)]
