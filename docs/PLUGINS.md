@@ -117,7 +117,9 @@ What the API sets stays until it is changed again or HubDeck restarts.
 
 ### Running an action
 
-A plugin or a script can do what a control does without a press, for example from another deck:
+Once the user has switched on **Let other programs run your controls and actions** in Settings >
+Plugins (it is off until then), a plugin or a script can do what a control does without a press,
+for example from another deck:
 
 ```json
 { "event": "run", "control": "keys.3" }
@@ -149,6 +151,10 @@ A run is not a touch: it wakes no screen, ends no screensaver, counts no press, 
 not hear it as `input`. A message HubDeck cannot run is answered with `error`; what the action then
 does, or why it failed, shows in HubDeck as for a press.
 
+While the switch is off, every `run` is answered with `error` (over HTTP `403`) that names it, and
+nothing runs; switching it on or off takes effect at once. The state (`getState`, `GET /api/state`)
+tells which: `apiRun` is `true` or `false`, and a HubDeck whose state has no `apiRun` has no `run`.
+
 ### Over HTTP
 
 The same messages work as plain HTTP requests, handy for scripts and hooks. The port is in
@@ -166,5 +172,6 @@ curl "http://127.0.0.1:$PORT/api/state" -H "Authorization: Bearer $TOKEN"
 ```
 
 `POST` answers `202` once HubDeck has the message; `POST /api/run` checks it first and answers
-`200`, or `400` (a wrong message) or `404` (no such profile, binding or action) with `{"error": ...}`.
+`200`, or `400` (a wrong message), `403` (`run` is switched off) or `404` (no such profile, binding
+or action) with `{"error": ...}`.
 `GET /api/state` answers with the state (profiles, active profile, page, app in front, game mode).

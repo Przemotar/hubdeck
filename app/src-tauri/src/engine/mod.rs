@@ -470,6 +470,9 @@ pub struct EngineState {
     pub call_switch: bool,
     /// Profiles make themselves for apps with a preset and for games.
     pub auto_profiles: bool,
+    /// Plugins and API clients may send `run` (Settings > Plugins); also how a client tells a
+    /// HubDeck with `run` switched off from one without it (`GET /api/state`, `getState`).
+    pub api_run: bool,
     /// The draft shown on the deck for a try (`Engine::try_profile`).
     pub trying: Option<String>,
     /// A draft that was on the deck for a try when HubDeck stopped (the window offers it back).
@@ -675,6 +678,7 @@ impl Shared {
             in_call: self.call_hold,
             call_switch: self.store.settings.call_switch,
             auto_profiles: self.store.settings.auto_profiles,
+            api_run: self.store.settings.api_run,
             ringing: self.ringing.clone(),
         }
     }

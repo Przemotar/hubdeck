@@ -1353,6 +1353,19 @@ pub fn call_switch_set(engine: State<'_, Engine>, on: bool) -> Res<()> {
     Ok(())
 }
 
+/// Settings > Plugins: plugins and other programs may run controls and actions (`run`, `run.rs`).
+/// The next `run` follows it: no restart.
+#[tauri::command]
+pub fn api_run_set(engine: State<'_, Engine>, on: bool) -> Res<()> {
+    {
+        let mut s = engine.lock();
+        s.store.settings.api_run = on;
+        s.store.save_settings().map_err(io)?;
+    }
+    engine.changed();
+    Ok(())
+}
+
 /// The window's language, for the words the deck shows (`en` or `pl`).
 #[tauri::command]
 pub fn language_set(engine: State<'_, Engine>, language: String) -> Res<()> {

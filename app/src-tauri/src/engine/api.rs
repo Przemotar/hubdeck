@@ -195,7 +195,8 @@ pub fn handle(app: &AppHandle, method: &str, path: &str, body: &str) -> Option<(
         ("POST", ["preview"]) => engine().and_then(|e| preview(&e, &body_json(body)?)),
         ("POST", ["notify"]) => engine().and_then(|e| notify(&e, &body_json(body)?)),
         ("POST", ["status"]) => engine().and_then(|e| status(&e, &body_json(body)?)),
-        // run a stored binding or an action: checked here, so a wrong one answers 400 or 404
+        // run a stored binding or an action: checked here, so a wrong one answers 400 or 404 (403
+        // while `run` is switched off)
         ("POST", ["run"]) => engine().and_then(|e| run(&e, &body_json(body)?)),
         ("POST", ["ask"]) => engine().and_then(|e| ask(&e, &body_json(body)?)),
         ("GET", ["ask", id]) => engine().and_then(|e| ask_answer(&e, id)),
