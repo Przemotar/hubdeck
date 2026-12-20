@@ -172,7 +172,7 @@ mod platform {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
-        AudioSessionStateActive, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture, eConsole, eRender,
+        AudioSessionStateActive, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture, eConsole, eRender,
     };
     use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
@@ -298,32 +298,75 @@ mod platform {
     /// or for `Others` every app's but the listed ones (and HubDeck's own).
     fn sessions_of(target: &Target) -> Result<Vec<ISimpleAudioVolume>, String> {
         match target {
-            Target::App(app) => sessions(app, &|exe| same_app(exe, app)),
+            Target::App(app) => sessions(app, &|exe| same_app(exe, app), true),
             Target::Others(skip) => {
-                let all = sessions("", &|exe| !exe.to_lowercase().starts_with("hubdeck") && !skip.iter().any(|s| same_app(exe, s)));
+                let all = sessions("", &|exe| !exe.to_lowercase().starts_with("hubdeck") && !skip.iter().any(|s| same_app(exe, s)), false);
                 all.map_err(|_| "no other app is playing sound right now".to_string())
             }
             _ => Err("not an app target".into()),
         }
     }
 
-    fn sessions(app: &str, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<ISimpleAudioVolume>, String> {
-        // SAFETY: see device().
+    /// App volumes are independent of the default output: virtual mixers (e.g. Sonar)
+    /// and Windows' per-app routing can place a session on another active render endpoint.
+    /// Keep the default-only scope for Others to avoid adjusting mixer/bridge streams
+    /// on unrelated devices.
+    fn sessions(app: &str, wanted: &dyn Fn(&str) -> bool, all_outputs: bool) -> Result<Vec<ISimpleAudioVolume>, String> {
+        // SAFETY: COM calls on an initialised thread; results are checked.
         unsafe {
-            let manager: IAudioSessionManager2 = device()?.Activate(CLSCTX_ALL, None).map_err(err)?;
-            let list = manager.GetSessionEnumerator().map_err(err)?;
+            let devices = if all_outputs {
+                let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(err)?;
+                let endpoints = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).map_err(err)?;
+                (0..endpoints.GetCount().map_err(err)?).filter_map(|i| endpoints.Item(i).ok()).collect::<Vec<_>>()
+            } else {
+                vec![device()?]
+            };
+
             let mut out = Vec::new();
-            for i in 0..list.GetCount().map_err(err)? {
-                let Ok(control) = list.GetSession(i) else { continue };
-                let Ok(control2) = control.cast::<IAudioSessionControl2>() else { continue };
-                let Ok(pid) = control2.GetProcessId() else { continue };
-                if process_name(pid).is_some_and(|exe| wanted(&exe))
-                    && let Ok(simple) = control.cast::<ISimpleAudioVolume>()
-                {
-                    out.push(simple);
+            let mut inactive = Vec::new();
+            let mut scanned = false;
+            let mut first_error = None;
+            for device in devices {
+                // One unavailable endpoint should not prevent us from finding an app
+                // on another output (for example, after a headset disconnects).
+                let query = (|| {
+                    let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+                    let list = manager.GetSessionEnumerator()?;
+                    let count = list.GetCount()?;
+                    Ok::<_, windows::core::Error>((list, count))
+                })();
+                let (list, count) = match query {
+                    Ok(result) => result,
+                    Err(e) => {
+                        first_error.get_or_insert_with(|| err(e));
+                        continue;
+                    }
+                };
+                scanned = true;
+                for i in 0..count {
+                    let Ok(control) = list.GetSession(i) else { continue };
+                    let Ok(control2) = control.cast::<IAudioSessionControl2>() else { continue };
+                    let Ok(pid) = control2.GetProcessId() else { continue };
+                    if process_name(pid).is_some_and(|exe| wanted(&exe))
+                        && let Ok(simple) = control.cast::<ISimpleAudioVolume>()
+                    {
+                        // Prefer live sessions over stale sessions left behind by a
+                        // routing change. Fall back to inactive ones when playback is paused.
+                        if all_outputs && control.GetState().ok() != Some(AudioSessionStateActive) {
+                            inactive.push(simple);
+                        } else {
+                            out.push(simple);
+                        }
+                    }
                 }
             }
             if out.is_empty() {
+                out = inactive;
+            }
+            if out.is_empty() {
+                if !scanned && let Some(error) = first_error {
+                    return Err(error);
+                }
                 return Err(format!("{app} {}", super::SILENT));
             }
             Ok(out)
