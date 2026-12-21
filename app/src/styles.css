@@ -5890,11 +5890,31 @@ button.lib-foot:focus-visible span {
   text-align: center;
   max-width: 46ch;
 }
+/* each keys module as a panel of 5 x 3 as on the deck; a second one beside it when there is room, else under it */
+.studio-panels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px 22px;
+  max-width: 100%;
+}
+.studio-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
 .studio-keys {
   display: grid;
   grid-template-columns: repeat(5, 48px);
   gap: 8px;
   justify-content: center;
+}
+.studio-slot {
+  width: 48px;
+  height: 48px;
+  border-radius: 9px;
+  border: 1px dashed var(--ln2);
 }
 .studio-chip {
   width: 48px;

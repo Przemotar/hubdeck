@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, controlId, inTauri, inWindow, usePreview, type Binding, type EngineView, type Look } from "../engine";
-import { withLook } from "../editing";
+import { api, inTauri, inWindow, usePreview, type Binding, type EngineView, type Look } from "../engine";
+import { keyPanels, withLook } from "../editing";
 import { save as saveDialog } from "../confirm";
 import { looksLike, templateOf } from "../lookTemplates";
 import { t } from "../i18n";
@@ -76,7 +76,7 @@ function KeyChip({ look, on, current, name, onToggle }: { look: Look; on: boolea
  * work in): the icon library on the left, the key big and live in the middle (drag the icon or
  * the label), the look's tabs on the right, and the page's other keys to change together.
  */
-export function KeyStudio({ view, control, onClose }: { view: EngineView; control: string; onClose: () => void }) {
+export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineView; control: string; keysCount: number; onClose: () => void }) {
   const profile = view.profile;
   const page = view.state?.page ?? null;
   const start = profile?.controls[control];
@@ -217,12 +217,11 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
   };
   const moved = !!(look.iconDx || look.iconDy || look.labelDx || look.labelDy);
 
-  // the page's keys that do something: tick them to change them together
-  const keys = profile
-    ? Array.from({ length: 15 }, (_, i) => controlId("keys", i, page))
-        .filter((id) => profile.controls[id])
-        .map((id) => ({ id, n: Number(id.split(".").pop()) + 1, look: profile.controls[id].look ?? {} }))
-    : [];
+  // the page's keys that do something: tick them to change them together; each keys module as a
+  // panel of 5 x 3 in its own order, a key that does nothing keeping its place empty
+  const panels = profile ? keyPanels(profile.controls, page, keysCount) : [];
+  const keyOf = (id: string) => (profile?.controls[id] ? { id, n: Number(id.split(".").pop()) + 1, look: profile.controls[id].look ?? {} } : null);
+  const keys = panels.flat().filter((id) => profile?.controls[id]);
   const number = Number(control.split(".").pop()) + 1;
 
   if (!start) {
@@ -307,21 +306,36 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
           <p className="help">{t("studio.dragHelp")}</p>
           {keys.length > 1 && (
             <>
-              <div className="studio-keys" role="group" aria-label={t("studio.together")}>
-                {keys.map((k) => (
-                  <KeyChip
-                    key={k.id}
-                    look={k.id === control ? look : k.look}
-                    current={k.id === control}
-                    on={k.id === control || also.has(k.id)}
-                    name={`${k.n}. ${k.look.label?.trim() || ""}`}
-                    onToggle={() => {
-                      const next = new Set(also);
-                      if (next.has(k.id)) next.delete(k.id);
-                      else next.add(k.id);
-                      setAlso(next);
-                    }}
-                  />
+              <div className="studio-panels" role="group" aria-label={t("studio.together")}>
+                {panels.map((ids, p) => (
+                  <div key={p} className="studio-panel" role={panels.length > 1 ? "group" : undefined} aria-label={panels.length > 1 ? t("studio.panel", { from: p * 15 + 1, to: p * 15 + 15 }) : undefined}>
+                    {panels.length > 1 && (
+                      <span className="label" aria-hidden="true">
+                        {t("studio.panel", { from: p * 15 + 1, to: p * 15 + 15 })}
+                      </span>
+                    )}
+                    <div className="studio-keys">
+                      {ids.map((id) => {
+                        const k = keyOf(id);
+                        if (!k) return <span key={id} className="studio-slot" aria-hidden="true" />;
+                        return (
+                          <KeyChip
+                            key={k.id}
+                            look={k.id === control ? look : k.look}
+                            current={k.id === control}
+                            on={k.id === control || also.has(k.id)}
+                            name={`${k.n}. ${k.look.label?.trim() || ""}`}
+                            onToggle={() => {
+                              const next = new Set(also);
+                              if (next.has(k.id)) next.delete(k.id);
+                              else next.add(k.id);
+                              setAlso(next);
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
                 ))}
               </div>
               <p className="help">{t("studio.togetherHelp", { count: also.size })}</p>

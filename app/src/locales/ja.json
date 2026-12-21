@@ -1200,6 +1200,7 @@
 "studio.resetPlace": "元の位置へ",
 "studio.together": "一緒に変えるキー",
 "studio.togetherHelp": "ほかのキーを {count} 個チェック: 同じ見た目になります。ラベル、アイコン、画像はそのままです。",
+"studio.panel": "キー {from}-{to}",
 "designer.motion": "動き",
 "designer.motion.pulse": "パルス",
 "designer.motion.shine": "光沢",

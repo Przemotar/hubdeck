@@ -332,7 +332,7 @@ export default function App() {
         </main>
       ) : studio ? (
         <main className="workspace">
-          <KeyStudio view={view} control={studio} onClose={() => setStudio(null)} />
+          <KeyStudio view={view} control={studio} keysCount={Math.max(15, ...live.deck.modules.filter((m) => m.kind === "keys").map((m) => (m.first ?? 0) + 15))} onClose={() => setStudio(null)} />
         </main>
       ) : livingOpen && !calibrating && !arranging ? (
         // the Deck look view over the whole window (owner, 2026-10-28)
