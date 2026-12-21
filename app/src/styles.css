@@ -5905,19 +5905,35 @@ button.lib-foot:focus-visible span {
   text-align: center;
   max-width: 46ch;
 }
-/* each keys module as a panel of 5 x 3 as on the deck; a second one beside it when there is room, else under it */
+/* each keys module as a panel of 5 x 3 as on the deck; a second one beside it, its keys a little
+   smaller when the stage is narrow, and under it only when they would get too small: two panels
+   under each other made the stage taller than the default window (1280 x 820), and in WebKitGTK a
+   pane that scrolls draws frame after frame while its overlay scrollbar shows: when the editor
+   opens and whenever the pointer moves over it */
 .studio-panels {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 14px 22px;
-  max-width: 100%;
+  width: 100%;
 }
 .studio-panel {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  flex: 1 1 200px;
+  max-width: 272px;
+  min-width: 0;
+}
+.studio-panel .studio-keys {
+  width: 100%;
+  grid-template-columns: repeat(5, minmax(0, 48px));
+}
+.studio-panel .studio-chip {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
 }
 .studio-keys {
   display: grid;
@@ -5926,8 +5942,8 @@ button.lib-foot:focus-visible span {
   justify-content: center;
 }
 .studio-slot {
-  width: 48px;
-  height: 48px;
+  width: 100%;
+  aspect-ratio: 1;
   border-radius: 9px;
   border: 1px dashed var(--ln2);
 }
