@@ -14,35 +14,63 @@ fn mask(serial: &str) -> String {
     format!("...{}", serial.chars().skip(n.saturating_sub(4)).collect::<String>())
 }
 
+/// Every serial number in a line shortened, wherever it stands: "connected keys MHKD15AA431251603100 (...)", "leds
+/// base:MHBS01AA461251602661: ..." (the second kind got into reports whole until 2026-12-21).
+fn without_serials(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for part in line.split_inclusive(|c: char| !c.is_ascii_alphanumeric()) {
+        let word = part.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        if word.len() >= 16 && word.starts_with("MH") {
+            out.push_str(&mask(word));
+            out.push_str(&part[word.len()..]);
+        } else {
+            out.push_str(part);
+        }
+    }
+    out
+}
+
 /// Log lines worth sharing: drops what could be private.
 pub fn scrub(line: &str) -> Option<String> {
     if line.contains("now playing:") {
         return None;
     }
-    // serial numbers in hub lines: "connected keys MHKD15AA431251603100 (...)"; web addresses
-    // (they can carry keys and name the user's machines); a word after "Bearer"; the home folder
-    let home = dirs_home();
+    // serial numbers; web addresses (they can carry keys and name the user's machines); a word after "Bearer";
+    // the home folder
+    // (before the line is cut into words: an account's name can have a space in it, and a crash report carried one,
+    // 2026-12-21)
+    let line = without_serials(&without_home(line, dirs_home().as_deref()));
     let mut bearer = false;
     let words: Vec<String> = line
         .split(' ')
         .map(|w| {
             let out = if bearer {
                 "(hidden)".to_string()
-            } else if w.len() >= 16 && w.starts_with("MH") && w.chars().all(|c| c.is_ascii_alphanumeric()) {
-                mask(w)
             } else if let Some(i) = w.find("://") {
                 format!("{}://(address)", w[..i].trim_start_matches(|c: char| !c.is_ascii_alphanumeric()))
             } else {
-                match &home {
-                    Some(h) if w.contains(h.as_str()) => w.replace(h.as_str(), "~"),
-                    _ => w.to_string(),
-                }
+                w.to_string()
             };
             bearer = w.eq_ignore_ascii_case("bearer");
             out
         })
         .collect();
     Some(words.join(" "))
+}
+
+/// The home folder as `~`, however it is written: `C:\Users\Me`, `C:/Users/Me`, `C:\\Users\\Me` (a path in quotes
+/// is logged so), in any case on Windows.
+fn without_home(line: &str, home: Option<&str>) -> String {
+    let Some(home) = home else { return line.to_string() };
+    let mut out = line.to_string();
+    for way in [home.replace('\\', "\\\\"), home.to_string(), home.replace('\\', "/")] {
+        // lower case only where it keeps every sign's place, so the found place is the same in both
+        let same = |s: &str| if cfg!(windows) { s.to_ascii_lowercase() } else { s.to_string() };
+        while let Some(i) = same(&out).find(&same(&way)) {
+            out.replace_range(i..i + way.len(), "~");
+        }
+    }
+    out
 }
 
 fn dirs_home() -> Option<String> {
@@ -127,6 +155,26 @@ pub fn write(dir: &Path, log_file: &Path, version: &str, deck: &DeckSnapshot, he
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_home_folder_goes_even_with_a_space_in_the_name() {
+        let home = Some("C:\\Users\\ANNA B");
+        assert_eq!(without_home("autostart: on (C:\\Users\\ANNA B\\AppData\\hubdeck.exe)", home), "autostart: on (~\\AppData\\hubdeck.exe)");
+        assert_eq!(without_home("open C:/Users/ANNA B/x and C:/Users/ANNA B/y", home), "open ~/x and ~/y");
+        assert_eq!(without_home("open \"C:\\\\Users\\\\ANNA B\\\\x\"", home), "open \"~\\\\x\"");
+        #[cfg(windows)]
+        assert_eq!(without_home("c:\\users\\anna b\\x", home), "~\\x");
+        assert_eq!(without_home("ż nothing here", home), "ż nothing here");
+        assert_eq!(without_home("as it is", None), "as it is");
+    }
+
+    #[test]
+    fn a_serial_number_goes_wherever_it_stands() {
+        assert_eq!(scrub("leds base:MHBS01AA461251602661: HID error").unwrap(), "leds base:...2661: HID error");
+        assert_eq!(scrub("dial pictures dial:MHDD01AA221251601891: write failed").unwrap(), "dial pictures dial:...1891: write failed");
+        assert_eq!(scrub("connected keys MHKD15AA431251603100").unwrap(), "connected keys ...3100");
+        assert_eq!(scrub("base:VIRTUAL0 ż MHz").unwrap(), "base:VIRTUAL0 ż MHz");
+    }
 
     #[test]
     fn diagnostics_hide_addresses_keys_and_paths() {

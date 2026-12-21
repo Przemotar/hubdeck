@@ -918,6 +918,42 @@ pub fn desktop_config_path() -> Option<PathBuf> {
     return std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/Claude/claude_desktop_config.json"));
 }
 
+/// Every configuration file Claude Desktop may read, the ordinary one first. On Windows the version
+/// from claude.ai is a packaged app (MSIX): once it has written its own copy under `Packages`, it reads
+/// only that one (#37); until then it sees the ordinary file, so a copy is never made for it.
+pub fn desktop_config_paths() -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = desktop_config_path().into_iter().collect();
+    if cfg!(windows)
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
+    {
+        paths.extend(packaged_configs(Path::new(&local)));
+    }
+    paths
+}
+
+/// The packaged Claude Desktop's own copies of its configuration, those that exist.
+fn packaged_configs(local: &Path) -> Vec<PathBuf> {
+    let packages = std::fs::read_dir(local.join("Packages")).into_iter().flatten().flatten();
+    let mut found: Vec<PathBuf> = packages
+        .filter(|p| p.file_name().to_string_lossy().starts_with("Claude_"))
+        .map(|p| p.path().join("LocalCache").join("Roaming").join("Claude").join("claude_desktop_config.json"))
+        .filter(|p| p.is_file())
+        .collect();
+    found.sort();
+    found
+}
+
+/// Whether Claude Desktop starts HubDeck: its own copies decide when there are any (`paths` as
+/// [`desktop_config_paths`] gives them).
+fn desktop_connected(paths: &[PathBuf]) -> bool {
+    let read = |p: &PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).is_some_and(|c| has_server(&c));
+    match paths {
+        [] => false,
+        [ordinary] => read(ordinary),
+        [_, own @ ..] => own.iter().all(read),
+    }
+}
+
 /// The configuration with HubDeck's server added (or updated); everything else kept as it is.
 pub fn with_server(mut config: Value, exe: &str) -> Value {
     if !config.is_object() {
@@ -1003,7 +1039,7 @@ pub struct McpInfo {
 pub async fn mcp_info() -> Result<McpInfo, String> {
     let exe = exe()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let desktop = desktop_config_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok()).is_some_and(|c| has_server(&c));
+        let desktop = desktop_connected(&desktop_config_paths());
         McpInfo { desktop, code_cli: find_claude_cli().is_some(), code_command: code_command(&exe), deck_command: deck_command(&exe), snippet: snippet(&exe), exe }
     })
     .await
@@ -1013,8 +1049,16 @@ pub async fn mcp_info() -> Result<McpInfo, String> {
 /// Add HubDeck to Claude Desktop (the user restarts Claude Desktop); returns the backup's path.
 #[tauri::command]
 pub fn mcp_connect_desktop() -> Result<Option<String>, String> {
-    let path = desktop_config_path().ok_or("no folder for Claude Desktop's settings")?;
-    Ok(connect_desktop_at(&path, &exe()?)?.map(|b| b.display().to_string()))
+    let (paths, exe) = (desktop_config_paths(), exe()?);
+    if paths.is_empty() {
+        return Err("no folder for Claude Desktop's settings".into());
+    }
+    // the file Claude Desktop reads is the last one: its backup is the one to name
+    let mut backup = None;
+    for path in &paths {
+        backup = connect_desktop_at(path, &exe)?;
+    }
+    Ok(backup.map(|b| b.display().to_string()))
 }
 
 /// Add HubDeck to Claude Code with its command line (`claude mcp add --scope user`); an older
@@ -1429,6 +1473,30 @@ mod tests {
         assert!(gone.contains("not running"), "{gone}");
         std::fs::remove_dir_all(&dir).ok();
         assert!(Http { dir }.call("GET", "/api/profiles", None).unwrap_err().contains("not running"), "no token file");
+    }
+
+    #[test]
+    fn a_packaged_claude_desktop_is_connected_in_its_own_copy() {
+        let dir = std::env::temp_dir().join(format!("hubdeck-claude-msix-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let ordinary = dir.join("Roaming").join("Claude").join("claude_desktop_config.json");
+        let package = dir.join("Packages").join("Claude_abc").join("LocalCache").join("Roaming").join("Claude");
+        std::fs::create_dir_all(dir.join("Packages").join("Other_abc")).unwrap();
+        std::fs::create_dir_all(&package).unwrap();
+        // no copy of its own yet: it reads the ordinary file, and no copy is made
+        assert_eq!(packaged_configs(&dir), Vec::<PathBuf>::new());
+        connect_desktop_at(&ordinary, "h.exe").unwrap();
+        assert!(desktop_connected(std::slice::from_ref(&ordinary)));
+        // its own copy decides: the ordinary file alone is not connected (#37)
+        let own = package.join("claude_desktop_config.json");
+        std::fs::write(&own, r#"{"preferences": {"x": 1}}"#).unwrap();
+        assert_eq!(packaged_configs(&dir), std::slice::from_ref(&own));
+        assert!(!desktop_connected(&[ordinary.clone(), own.clone()]));
+        connect_desktop_at(&own, "h.exe").unwrap();
+        assert!(desktop_connected(&[ordinary, own.clone()]));
+        assert!(std::fs::read_to_string(&own).unwrap().contains("preferences"), "its settings stay");
+        assert!(!desktop_connected(&[]));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

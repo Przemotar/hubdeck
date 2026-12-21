@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.9
+
+- **HubDeck no longer ends again and again on a computer whose graphics driver fails on a scene** (seen with an Intel card, about
+  10 seconds after every start). It remembers what the driver failed on and leaves it out, and on Intel cards under Windows
+  scenes are prepared when you pick them, not in advance.
+- **The volume of one app works on every sound output**, not only the default one, for example with SteelSeries Sonar
+  (wesburch, #41).
+- **A Mac should take the deck back by itself after sleep** (sotomskir, #35).
+- **Connect Claude Desktop works with the version from claude.ai on Windows**, and its badge tells the truth (#37).
+- **Other programs and plugins can run your controls and actions**, if you switch it on in Settings > Plugins (CatJak, #40).
+- **Linux**: an app keeps the volume you set when its player starts a new track (sniperdev, #38), and a timer rings
+  (sniperdev, #39).
+- **Reports for a bug or a crash** leave out the account's name when it has a space in it, and serial numbers wherever they
+  stand; a module that is pulled off no longer fills the log.
+
 ## 0.2.8
 
 - **Help improve HubDeck, only if you say yes.** After a few days HubDeck asks once whether it may send a weekly

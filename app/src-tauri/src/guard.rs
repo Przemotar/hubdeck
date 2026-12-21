@@ -47,6 +47,7 @@ pub fn spawn(data_dir: &Path, log_dir: &Path) {
 
 /// HubDeck ends on purpose (Quit, an update): the guard goes away without touching anything.
 pub fn leaving() {
+    crate::engine::gpu_guard::stop();
     if let Some(mut pipe) = PIPE.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = pipe.write_all(BYE).and_then(|_| pipe.flush());
     }

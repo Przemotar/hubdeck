@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use super::gpu_guard;
 use super::render::{PANEL_H, PANEL_W};
 
 const W: usize = PANEL_W as usize;
@@ -44,6 +45,8 @@ pub struct Gpu {
     software: bool,
     /// Opened through DirectX 12, which wgpu takes only where Windows has no Vulkan driver.
     dx12: bool,
+    /// Intel's own card, whose Windows driver ended HubDeck while scenes were compiled ahead (2026-12-20).
+    intel: bool,
 }
 
 impl Gpu {
@@ -119,6 +122,12 @@ fn renew_soon() -> Option<u64> {
     })
 }
 
+/// Whether scenes are compiled ahead on this card. Not on Intel's under Windows: its driver ended HubDeck there, at
+/// every start and whether scenes were used or not; on it a scene compiles when it is picked.
+pub fn compiles_ahead() -> bool {
+    get().is_some_and(|g| !(cfg!(windows) && g.intel))
+}
+
 pub fn get() -> Option<Arc<Gpu>> {
     let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(gpu) = &current.gpu {
@@ -169,6 +178,11 @@ fn make() -> Option<Gpu> {
     if std::env::var_os("HUBDECK_NO_GPU").is_some() {
         return None;
     }
+    if gpu_guard::refused(gpu_guard::CARD) {
+        log::warn!("living deck: the graphics card is left alone, HubDeck ended twice while it was opened");
+        return None;
+    }
+    let _note = gpu_guard::note(gpu_guard::CARD);
     let started = Instant::now();
     let instance = instance();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).ok()?;
@@ -177,6 +191,7 @@ fn make() -> Option<Gpu> {
     let name = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
     let software = info.device_type == wgpu::DeviceType::Cpu;
     let dx12 = info.backend == wgpu::Backend::Dx12;
+    let intel = info.vendor == 0x8086;
     let lost = Arc::new(AtomicBool::new(false));
     let flag = lost.clone();
     device.set_device_lost_callback(move |reason, message| {
@@ -189,7 +204,7 @@ fn make() -> Option<Gpu> {
     // wgpu's default handler panics, and a panic ends HubDeck: an error is logged instead
     device.on_uncaptured_error(Box::new(move |e| log::warn!("living deck: GPU error: {e}")));
     log::info!("living deck: GPU {name} ready in {} ms", started.elapsed().as_millis());
-    Some(Gpu { device, queue, lost, pictures: AtomicU64::new(0), software, dx12 })
+    Some(Gpu { device, queue, lost, pictures: AtomicU64::new(0), software, dx12, intel })
 }
 
 /// Maps `buffer` for reading and waits for it; false when the card did not answer or the map
@@ -449,6 +464,18 @@ impl ShaderLayer {
     /// pipelines (a big scene took 1-2 s the first time; owner, 2026-10-30:
     /// compiled once, kept, and ahead of time by [`super::canvas::warm_up`]).
     fn compile(device: &wgpu::Device, name: &str, code: &str, body: &str) -> Option<Compiled> {
+        if gpu_guard::refused(name) {
+            log::warn!("living deck: {name} is left alone, HubDeck ended twice while the graphics driver compiled it");
+            return None;
+        }
+        let _note = gpu_guard::note(name);
+        // error scopes are one stack for the whole device: the test that compiles a broken program gave its
+        // error to a good one compiling beside it (2026-12-21). Only in tests, so a big scene that warms up
+        // never holds back the one the deck needs now.
+        #[cfg(test)]
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        #[cfg(test)]
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(code.into()) });
         let storage = |read_only: bool| wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None };

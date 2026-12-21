@@ -1029,6 +1029,27 @@ mod held_tests {
 mod tests {
     use super::*;
 
+    /// Reads only; what looking for an app on every output costs against the default one alone (#41):
+    /// `cargo test -p hubdeck --lib every_output -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn looking_on_every_output_is_quick() {
+        init_thread();
+        let outputs = super::super::audiodev::list(false).map(|d| d.len()).unwrap_or(0);
+        let time = |target: &Target| {
+            let mut took: Vec<_> = (0..40)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    let _ = get(target);
+                    t.elapsed()
+                })
+                .collect();
+            took.sort();
+            (took[20], took[38])
+        };
+        println!("{outputs} outputs; median and 95th: every output {:?}, default only {:?}", time(&Target::App("no-such-app".into())), time(&Target::Others(Vec::new())));
+    }
+
     /// Switches the PC's default speakers for about two seconds and back: run only with the
     /// owner's word (`cargo test -p hubdeck --lib follows_the_default -- --ignored --nocapture`).
     /// The system volume read on a thread that read it before the switch must be the new device's,
