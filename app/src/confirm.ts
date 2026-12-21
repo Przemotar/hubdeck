@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import * as dialog from "@tauri-apps/plugin-dialog";
 import { t } from "./i18n";
 
@@ -71,6 +72,34 @@ export function useQuestion(): Asked | null {
  */
 const testCopy = () => typeof window !== "undefined" && "__HUBDECK_TEST__" in window;
 
-export const open: typeof dialog.open = ((options) => (testCopy() ? Promise.resolve(null) : dialog.open(options))) as typeof dialog.open;
+/**
+ * On Linux the dialog plugin always draws GTK's dialog, so KDE users (and others) never see their
+ * own. There the engine asks the desktop portal first (engine/filepick.rs), which shows the
+ * desktop's dialog; only when no portal answers does the plugin's GTK dialog open, as before.
+ */
+const linux = typeof navigator !== "undefined" && navigator.userAgent.includes("Linux");
 
-export const save: typeof dialog.save = (options) => (testCopy() ? Promise.resolve(null) : dialog.save(options));
+type Portal = { outcome: "chosen"; paths: string[] } | { outcome: "cancelled" } | { outcome: "unavailable" };
+
+const viaPortal = (command: "portal_open" | "portal_save", options: object | undefined): Promise<Portal> =>
+  invoke<Portal>(command, { options: options ?? {} }).catch(() => ({ outcome: "unavailable" }) as const);
+
+export const open: typeof dialog.open = (async (options?: dialog.OpenDialogOptions) => {
+  if (testCopy()) return null;
+  if (linux) {
+    const answer = await viaPortal("portal_open", options);
+    if (answer.outcome === "chosen") return options?.multiple ? answer.paths : answer.paths[0];
+    if (answer.outcome === "cancelled") return null;
+  }
+  return dialog.open(options);
+}) as typeof dialog.open;
+
+export const save: typeof dialog.save = async (options) => {
+  if (testCopy()) return null;
+  if (linux) {
+    const answer = await viaPortal("portal_save", options);
+    if (answer.outcome === "chosen") return answer.paths[0];
+    if (answer.outcome === "cancelled") return null;
+  }
+  return dialog.save(options);
+};
