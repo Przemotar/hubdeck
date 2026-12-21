@@ -33,6 +33,7 @@ pub mod game_icons;
 pub mod games;
 mod gestures;
 pub mod gpu;
+pub mod gpu_guard;
 pub mod gpureader;
 pub mod guard;
 pub mod ha_watch;
@@ -74,6 +75,7 @@ pub mod profile;
 pub mod recorder;
 pub mod render;
 pub mod rules;
+mod run;
 mod saver;
 pub mod sdcatalog;
 pub mod sdlocal;
@@ -470,6 +472,9 @@ pub struct EngineState {
     pub call_switch: bool,
     /// Profiles make themselves for apps with a preset and for games.
     pub auto_profiles: bool,
+    /// Plugins and API clients may send `run` (Settings > Plugins); also how a client tells a
+    /// HubDeck with `run` switched off from one without it (`GET /api/state`, `getState`).
+    pub api_run: bool,
     /// The draft shown on the deck for a try (`Engine::try_profile`).
     pub trying: Option<String>,
     /// A draft that was on the deck for a try when HubDeck stopped (the window offers it back).
@@ -675,6 +680,7 @@ impl Shared {
             in_call: self.call_hold,
             call_switch: self.store.settings.call_switch,
             auto_profiles: self.store.settings.auto_profiles,
+            api_run: self.store.settings.api_run,
             ringing: self.ringing.clone(),
         }
     }
@@ -691,6 +697,7 @@ pub struct Engine {
 impl Engine {
     pub fn start(app: AppHandle, deck: Deck, data_dir: &Path) -> Self {
         images::init(data_dir);
+        gpu_guard::start(data_dir);
         #[cfg(target_os = "macos")]
         log::info!(
             "accessibility (keys and typing): {}",
@@ -1491,6 +1498,21 @@ fn picture_failed() -> &'static Mutex<HashSet<String>> {
     FAILED.get_or_init(Default::default)
 }
 
+/// A send that failed, in the log once in five seconds a module: one pulled off the deck fails twenty times a second
+/// until its reader notices, and a crash report was nothing but those lines (2026-12-20).
+fn send_failed(what: &str, id: &str, error: &dyn std::fmt::Display) {
+    static SAID: Mutex<BTreeMap<String, (Option<Instant>, u32)>> = Mutex::new(BTreeMap::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, more) = said.entry(format!("{what} {id}")).or_default();
+    if at.is_some_and(|at| at.elapsed() < Duration::from_secs(5)) {
+        *more += 1;
+        return;
+    }
+    let before = if *more > 0 { format!(" ({more} more like it before)") } else { String::new() };
+    log::warn!("{what} {id}: {error}{before}");
+    (*at, *more) = (Some(Instant::now()), 0);
+}
+
 /// Modules whose last picture failed (drawn and sent again).
 fn picture_failures() -> Vec<String> {
     picture_failed().lock().unwrap_or_else(|e| e.into_inner()).drain().collect()
@@ -1553,7 +1575,7 @@ fn picture_sender(screen: Screen, group: usize) -> &'static PictureSender {
                     }
                     Err(None) => {}
                     Err(Some(e)) => {
-                        log::warn!("{name} {id}: {e}");
+                        send_failed(&name, &id, &e);
                         crate::module_check::note(&id, "picture failed", &e);
                         picture_failed().lock().unwrap_or_else(|e| e.into_inner()).insert(id);
                     }
@@ -1696,7 +1718,7 @@ fn led_sender() -> &'static LedSender {
                     continue;
                 }
                 if let Err(e) = module.send_all(&reports) {
-                    log::warn!("leds {id}: {e}");
+                    send_failed("leds", &id, &e);
                     crate::module_check::note(&id, "lights failed", &e);
                     failures.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
                 }
@@ -2538,6 +2560,7 @@ impl Worker {
     }
 
     /// Run a binding for the control `id`: the one it has now, or at the end of a press the one it had then.
+    /// A `run` message's binding on no control has a place of its own as `id` (see `run.rs`).
     fn fire_binding(&mut self, id: &str, binding: &Binding, event: InputEvent) {
         if binding.action == actions::GAMES {
             if matches!(event, InputEvent::Press(true)) {
@@ -3653,6 +3676,23 @@ impl Worker {
             }
             "playGames" => {
                 self.set_playing(m["on"].as_bool().unwrap_or(true));
+                return;
+            }
+            "run" => {
+                // a stored binding or an action, run by a plugin or a script (`run.rs`): no hand
+                // touched the deck, so it wakes no screen, ends no screensaver and counts no press
+                let checked = {
+                    let s = self.lock();
+                    run::check(&s.store, s.active.as_deref(), &m)
+                };
+                match checked {
+                    Ok(r) => {
+                        for event in r.events {
+                            self.fire_binding(&r.id, &r.binding, event);
+                        }
+                    }
+                    Err((_, message)) => plugins::send_to(plugin, serde_json::json!({"event": "error", "message": message})),
+                }
                 return;
             }
             other => {

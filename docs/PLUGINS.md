@@ -85,6 +85,7 @@ From the plugin to HubDeck:
 | `setLed` | context (`knobs.1`, `faders.0`, `base`), color (`#rrggbb`, null = back to the profile's) | lights one LED |
 | `setPanelImage` | image (data URI, null = off) | one picture across all 15 keys (e.g. a game or a graph); keys still act |
 | `switchProfile` | profile (id or name) | activates a profile |
+| `run` | control, profile (id or name, optional); or action, params; kind (default `press`), value | does what a control of a profile does, or an action with these settings, without a press ([below](#running-an-action)) |
 | `getState` | | answers with `state` (profiles, active profile, page, app in front) |
 | `playGames` | on (true/false) | starts or ends game mode on the deck |
 | `log` | message | written to the HubDeck log |
@@ -114,6 +115,46 @@ its own action too.
 
 What the API sets stays until it is changed again or HubDeck restarts.
 
+### Running an action
+
+Once the user has switched on **Let other programs run your controls and actions** in Settings >
+Plugins (it is off until then), a plugin or a script can do what a control does without a press,
+for example from another deck:
+
+```json
+{ "event": "run", "control": "keys.3" }
+{ "event": "run", "profile": "Streaming", "control": "tools/keys.2:hold" }
+{ "event": "run", "action": "core.media", "params": { "command": "next" } }
+{ "event": "run", "control": "dial", "kind": "turn", "value": -2 }
+```
+
+`control` (not `context`, which a plugin sends for its own control) runs the binding stored under
+that id (with its page and gesture, as in the profile) in `profile` (id or name; without it, the
+active profile). `action` runs an action as `GET /api/catalog` lists it (`core.*` or
+`<plugin id>/<action id>`) with `params` as its settings. `kind` is `press` (the default: down,
+then up), `down`, `up`, `turn` (value = detents) or `slide` (value 0..100), as in the `input` event;
+for push to talk, send `down` and later `up`. A plugin action hears `keyDown`, `keyUp`,
+`dialRotate` or `slide` as at a press.
+
+A binding of the active profile runs as its control: the key's red corner, its toggle's side and its
+timer are the key's own, and its plugin hears the control as `context`. Anything else runs on no
+control, as `run.<profile id>/<control>` or `run.<action>`: a toggle there keeps a side apart from
+its key's, and a timer, clock or pomodoro is refused, as is a system monitor's turn or a press set to
+show its next value (they show only on their own control; its press that opens the system monitor
+runs). A Stream Deck plugin's action run by `action` is pressed as a key if it can sit on one
+(`run.<action>/keys.0`) and turned as a knob (`run.<action>/knobs.0`): two places, as on a Stream
+Deck. What a Stream Deck plugin sets for a place on no control (a title, a picture, a state, what a
+knob shows on the dial) is not drawn, as for a control that is not on screen, and a two-state action
+there stays in its first state. Page actions turn the pages of the active profile.
+
+A run is not a touch: it wakes no screen, ends no screensaver, counts no press, and API clients do
+not hear it as `input`. A message HubDeck cannot run is answered with `error`; what the action then
+does, or why it failed, shows in HubDeck as for a press.
+
+While the switch is off, every `run` is answered with `error` (over HTTP `403`) that names it, and
+nothing runs; switching it on or off takes effect at once. The state (`getState`, `GET /api/state`)
+tells which: `apiRun` is `true` or `false`, and a HubDeck whose state has no `apiRun` has no `run`.
+
 ### Over HTTP
 
 The same messages work as plain HTTP requests, handy for scripts and hooks. The port is in
@@ -125,8 +166,12 @@ TOKEN=$(cat "$APPDATA/dev.hubdeck.app/api-token")
 PORT=$(cat "$APPDATA/dev.hubdeck.app/api-http-port")
 curl -X POST "http://127.0.0.1:$PORT/api/setTitle" -H "Authorization: Bearer $TOKEN" \
      -d '{"control": "keys.0", "title": "Build OK"}'
+curl -X POST "http://127.0.0.1:$PORT/api/run" -H "Authorization: Bearer $TOKEN" \
+     -d '{"action": "core.media", "params": {"command": "next"}}'
 curl "http://127.0.0.1:$PORT/api/state" -H "Authorization: Bearer $TOKEN"
 ```
 
-`POST` answers `202` once HubDeck has the message; `GET /api/state` answers with the state
-(profiles, active profile, page, app in front, game mode).
+`POST` answers `202` once HubDeck has the message; `POST /api/run` checks it first and answers
+`200`, or `400` (a wrong message), `403` (`run` is switched off) or `404` (no such profile, binding
+or action) with `{"error": ...}`.
+`GET /api/state` answers with the state (profiles, active profile, page, app in front, game mode).

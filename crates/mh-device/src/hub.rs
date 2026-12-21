@@ -51,6 +51,10 @@ pub struct Hub {
     shared: Arc<Shared>,
     events: Receiver<Event>,
     scanner: Option<JoinHandle<()>>,
+    /// Closed by the scanner when it will open no more modules.
+    scans_ended: Option<Receiver<()>>,
+    /// Dropped once the modules are closed: the scanner waits for it before it lets the HID library go.
+    released: Option<Sender<()>>,
 }
 
 impl Hub {
@@ -66,10 +70,12 @@ impl Hub {
             tx,
         });
         let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<()>>(1);
+        let (scans_tx, scans_ended) = crossbeam_channel::bounded::<()>(0);
+        let (released, released_rx) = crossbeam_channel::bounded::<()>(0);
         let scanner_shared = shared.clone();
-        let scanner = std::thread::Builder::new().name("mh-scan".into()).spawn(move || scan_loop(scanner_shared, ready_tx)).expect("spawn scanner thread");
+        let scanner = std::thread::Builder::new().name("mh-scan".into()).spawn(move || scan_loop(scanner_shared, ready_tx, scans_tx, released_rx)).expect("spawn scanner thread");
         ready_rx.recv().unwrap_or(Ok(()))?;
-        Ok(Self { shared, events, scanner: Some(scanner) })
+        Ok(Self { shared, events, scanner: Some(scanner), scans_ended: Some(scans_ended), released: Some(released) })
     }
 
     pub fn events(&self) -> &Receiver<Event> {
@@ -107,10 +113,12 @@ impl Hub {
         // each step timed (2026-10-14: an app that quit before the hand-back finished left the
         // dial refusing commands at the next start)
         let started = Instant::now();
-        if let Some(s) = self.scanner.take() {
-            let _ = s.join();
+        // no scan may be under way when the modules are handed back: it would open one of them again
+        // and leave it in software mode. A scanner that is gone (it panicked) ends the wait too.
+        if let Some(done) = self.scans_ended.take() {
+            let _ = done.recv();
         }
-        let scanner = started.elapsed();
+        let scans = started.elapsed();
         for r in std::mem::take(&mut *lock(&self.shared.readers)) {
             let _ = r.join();
         }
@@ -122,7 +130,19 @@ impl Hub {
                 warn!("release {id}: {e} (after {:?})", t.elapsed());
             }
         }
-        log::info!("hub closed{}: scanner {scanner:?}, readers {:?}, hand-back {:?}", if dark { ", lights off" } else { "" }, readers - scanner, started.elapsed() - readers);
+        let handback = started.elapsed();
+        // the modules are closed: the scanner may let the HID library go (`scan_loop`)
+        drop(self.released.take());
+        if let Some(s) = self.scanner.take() {
+            let _ = s.join();
+        }
+        log::info!(
+            "hub closed{}: scanner {scans:?}, readers {:?}, hand-back {:?}, HID library {:?}",
+            if dark { ", lights off" } else { "" },
+            readers - scans,
+            handback - readers,
+            started.elapsed() - handback
+        );
     }
 }
 
@@ -136,7 +156,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn scan_loop(shared: Arc<Shared>, ready: Sender<Result<()>>) {
+fn scan_loop(shared: Arc<Shared>, ready: Sender<Result<()>>, scans_ended: Sender<()>, released: Receiver<()>) {
     let mut api = match HidApi::new() {
         Ok(api) => api,
         Err(e) => {
@@ -172,6 +192,22 @@ fn scan_loop(shared: Arc<Shared>, ready: Sender<Result<()>>) {
             backoff.retain(|_, (t, _)| Instant::now() < *t + RETRY_AFTER * 5);
         }
     }
+    // no more scans: `Hub::shutdown` hands the modules back now, and says when they are closed
+    drop(scans_ended);
+    let _ = released.recv();
+    drop(api);
+    // macOS: hidapi keeps one IOHIDManager for the process, scheduled on this thread's CFRunLoop.
+    // Tear it down here so the next hub's HidApi::new can set it up on a live thread (pause,
+    // sleep and wake); left on a dead run loop it traps in CFRunLoopAddSource. The rust crate never
+    // calls hid_exit itself.
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn hid_exit() -> i32;
+        }
+        // SAFETY: called on the manager's own thread, after the hub closed its modules (above).
+        let _ = unsafe { hid_exit() };
+    }
 }
 
 fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last_reset: &mut HashMap<ModuleKind, Instant>) {
@@ -196,6 +232,10 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
         })
         .collect();
     for (kind, descriptor_serial, path) in found {
+        // the hub is closing: what is not open yet stays closed
+        if shared.stop.load(Ordering::SeqCst) {
+            return;
+        }
         if lock(&shared.paths).contains_key(&path) || backoff.get(&path).is_some_and(|(t, _)| Instant::now() < *t) {
             continue;
         }

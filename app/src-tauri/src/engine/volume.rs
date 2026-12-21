@@ -172,7 +172,8 @@ mod platform {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
-        AudioSessionStateActive, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture, eConsole, eRender,
+        AudioSessionStateActive, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture,
+        eConsole, eRender,
     };
     use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
@@ -298,32 +299,75 @@ mod platform {
     /// or for `Others` every app's but the listed ones (and HubDeck's own).
     fn sessions_of(target: &Target) -> Result<Vec<ISimpleAudioVolume>, String> {
         match target {
-            Target::App(app) => sessions(app, &|exe| same_app(exe, app)),
+            Target::App(app) => sessions(app, &|exe| same_app(exe, app), true),
             Target::Others(skip) => {
-                let all = sessions("", &|exe| !exe.to_lowercase().starts_with("hubdeck") && !skip.iter().any(|s| same_app(exe, s)));
+                let all = sessions("", &|exe| !exe.to_lowercase().starts_with("hubdeck") && !skip.iter().any(|s| same_app(exe, s)), false);
                 all.map_err(|_| "no other app is playing sound right now".to_string())
             }
             _ => Err("not an app target".into()),
         }
     }
 
-    fn sessions(app: &str, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<ISimpleAudioVolume>, String> {
-        // SAFETY: see device().
+    /// App volumes are independent of the default output: virtual mixers (e.g. Sonar)
+    /// and Windows' per-app routing can place a session on another active render endpoint.
+    /// Keep the default-only scope for Others to avoid adjusting mixer/bridge streams
+    /// on unrelated devices.
+    fn sessions(app: &str, wanted: &dyn Fn(&str) -> bool, all_outputs: bool) -> Result<Vec<ISimpleAudioVolume>, String> {
+        // SAFETY: COM calls on an initialised thread; results are checked.
         unsafe {
-            let manager: IAudioSessionManager2 = device()?.Activate(CLSCTX_ALL, None).map_err(err)?;
-            let list = manager.GetSessionEnumerator().map_err(err)?;
+            let devices = if all_outputs {
+                let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(err)?;
+                let endpoints = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).map_err(err)?;
+                (0..endpoints.GetCount().map_err(err)?).filter_map(|i| endpoints.Item(i).ok()).collect::<Vec<_>>()
+            } else {
+                vec![device()?]
+            };
+
             let mut out = Vec::new();
-            for i in 0..list.GetCount().map_err(err)? {
-                let Ok(control) = list.GetSession(i) else { continue };
-                let Ok(control2) = control.cast::<IAudioSessionControl2>() else { continue };
-                let Ok(pid) = control2.GetProcessId() else { continue };
-                if process_name(pid).is_some_and(|exe| wanted(&exe))
-                    && let Ok(simple) = control.cast::<ISimpleAudioVolume>()
-                {
-                    out.push(simple);
+            let mut inactive = Vec::new();
+            let mut scanned = false;
+            let mut first_error = None;
+            for device in devices {
+                // One unavailable endpoint should not prevent us from finding an app
+                // on another output (for example, after a headset disconnects).
+                let query = (|| {
+                    let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+                    let list = manager.GetSessionEnumerator()?;
+                    let count = list.GetCount()?;
+                    Ok::<_, windows::core::Error>((list, count))
+                })();
+                let (list, count) = match query {
+                    Ok(result) => result,
+                    Err(e) => {
+                        first_error.get_or_insert_with(|| err(e));
+                        continue;
+                    }
+                };
+                scanned = true;
+                for i in 0..count {
+                    let Ok(control) = list.GetSession(i) else { continue };
+                    let Ok(control2) = control.cast::<IAudioSessionControl2>() else { continue };
+                    let Ok(pid) = control2.GetProcessId() else { continue };
+                    if process_name(pid).is_some_and(|exe| wanted(&exe))
+                        && let Ok(simple) = control.cast::<ISimpleAudioVolume>()
+                    {
+                        // Prefer live sessions over stale sessions left behind by a
+                        // routing change. Fall back to inactive ones when playback is paused.
+                        if all_outputs && control.GetState().ok() != Some(AudioSessionStateActive) {
+                            inactive.push(simple);
+                        } else {
+                            out.push(simple);
+                        }
+                    }
                 }
             }
             if out.is_empty() {
+                out = inactive;
+            }
+            if out.is_empty() {
+                if !scanned && let Some(error) = first_error {
+                    return Err(error);
+                }
                 return Err(format!("{app} {}", super::SILENT));
             }
             Ok(out)
@@ -716,6 +760,27 @@ mod platform {
 }
 
 /// One `pactl` call in the C locale; its output, or what it wrote as the error.
+/// What to do about a held app's stream (Linux) that is at `now` while HubDeck set `want`.
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+#[derive(Debug, PartialEq)]
+enum HeldChange {
+    Nothing,
+    /// The player put its stream back to 100 % (Spotify, at every new track).
+    PutBack,
+    /// The user set another level in the desktop's mixer.
+    Follow(f32),
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn held_change(now: Option<f32>, want: f32) -> HeldChange {
+    match now {
+        Some(now) if now >= 0.99 => HeldChange::PutBack,
+        // the server answers in whole percents
+        Some(now) if (now - want).abs() > 0.011 => HeldChange::Follow(now),
+        _ => HeldChange::Nothing,
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn pactl(args: &[&str]) -> Result<String, String> {
     platform::pactl(args)
@@ -725,7 +790,7 @@ pub(crate) fn pactl(args: &[&str]) -> Result<String, String> {
 mod platform {
     use std::process::Command;
 
-    use super::Target;
+    use super::{HeldChange, Target, held_change};
 
     /// The PulseAudio/PipeWire server through `pactl`, which every desktop with sound has.
     pub(super) fn pactl(args: &[&str]) -> Result<String, String> {
@@ -794,6 +859,72 @@ mod platform {
         streams("sink-inputs").into_iter().find(|s| s.names.iter().any(|n| same_app(n, app))).ok_or_else(|| format!("{app} {}", super::SILENT))
     }
 
+    /// The levels HubDeck has set per app. Some players (Spotify) put their own stream back to 100 % at
+    /// every new track; the watcher below puts it back to the level set here.
+    static HELD: std::sync::Mutex<Vec<(String, f32)>> = std::sync::Mutex::new(Vec::new());
+    static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn hold(app: &str, level: f32) {
+        {
+            let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+            held.retain(|(a, _)| norm(a) != norm(app));
+            // Full volume is the player's own default: nothing to keep.
+            if level < 0.99 {
+                held.push((app.to_string(), level));
+            }
+        }
+        if !WATCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            std::thread::spawn(watch_streams);
+        }
+    }
+
+    /// Finds the streams of the held apps and sets back those that jumped to 100 %. A level set in the
+    /// desktop's own mixer is the user's word as much as a knob's: it becomes the level held.
+    fn restore_held() {
+        let held = HELD.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if held.is_empty() {
+            return;
+        }
+        for s in streams("sink-inputs") {
+            let Some((app, want)) = held.iter().find(|(a, _)| s.names.iter().any(|n| same_app(n, a))) else { continue };
+            match held_change(s.level, *want) {
+                HeldChange::Nothing => {}
+                HeldChange::PutBack => {
+                    if pactl(&["set-sink-input-volume", &s.index, &format!("{}%", (want * 100.0).round() as u32)]).is_ok() {
+                        log::info!("{app} went back to 100 %: set to {}% again", (want * 100.0).round() as u32);
+                    }
+                }
+                HeldChange::Follow(level) => {
+                    // unless HubDeck has set another level since the streams were listed
+                    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(h) = held.iter_mut().find(|(a, l)| a == app && l == want) {
+                        h.1 = level;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Follows the sound server's events: every new stream and every change looks the held apps up.
+    fn watch_streams() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        loop {
+            let child = Command::new("pactl").env("LC_ALL", "C").arg("subscribe").stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+            if let Ok(mut child) = child {
+                if let Some(out) = child.stdout.take() {
+                    for line in BufReader::new(out).lines().map_while(Result::ok) {
+                        if line.contains("sink-input") && (line.contains("'new'") || line.contains("'change'")) {
+                            restore_held();
+                        }
+                    }
+                }
+                let _ = child.wait();
+            }
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+    }
+
     pub fn init_thread() {}
 
     /// The programs recording from the microphone now (`application.name` of each source output).
@@ -838,7 +969,11 @@ mod platform {
             Target::Mic => pactl(&["set-source-volume", "@DEFAULT_SOURCE@", &value]).map(|_| ()),
             Target::App(app) => {
                 let s = stream_for(app)?;
-                pactl(&["set-sink-input-volume", &s.index, &value]).map(|_| ())
+                let done = pactl(&["set-sink-input-volume", &s.index, &value]).map(|_| ());
+                if done.is_ok() {
+                    hold(app, level.clamp(0.0, 1.0));
+                }
+                done
             }
             Target::Others(mapped) => {
                 for s in streams("sink-inputs").into_iter().filter(|s| !s.names.iter().any(|n| mapped.iter().any(|m| same_app(n, m)))) {
@@ -876,9 +1011,44 @@ mod platform {
     }
 }
 
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+
+    #[test]
+    fn a_reset_is_put_back_and_the_mixer_is_followed() {
+        assert_eq!(held_change(Some(1.0), 0.4), HeldChange::PutBack);
+        assert_eq!(held_change(Some(0.4), 0.4), HeldChange::Nothing);
+        assert_eq!(held_change(Some(0.41), 0.404), HeldChange::Nothing, "rounding is no change");
+        assert_eq!(held_change(Some(0.3), 0.4), HeldChange::Follow(0.3));
+        assert_eq!(held_change(None, 0.4), HeldChange::Nothing);
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    /// Reads only; what looking for an app on every output costs against the default one alone (#41):
+    /// `cargo test -p hubdeck --lib every_output -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn looking_on_every_output_is_quick() {
+        init_thread();
+        let outputs = super::super::audiodev::list(false).map(|d| d.len()).unwrap_or(0);
+        let time = |target: &Target| {
+            let mut took: Vec<_> = (0..40)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    let _ = get(target);
+                    t.elapsed()
+                })
+                .collect();
+            took.sort();
+            (took[20], took[38])
+        };
+        println!("{outputs} outputs; median and 95th: every output {:?}, default only {:?}", time(&Target::App("no-such-app".into())), time(&Target::Others(Vec::new())));
+    }
 
     /// Switches the PC's default speakers for about two seconds and back: run only with the
     /// owner's word (`cargo test -p hubdeck --lib follows_the_default -- --ignored --nocapture`).

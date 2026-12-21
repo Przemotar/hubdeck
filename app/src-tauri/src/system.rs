@@ -218,9 +218,38 @@ mod platform {
         super::logind::watch(deck);
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    pub fn watch_power(deck: Deck) {
+        use std::ffi::c_void;
+
+        unsafe extern "C" {
+            fn mh_watch_power(ctx: *mut c_void, cb: Option<unsafe extern "C" fn(*mut c_void, i32)>) -> i32;
+        }
+
+        /// `kind`: 0 = system will sleep, 1 = system has powered on.
+        unsafe extern "C" fn on_power(ctx: *mut c_void, kind: i32) {
+            // SAFETY: `ctx` is the leaked `Deck` registered below; it lives for the process.
+            let deck = unsafe { &*(ctx as *const Deck) };
+            match kind {
+                0 => deck.suspend(),
+                1 => deck.resume(),
+                _ => {}
+            }
+        }
+
+        // lives until the process exits, like the IOKit registration itself
+        let ctx = Box::into_raw(Box::new(deck)) as *mut c_void;
+        // SAFETY: `ctx` stays valid forever; the helper calls `on_power` from its CFRunLoop thread.
+        if unsafe { mh_watch_power(ctx, Some(on_power)) } != 0 {
+            drop(unsafe { Box::from_raw(ctx as *mut Deck) });
+            log::warn!("sleep/resume notifications unavailable; the deck is not released before sleep");
+            return;
+        }
+        log::info!("sleep/resume notifications registered (IOKit)");
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     pub fn watch_power(_deck: Deck) {
-        // TODO(macOS): IORegisterForSystemPower; until then USB disconnects cover sleep
         log::info!("sleep/resume notifications are not wired up on this platform yet");
     }
 

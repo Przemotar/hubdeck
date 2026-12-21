@@ -2097,11 +2097,18 @@ fn in_season(kind: &str, today: (u32, u32)) -> bool {
 }
 
 pub fn warm_up() {
+    if super::gpu_guard::shaky() {
+        return;
+    }
     std::thread::Builder::new()
         .name("shader warm-up".into())
         .spawn(|| {
             // after the start's own work: the deck's first pictures, the window
             std::thread::sleep(std::time::Duration::from_secs(10));
+            if !super::gpu::compiles_ahead() {
+                log::info!("living deck: scenes are not compiled ahead on this card");
+                return;
+            }
             let started = std::time::Instant::now();
             let n = WARM.iter().filter(|k| in_season(k, super::saver::today()) && OnGpu::new(k).is_some()).count();
             if n > 0 {

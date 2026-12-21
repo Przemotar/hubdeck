@@ -2288,7 +2288,12 @@ export function SettingsPanel({ live, view, section, onSection, onClose, onCalib
           )}
           {section === "text" && <DeckTextSettings />}
           {section === "connections" && <Connections />}
-          {section === "plugins" && <PluginsList onBrowse={onBrowsePlugins} />}
+          {section === "plugins" && (
+            <>
+              <PluginsList onBrowse={onBrowsePlugins} />
+              <RunSetting view={view} />
+            </>
+          )}
           {section === "backups" && <Backups />}
           {section === "updates" && <UpdatesSettings />}
           {section === "diagnostics" && <DiagnosticsSettings live={live} />}
@@ -4199,6 +4204,24 @@ function PluginsList({ onBrowse }: { onBrowse?: () => void }) {
         )}
       </section>
     </>
+  );
+}
+
+/** Plugins and other programs may run controls and actions without a press (`run`,
+ * docs/PLUGINS.md); off until the user switches it on. */
+function RunSetting({ view }: { view: EngineView }) {
+  useLanguage();
+  const state = view.state;
+  if (!state) return null;
+  return (
+    <section className="sec">
+      <h3 className="sec-title">{t("settings.advanced")}</h3>
+      <label className="check">
+        <input type="checkbox" checked={state.apiRun ?? false} onChange={(e) => api.apiRunSet(e.target.checked)} />
+        {t("plugins.run")}
+      </label>
+      <p className="help">{t("plugins.runHelp")}</p>
+    </section>
   );
 }
 

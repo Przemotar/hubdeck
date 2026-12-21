@@ -4,9 +4,17 @@ fn main() {
         println!("cargo:rerun-if-changed=src/macos/hw.m");
         println!("cargo:rerun-if-changed=src/macos/appvolume.m");
         println!("cargo:rerun-if-changed=src/macos/listen.m");
+        println!("cargo:rerun-if-changed=src/macos/power.m");
         // built for macOS 12 like the app: what is newer (process taps, 14.2) is weak-linked and
         // checked with @available at run time
-        cc::Build::new().file("src/macos/hw.m").file("src/macos/appvolume.m").file("src/macos/listen.m").flag("-fobjc-arc").flag("-mmacosx-version-min=12.0").compile("hubdeck_mac_hw");
+        cc::Build::new()
+            .file("src/macos/hw.m")
+            .file("src/macos/appvolume.m")
+            .file("src/macos/listen.m")
+            .file("src/macos/power.m")
+            .flag("-fobjc-arc")
+            .flag("-mmacosx-version-min=12.0")
+            .compile("hubdeck_mac_hw");
         for framework in ["IOKit", "CoreFoundation", "CoreGraphics", "CoreAudio", "AppKit", "Foundation"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }

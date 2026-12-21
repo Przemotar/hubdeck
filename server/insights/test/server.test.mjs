@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { withoutPrivate } from "../src/report.js";
 
 // Miniflare comes with wrangler
 const require = createRequire(createRequire(import.meta.url).resolve("wrangler/package.json"));
@@ -91,6 +92,11 @@ test("test copies are counted apart", async () => {
   await call("POST", "/v1/usage", report("44444444-4444-4444-8444-444444444444", { test: true, presets: ["only-test"] }));
   assert.ok(!(await stats()).json.worn.some((p) => p.name === "only-test"));
   assert.deepEqual((await stats("?test")).json.worn.map((p) => p.name), ["only-test"]);
+});
+
+test("an account's name and serial numbers are not kept from an older HubDeck's crash report", async () => {
+  const text = "autostart: on (C:\\Users\\ANNA B\\AppData\\Local\\hubdeck.exe) /Users/anna/x /home/anna/y dial:MHDD01AA221251601891: write failed";
+  assert.equal(withoutPrivate(text), "autostart: on (C:\\Users\\(name)\\AppData\\Local\\hubdeck.exe) /Users/(name)/x /home/(name)/y dial:...1891: write failed");
 });
 
 test("a crash report is kept without an installation and grouped by place", async () => {

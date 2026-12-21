@@ -31,13 +31,8 @@ query($owner: String!, $name: String!) {
 """
 
 
-def main() -> None:
-    # -I ignores PYTHONIOENCODING and a Windows console is cp1250: emoji in posts crashed print
-    sys.stdout.reconfigure(encoding="utf-8")
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if not args:
-        sys.exit("usage: github-new.py <since, ISO 8601 UTC> [--all]")
-    since, keep_mine = args[0], "--all" in sys.argv
+def posts(since: str, keep_mine: bool = False) -> list[tuple[str, str, str, str, str]]:
+    """Every post since a moment, oldest first: (time, where, who, url, text)."""
     out = subprocess.run(
         ["gh", "api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={REPO_OWNER}", "-f", f"name={REPO_NAME}"],
         capture_output=True, text=True, encoding="utf-8", check=True,
@@ -59,8 +54,18 @@ def main() -> None:
                 take(f"{head} > comment", c)
                 for r in (c.get("replies") or {}).get("nodes", []):
                     take(f"{head} > reply", r)
+    return sorted(found)
 
-    for at, where, who, url, body in sorted(found):
+
+def main() -> None:
+    # -I ignores PYTHONIOENCODING and a Windows console is cp1250: emoji in posts crashed print
+    sys.stdout.reconfigure(encoding="utf-8")
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if not args:
+        sys.exit("usage: github-new.py <since, ISO 8601 UTC> [--all]")
+    since = args[0]
+    found = posts(since, "--all" in sys.argv)
+    for at, where, who, url, body in found:
         print(f"===== {at}  {who}  {where}\n{url}\n{body.strip()}\n")
     print(f"{len(found)} new since {since}")
 

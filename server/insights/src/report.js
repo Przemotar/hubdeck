@@ -57,10 +57,14 @@ export function cleanReport(v) {
   return { install: v.install, body };
 }
 
+/** What HubDeck leaves out itself since 0.2.9, for the reports of older ones: the account's name in a path and serial numbers. */
+export const withoutPrivate = (text) =>
+  text.replace(/([\\/](?:users|home)[\\/]+)[^\\/\r\n]+(?=[\\/])/gi, "$1(name)").replace(/\bMH[A-Z0-9]{10,}([A-Z0-9]{4})\b/g, "...$1");
+
 /** A crash report: the person saw its text before sending it. */
 export function cleanCrash(v) {
   const h = head(v);
   if (!h || typeof v.text !== "string" || !v.text.trim()) return null;
   const place = typeof v.place === "string" && PLACE.test(v.place) ? v.place : "unknown";
-  return { ...h, place, text: v.text.slice(0, 20_000) };
+  return { ...h, place, text: withoutPrivate(v.text.slice(0, 20_000)) };
 }

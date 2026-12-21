@@ -349,8 +349,8 @@ impl Sleep {
 
 /// How long to wait after resume before opening the modules again; USB devices come back one by
 /// one and a module that is still attaching would be reported as not responding.
-#[cfg_attr(not(windows), allow(dead_code))]
-const RESUME_SETTLE: Duration = Duration::from_secs(2);
+#[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(dead_code))]
+const RESUME_SETTLE: Duration = Duration::from_secs(if cfg!(target_os = "macos") { 3 } else { 2 });
 
 /// When HubDeck last handed the modules back (`<data>/released-at`, written at exit).
 const RELEASED_AT: &str = "released-at";
@@ -448,8 +448,8 @@ impl Deck {
 
     /// The computer is about to sleep: release keys and dial before USB goes down, and turn the
     /// lights off (they kept their colour through the whole sleep, #22). Blocks until they are
-    /// released (Windows gives the callback about two seconds).
-    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    /// released (Windows, Linux and macOS give the callback about two seconds).
+    #[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(dead_code))]
     pub fn suspend(&self) {
         log::info!("system suspend: releasing the deck");
         self.suspended.begins();
@@ -457,7 +457,7 @@ impl Deck {
     }
 
     /// The computer woke up: open the modules again once USB has settled.
-    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(dead_code))]
     pub fn resume(&self) {
         if !self.suspended.asleep() {
             return;
