@@ -73,6 +73,7 @@ pub mod profile;
 pub mod recorder;
 pub mod render;
 pub mod rules;
+mod run;
 mod saver;
 pub mod sdcatalog;
 pub mod sdlocal;
@@ -469,6 +470,9 @@ pub struct EngineState {
     pub call_switch: bool,
     /// Profiles make themselves for apps with a preset and for games.
     pub auto_profiles: bool,
+    /// Plugins and API clients may send `run` (Settings > Plugins); also how a client tells a
+    /// HubDeck with `run` switched off from one without it (`GET /api/state`, `getState`).
+    pub api_run: bool,
     /// The draft shown on the deck for a try (`Engine::try_profile`).
     pub trying: Option<String>,
     /// A draft that was on the deck for a try when HubDeck stopped (the window offers it back).
@@ -674,6 +678,7 @@ impl Shared {
             in_call: self.call_hold,
             call_switch: self.store.settings.call_switch,
             auto_profiles: self.store.settings.auto_profiles,
+            api_run: self.store.settings.api_run,
             ringing: self.ringing.clone(),
         }
     }
@@ -2537,6 +2542,7 @@ impl Worker {
     }
 
     /// Run a binding for the control `id`: the one it has now, or at the end of a press the one it had then.
+    /// A `run` message's binding on no control has a place of its own as `id` (see `run.rs`).
     fn fire_binding(&mut self, id: &str, binding: &Binding, event: InputEvent) {
         if binding.action == actions::GAMES {
             if matches!(event, InputEvent::Press(true)) {
@@ -3652,6 +3658,23 @@ impl Worker {
             }
             "playGames" => {
                 self.set_playing(m["on"].as_bool().unwrap_or(true));
+                return;
+            }
+            "run" => {
+                // a stored binding or an action, run by a plugin or a script (`run.rs`): no hand
+                // touched the deck, so it wakes no screen, ends no screensaver and counts no press
+                let checked = {
+                    let s = self.lock();
+                    run::check(&s.store, s.active.as_deref(), &m)
+                };
+                match checked {
+                    Ok(r) => {
+                        for event in r.events {
+                            self.fire_binding(&r.id, &r.binding, event);
+                        }
+                    }
+                    Err((_, message)) => plugins::send_to(plugin, serde_json::json!({"event": "error", "message": message})),
+                }
                 return;
             }
             other => {

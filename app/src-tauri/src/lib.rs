@@ -492,6 +492,7 @@ pub fn run() {
             engine::gallery::dial_gallery,
             engine::commands::language_set,
             engine::commands::call_switch_set,
+            engine::commands::api_run_set,
             tray::autostart_get,
             tray::autostart_set,
             engine::mcp::ai_prompt,

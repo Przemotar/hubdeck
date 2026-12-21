@@ -795,6 +795,10 @@ pub struct Settings {
     /// During a call the deck shows the profile linked to the call app and stays on it.
     #[serde(default = "yes")]
     pub call_switch: bool,
+    /// Plugins and local API clients may run a control's binding or an action without a press
+    /// (`run`, `run.rs`); off until the user switches it on in Settings > Plugins.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub api_run: bool,
     /// The window's language (`en`, `pl`), for the words the deck itself shows.
     #[serde(default = "english")]
     pub language: String,
@@ -897,6 +901,7 @@ impl Default for Settings {
             hide_dock: false,
             language: english(),
             call_switch: true,
+            api_run: false,
         }
     }
 }

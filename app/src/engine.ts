@@ -999,6 +999,8 @@ export interface EngineState {
   inCall?: boolean;
   /** During a call the deck shows the call app's profile. */
   callSwitch?: boolean;
+  /** Plugins and other programs may run controls and actions (`run`, Settings > Plugins). */
+  apiRun?: boolean;
   /** Less movement on the deck and in the window; null = never set (the system's setting is taken). */
   foreground: string;
   /** Key page shown on the deck; null = the main page. */
@@ -1563,6 +1565,7 @@ export const api = {
   timerStop: (profile: string, control: string) => invoke("timer_stop", { profile, control }),
   appsSeen: () => invoke("apps_seen"),
   callSwitchSet: (on: boolean) => invoke("call_switch_set", { on }),
+  apiRunSet: (on: boolean) => invoke("api_run_set", { on }),
   autostart: () => invoke<boolean>("autostart_get"),
   autostartSet: (on: boolean) => invoke<boolean>("autostart_set", { on }),
   pressesCounting: () => invoke<boolean>("presses_counting"),
