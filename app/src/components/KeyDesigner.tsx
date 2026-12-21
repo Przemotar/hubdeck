@@ -14,6 +14,8 @@ type Tab = (typeof TABS)[number];
 export interface OtherKey {
   id: string;
   name: string;
+  /** Its keys module: 0 for keys 1-15, 1 for keys 16-30; the list is in a group each when both have keys. */
+  panel?: number;
 }
 
 /** One template drawn with the key's own label and icon; a click puts it on the key. */
@@ -96,6 +98,8 @@ export function KeyDesigner({ look, onChange, others, onApplyTo, appIcon }: { lo
   };
   const kind = backgroundKind(look);
   const angle = look.angle ?? 180;
+  // the keys modules the other keys are on: a group each in "Apply this look to other keys" when two
+  const panels = [...new Set(others.map((o) => o.panel ?? 0))].sort((a, b) => a - b);
 
   return (
     <div className="designer">
@@ -379,21 +383,40 @@ export function KeyDesigner({ look, onChange, others, onApplyTo, appIcon }: { lo
           <div className="designer-apply" role="group" aria-label={t("designer.applyOthers")}>
             <p className="help">{t("designer.applyHelp")}</p>
             <div className="apply-list">
-              {others.map((o) => (
-                <label key={o.id} className="check">
-                  <input
-                    type="checkbox"
-                    checked={picking.has(o.id)}
-                    onChange={(e) => {
-                      const next = new Set(picking);
-                      if (e.target.checked) next.add(o.id);
-                      else next.delete(o.id);
-                      setPicking(next);
-                    }}
-                  />
-                  {o.name}
-                </label>
-              ))}
+              {(panels.length > 1 ? panels : [null]).map((p) => {
+                const keys = p === null ? others : others.filter((o) => (o.panel ?? 0) === p);
+                const boxes = keys.map((o) => (
+                  <label key={o.id} className="check">
+                    <input
+                      type="checkbox"
+                      checked={picking.has(o.id)}
+                      onChange={(e) => {
+                        const next = new Set(picking);
+                        if (e.target.checked) next.add(o.id);
+                        else next.delete(o.id);
+                        setPicking(next);
+                      }}
+                    />
+                    {o.name}
+                  </label>
+                ));
+                if (p === null) return boxes;
+                // a whole keys module in one click, the other's ticks kept
+                const range = { from: p * 15 + 1, to: p * 15 + 15 };
+                return (
+                  <div key={p} className="apply-group" role="group" aria-label={t("designer.panel", range)}>
+                    <div className="apply-head">
+                      <span className="label" aria-hidden="true">
+                        {t("designer.panel", range)}
+                      </span>
+                      <button className="tool small ghost" aria-label={t("designer.panelAll", range)} onClick={() => setPicking(new Set([...picking, ...keys.map((o) => o.id)]))}>
+                        {t("designer.all")}
+                      </button>
+                    </div>
+                    {boxes}
+                  </div>
+                );
+              })}
             </div>
             <div className="row">
               <button className="tool small" disabled={picking.size === 0} onClick={() => {

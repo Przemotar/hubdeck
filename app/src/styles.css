@@ -5803,6 +5803,21 @@ button.lib-foot:focus-visible span {
 .apply-list .check {
   min-width: 0;
 }
+/* two keys modules: a group each, headed, with a tick-all of its own */
+.apply-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.apply-group + .apply-group {
+  margin-top: 6px;
+}
+.apply-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 
 /* the full key editor (owner's "2 a", 2026-10-25): icon library, the key big and live, the look's tabs */
 .studio {

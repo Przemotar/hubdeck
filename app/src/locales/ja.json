@@ -1439,6 +1439,8 @@
 "designer.applyHelp": "色、背景、仕上げ、文字の効果、枠がチェックしたキーに適用されます。ラベル、アイコン、画像はそのままです。",
 "designer.apply": "選択したキーに適用 ({n})",
 "designer.all": "すべて",
+"designer.panel": "キー {from}-{to}",
+"designer.panelAll": "キー {from}-{to} をすべてチェック",
 "designer.applied": "{count} 個のキーに適用しました",
 "template.neon": "ネオン",
 "template.forest": "森",
