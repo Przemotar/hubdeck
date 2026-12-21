@@ -74,6 +74,9 @@ active-win-pos-rs = "0.11"
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # the virtual keyboard (engine/uinput.rs): a /dev/uinput device, so keystrokes reach Wayland wins
 libc = "0.2"
+# the desktop's own file dialog through the XDG portal (engine/filepick.rs); async-io, the mode
+# zbus already runs in for the notification, opener and single-instance plugins
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser"] }
 
 [target.'cfg(windows)'.dependencies]
 # the #[interface] macro (IPolicyConfig for the default audio device) refers to windows_core

@@ -463,6 +463,8 @@ pub fn run() {
             engine::sdlocal::sd_peek,
             engine::sdlocal::sd_opened,
             engine::sdlocal::sd_drop_file,
+            engine::filepick::portal_open,
+            engine::filepick::portal_save,
             engine::tour::tour_suggest,
             engine::nudge::tour_done,
             engine::tour::tour_start,

@@ -26,6 +26,7 @@ mod dialscene;
 pub mod doctor;
 pub mod elevated;
 pub(crate) mod exec;
+pub mod filepick;
 mod foreground;
 pub mod gallery;
 pub mod game_icons;
