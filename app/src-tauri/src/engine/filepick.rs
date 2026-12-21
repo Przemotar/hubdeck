@@ -33,6 +33,7 @@ pub struct Options {
 /// What the portal answered.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "outcome", rename_all = "camelCase")]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub enum Picked {
     /// The paths picked: one, unless `multiple` was asked for.
     Chosen { paths: Vec<String> },
