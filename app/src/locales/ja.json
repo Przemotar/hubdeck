@@ -1187,6 +1187,7 @@
 "studio.pack": "ページをアイコンパックとして書き出す",
 "studio.packHelp": "ページのキーを Stream Deck のアイコンパックとして保存 (.streamDeckIconPack, 144 x 144)",
 "studio.packSaved": "{count} 個のキーをアイコンパックとして保存しました: {path}",
+"studio.packAll": "すべてのキー",
 "studio.style": "{name} の新しいキーをこの見た目で始める",
 "studio.styleHelp": "プロファイル独自のスタイル: アクションを割り当てたキーがこの色、背景、仕上げ、効果になります",
 "studio.styleSet": "{name} の新しいキーはこの見た目で始まります",

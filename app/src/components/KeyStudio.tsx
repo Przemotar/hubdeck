@@ -91,11 +91,30 @@ export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineV
     const path = await saveDialog({ defaultPath: `${(look.label ?? "key").replace(/[\\/:*?"<>|\n]/g, " ").trim() || "key"}.png`, filters: [{ name: "PNG", extensions: ["png"] }] });
     if (path) api.keyPngSave(look, path).then(() => setNote(t("studio.pngSaved", { path })), (e) => setNote(String(e)));
   };
-  const savePack = async () => {
+  // the export's menu closes on a click outside it or on Escape, as the app's other menus
+  const [packMenu, setPackMenu] = useState(false);
+  const packRef = useRef<HTMLSpanElement>(null);
+  const packButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!packMenu) return;
+    const down = (e: MouseEvent) => packRef.current && !packRef.current.contains(e.target as Node) && setPackMenu(false);
+    // Escape closes only the menu: it stops here, before the editor's own Escape on the window
+    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setPackMenu(false), packButton.current?.focus());
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key);
+    };
+  }, [packMenu]);
+  // with two keys modules: keys 1-15 (0), keys 16-30 (1) or all of them (null), from a menu
+  const savePack = async (module: number | null = null) => {
+    setPackMenu(false);
     if (!profile) return;
     if (pending.current) (window.clearTimeout(pending.current), save());
-    const path = await saveDialog({ defaultPath: `${profile.name.replace(/[\\/:*?"<>|]/g, " ").trim() || "keys"}.streamDeckIconPack`, filters: [{ name: "Stream Deck icon pack", extensions: ["streamDeckIconPack"] }] });
-    if (path) api.exportKeysPack(profile.id, page, path).then((count) => setNote(t("studio.packSaved", { count, path })), (e) => setNote(String(e)));
+    const part = module === null ? "" : ` ${module * 15 + 1}-${module * 15 + 15}`;
+    const path = await saveDialog({ defaultPath: `${(profile.name.replace(/[\\/:*?"<>|]/g, " ").trim() || "keys") + part}.streamDeckIconPack`, filters: [{ name: "Stream Deck icon pack", extensions: ["streamDeckIconPack"] }] });
+    if (path) api.exportKeysPack(profile.id, page, path, module).then((count) => setNote(t("studio.packSaved", { count, path })), (e) => setNote(String(e)));
   };
   // the profile's style: new keys start in it (only the look, as a template carries)
   // field by field (the engine sends a look's fields in its own order); shown at once on a click
@@ -262,10 +281,33 @@ export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineV
           <Icon name="download" />
           {t("studio.png")}
         </button>
-        <button className="tool small" onClick={savePack} title={t("studio.packHelp")}>
-          <Icon name="archive" />
-          {t("studio.pack")}
-        </button>
+        {panels.length > 1 ? (
+          <span className="pop-anchor" ref={packRef}>
+            <button ref={packButton} className="tool small" aria-haspopup="menu" aria-expanded={packMenu} onClick={() => setPackMenu((o) => !o)} title={t("studio.packHelp")}>
+              <Icon name="archive" />
+              {t("studio.pack")}
+              <Icon name="chevron-down" />
+            </button>
+            {packMenu && (
+              <div className="popover studio-pack-pop" role="menu" aria-label={t("studio.pack")}>
+                <div className="menu-list">
+                  {[0, 1, null].map((m) => (
+                    <button key={m ?? "all"} role="menuitem" className="menu-row compact" onClick={() => savePack(m)}>
+                      <span className="menu-text">
+                        <b>{m === null ? t("studio.packAll") : t("studio.panel", { from: m * 15 + 1, to: m * 15 + 15 })}</b>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </span>
+        ) : (
+          <button className="tool small" onClick={() => savePack()} title={t("studio.packHelp")}>
+            <Icon name="archive" />
+            {t("studio.pack")}
+          </button>
+        )}
         <button className="tool small primary" onClick={close}>
           {t("studio.done")}
         </button>

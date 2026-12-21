@@ -1589,7 +1589,8 @@ export const api = {
   lookTemplates: () => invoke<{ name: string; look: Look }[]>("look_templates_get"),
   recentIcons: () => invoke<string[]>("recent_icons"),
   keyPngSave: (look: Look, path: string) => invoke("key_png_save", { look, path }),
-  exportKeysPack: (profile: string, page: string | null, path: string) => invoke<number>("keys_export_pack", { profile, page, path }),
+  /** `module`: 0 for keys 1-15, 1 for keys 16-30; none for all the page's keys. */
+  exportKeysPack: (profile: string, page: string | null, path: string, module: number | null = null) => invoke<number>("keys_export_pack", { profile, page, path, module }),
   recentIconAdd: (icon: string) => invoke<string[]>("recent_icon_add", { icon }),
   setLookTemplates: (templates: { name: string; look: Look }[]) => invoke("look_templates_set", { templates }),
   catalog: () => invoke<Catalog>("actions_list"),
