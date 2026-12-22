@@ -309,12 +309,25 @@ pub async fn key_png_save(look: Look, path: String) -> Res<()> {
 }
 
 /// The keys of a profile's page (None = the main one) as a Stream Deck icon pack; returns how many.
+/// `module`: one keys module's keys (0 = keys 1-15, 1 = keys 16-30), None = all of them.
 #[tauri::command]
-pub async fn keys_export_pack(engine: State<'_, Engine>, profile: String, page: Option<String>, path: String) -> Res<usize> {
+pub async fn keys_export_pack(engine: State<'_, Engine>, profile: String, page: Option<String>, path: String, module: Option<usize>) -> Res<usize> {
     let p = engine.lock().store.profiles.get(&profile).cloned().ok_or_else(|| format!("no profile {profile}"))?;
-    let keys: Vec<(String, Look)> = (0..15)
+    let (name, keys) = pack_keys(&p, page.as_deref(), module)?;
+    tauri::async_runtime::spawn_blocking(move || super::iconpacks::export_stream_deck(&name, &keys, std::path::Path::new(&path))).await.map_err(|e| e.to_string())?
+}
+
+/// The pack's name and its keys' labels and looks, in key order. One module's pack is named with its
+/// keys ("Desk 16-30"), so it is a pack of its own beside the other module's, not the same one again.
+fn pack_keys(p: &Profile, page: Option<&str>, module: Option<usize>) -> Res<(String, Vec<(String, Look)>)> {
+    let (name, range) = match module {
+        Some(m @ (0 | 1)) => (format!("{} {}-{}", p.name, m * 15 + 1, m * 15 + 15), m * 15..m * 15 + 15),
+        Some(m) => return Err(format!("no keys module {m}")),
+        None => (p.name.clone(), 0..30),
+    };
+    let keys = range
         .filter_map(|i| {
-            let id = match &page {
+            let id = match page {
                 Some(pg) => format!("{pg}/keys.{i}"),
                 None => format!("keys.{i}"),
             };
@@ -323,8 +336,7 @@ pub async fn keys_export_pack(engine: State<'_, Engine>, profile: String, page: 
             Some((label.replace('\n', " "), b.look.clone()))
         })
         .collect();
-    let name = p.name.clone();
-    tauri::async_runtime::spawn_blocking(move || super::iconpacks::export_stream_deck(&name, &keys, std::path::Path::new(&path))).await.map_err(|e| e.to_string())?
+    Ok((name, keys))
 }
 
 /// The icons picked lately, newest first.
@@ -1508,5 +1520,32 @@ mod tests {
             controls.insert(format!("p2/keys.{i}"), b("core.hotkey"));
         }
         assert_eq!(way_on(&controls, Some("p2")), None);
+    }
+
+    #[test]
+    fn an_icon_pack_takes_one_keys_module_or_both() {
+        let b = |label: Option<&str>| serde_json::from_value::<Binding>(serde_json::json!({"action": "core.hotkey", "params": {}, "look": {"label": label}})).unwrap();
+        let mut p = Profile::new("Desk");
+        for (id, label) in [
+            ("keys.0", Some("Play")),
+            ("keys.14", Some("Two\nlines")),
+            ("keys.15", Some("Scene")),
+            ("keys.20", None),
+            ("keys.29", Some(" ")),
+            ("keys.20:hold", Some("Held")),
+            ("p1/keys.3", Some("Other page")),
+        ] {
+            p.controls.insert(id.into(), b(label));
+        }
+        let labels = |page, module| {
+            let (name, keys) = pack_keys(&p, page, module).unwrap();
+            (name, keys.into_iter().map(|(l, _)| l).collect::<Vec<_>>())
+        };
+        // all keys: both modules in key order; no label is "Key" and its number (keys.20 is key 21)
+        assert_eq!(labels(None, None), ("Desk".into(), vec!["Play".into(), "Two lines".into(), "Scene".into(), "Key 21".into(), "Key 30".into()]));
+        assert_eq!(labels(None, Some(0)), ("Desk 1-15".into(), vec!["Play".into(), "Two lines".into()]));
+        assert_eq!(labels(None, Some(1)), ("Desk 16-30".into(), vec!["Scene".into(), "Key 21".into(), "Key 30".into()]));
+        assert_eq!(labels(Some("p1"), None).1, ["Other page"]);
+        assert!(pack_keys(&p, None, Some(2)).is_err() && pack_keys(&p, None, Some(usize::MAX)).is_err());
     }
 }

@@ -27,7 +27,7 @@ import { Icon } from "./components/Icon";
 import { CalibrationPanel } from "./components/Calibration";
 import { detachedKinds, placeModules, placementKey, usePlacements } from "./layout";
 import { clearIdentify, identifyModule } from "./identify";
-import { useEditing } from "./editing";
+import { keysModules, useEditing } from "./editing";
 import { BUILT_IN_LANGUAGES, setLanguage, storedLanguageFile, t, useLanguage, type Key } from "./i18n";
 import { demoParam } from "./demo/params";
 
@@ -332,7 +332,7 @@ export default function App() {
         </main>
       ) : studio ? (
         <main className="workspace">
-          <KeyStudio view={view} control={studio} onClose={() => setStudio(null)} />
+          <KeyStudio view={view} control={studio} modules={keysModules(live.deck.modules)} onClose={() => setStudio(null)} />
         </main>
       ) : livingOpen && !calibrating && !arranging ? (
         // the Deck look view over the whole window (owner, 2026-10-28)

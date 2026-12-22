@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, controlId, inTauri, inWindow, usePreview, type Binding, type EngineView, type Look } from "../engine";
-import { withLook } from "../editing";
+import { api, inTauri, inWindow, usePreview, type Binding, type EngineView, type Look } from "../engine";
+import { keyPanels, keysModuleOf, withLook } from "../editing";
 import { save as saveDialog } from "../confirm";
 import { looksLike, templateOf } from "../lookTemplates";
 import { t } from "../i18n";
@@ -76,7 +76,7 @@ function KeyChip({ look, on, current, name, onToggle }: { look: Look; on: boolea
  * work in): the icon library on the left, the key big and live in the middle (drag the icon or
  * the label), the look's tabs on the right, and the page's other keys to change together.
  */
-export function KeyStudio({ view, control, onClose }: { view: EngineView; control: string; onClose: () => void }) {
+export function KeyStudio({ view, control, modules, onClose }: { view: EngineView; control: string; modules: number[]; onClose: () => void }) {
   const profile = view.profile;
   const page = view.state?.page ?? null;
   const start = profile?.controls[control];
@@ -91,11 +91,31 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
     const path = await saveDialog({ defaultPath: `${(look.label ?? "key").replace(/[\\/:*?"<>|\n]/g, " ").trim() || "key"}.png`, filters: [{ name: "PNG", extensions: ["png"] }] });
     if (path) api.keyPngSave(look, path).then(() => setNote(t("studio.pngSaved", { path })), (e) => setNote(String(e)));
   };
-  const savePack = async () => {
+  // the export's menu closes on a click outside it or on Escape, as the app's other menus
+  const [packMenu, setPackMenu] = useState(false);
+  const packRef = useRef<HTMLSpanElement>(null);
+  const packButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!packMenu) return;
+    const down = (e: MouseEvent) => packRef.current && !packRef.current.contains(e.target as Node) && setPackMenu(false);
+    // Escape closes only the menu: it stops here, before the editor's own Escape on the window
+    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setPackMenu(false), packButton.current?.focus());
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key);
+    };
+  }, [packMenu]);
+  // with two keys modules: keys 1-15 (0), keys 16-30 (1) or all of them (null), from a menu; with one,
+  // its keys, the pack named "1-15" or "16-30" only when the page has keys on the other one too
+  const savePack = async (module: number | null = null) => {
+    setPackMenu(false);
     if (!profile) return;
     if (pending.current) (window.clearTimeout(pending.current), save());
-    const path = await saveDialog({ defaultPath: `${profile.name.replace(/[\\/:*?"<>|]/g, " ").trim() || "keys"}.streamDeckIconPack`, filters: [{ name: "Stream Deck icon pack", extensions: ["streamDeckIconPack"] }] });
-    if (path) api.exportKeysPack(profile.id, page, path).then((count) => setNote(t("studio.packSaved", { count, path })), (e) => setNote(String(e)));
+    const part = module === null ? "" : ` ${module * 15 + 1}-${module * 15 + 15}`;
+    const path = await saveDialog({ defaultPath: `${(profile.name.replace(/[\\/:*?"<>|]/g, " ").trim() || "keys") + part}.streamDeckIconPack`, filters: [{ name: "Stream Deck icon pack", extensions: ["streamDeckIconPack"] }] });
+    if (path) api.exportKeysPack(profile.id, page, path, module).then((count) => setNote(t("studio.packSaved", { count, path })), (e) => setNote(String(e)));
   };
   // the profile's style: new keys start in it (only the look, as a template carries)
   // field by field (the engine sends a look's fields in its own order); shown at once on a click
@@ -109,8 +129,10 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
       .saveProfile({ ...profile, keyStyle: on ? templateOf(look) : undefined })
       .then(() => setNote(t(on ? "studio.styleSet" : "studio.styleOff", { name: profile.name })), (e) => setNote(String(e)));
   };
-  const latest = useRef({ look, also });
-  latest.current = { look, also };
+  // the ticked keys of the modules attached now: with one taken off, its keys are out of sight and stay as they are
+  const ticked = [...also].filter((id) => modules.includes(keysModuleOf(id)));
+  const latest = useRef({ look, ticked });
+  latest.current = { look, ticked };
 
   // saved a moment after the last change (as the panel does), the ticked keys with it
   const save = () => {
@@ -118,7 +140,7 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
     const p = view.profile;
     const b = p?.controls[control];
     if (!p || !b) return;
-    const { look: l, also: more } = latest.current;
+    const { look: l, ticked: more } = latest.current;
     const changes: Record<string, Binding> = { [control]: { ...b, look: l } };
     for (const id of more) if (p.controls[id]) changes[id] = { ...p.controls[id], look: withLook(p.controls[id].look ?? {}, l) };
     api.setBindings(p.id, changes).catch((e) => console.error("bindings_set", e));
@@ -217,12 +239,13 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
   };
   const moved = !!(look.iconDx || look.iconDy || look.labelDx || look.labelDy);
 
-  // the page's keys that do something: tick them to change them together
-  const keys = profile
-    ? Array.from({ length: 15 }, (_, i) => controlId("keys", i, page))
-        .filter((id) => profile.controls[id])
-        .map((id) => ({ id, n: Number(id.split(".").pop()) + 1, look: profile.controls[id].look ?? {} }))
-    : [];
+  // the attached modules' keys that do something on this page: tick them to change them together; two
+  // keys modules are a panel of 5 x 3 each, in its own order, a key that does nothing keeping its place empty
+  const panels = profile ? keyPanels(page, modules) : [];
+  // the page has keys on a keys module that is not attached
+  const others = keyPanels(page, [0, 1].filter((m) => !modules.includes(m))).flat().some((id) => profile?.controls[id]);
+  const keyOf = (id: string) => (profile?.controls[id] ? { id, n: Number(id.split(".").pop()) + 1, look: profile.controls[id].look ?? {} } : null);
+  const keys = panels.flat().filter((id) => profile?.controls[id]);
   const number = Number(control.split(".").pop()) + 1;
 
   if (!start) {
@@ -263,10 +286,33 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
           <Icon name="download" />
           {t("studio.png")}
         </button>
-        <button className="tool small" onClick={savePack} title={t("studio.packHelp")}>
-          <Icon name="archive" />
-          {t("studio.pack")}
-        </button>
+        {panels.length > 1 ? (
+          <span className="pop-anchor" ref={packRef}>
+            <button ref={packButton} className="tool small" aria-haspopup="menu" aria-expanded={packMenu} onClick={() => setPackMenu((o) => !o)} title={t("studio.packHelp")}>
+              <Icon name="archive" />
+              {t("studio.pack")}
+              <Icon name="chevron-down" />
+            </button>
+            {packMenu && (
+              <div className="popover studio-pack-pop" role="menu" aria-label={t("studio.pack")}>
+                <div className="menu-list">
+                  {[0, 1, null].map((m) => (
+                    <button key={m ?? "all"} role="menuitem" className="menu-row compact" onClick={() => savePack(m)}>
+                      <span className="menu-text">
+                        <b>{m === null ? t("studio.packAll") : t("studio.panel", { from: m * 15 + 1, to: m * 15 + 15 })}</b>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </span>
+        ) : (
+          <button className="tool small" onClick={() => savePack(others ? modules[0] : null)} title={t("studio.packHelp")}>
+            <Icon name="archive" />
+            {t("studio.pack")}
+          </button>
+        )}
         <button className="tool small primary" onClick={close}>
           {t("studio.done")}
         </button>
@@ -307,24 +353,39 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
           <p className="help">{t("studio.dragHelp")}</p>
           {keys.length > 1 && (
             <>
-              <div className="studio-keys" role="group" aria-label={t("studio.together")}>
-                {keys.map((k) => (
-                  <KeyChip
-                    key={k.id}
-                    look={k.id === control ? look : k.look}
-                    current={k.id === control}
-                    on={k.id === control || also.has(k.id)}
-                    name={`${k.n}. ${k.look.label?.trim() || ""}`}
-                    onToggle={() => {
-                      const next = new Set(also);
-                      if (next.has(k.id)) next.delete(k.id);
-                      else next.add(k.id);
-                      setAlso(next);
-                    }}
-                  />
+              <div className="studio-panels" role="group" aria-label={t("studio.together")}>
+                {panels.map((ids, p) => (
+                  <div key={p} className="studio-panel" role={panels.length > 1 ? "group" : undefined} aria-label={panels.length > 1 ? t("studio.panel", { from: p * 15 + 1, to: p * 15 + 15 }) : undefined}>
+                    {panels.length > 1 && (
+                      <span className="label" aria-hidden="true">
+                        {t("studio.panel", { from: p * 15 + 1, to: p * 15 + 15 })}
+                      </span>
+                    )}
+                    <div className="studio-keys">
+                      {ids.map((id) => {
+                        const k = keyOf(id);
+                        if (!k) return panels.length > 1 ? <span key={id} className="studio-slot" aria-hidden="true" /> : null;
+                        return (
+                          <KeyChip
+                            key={k.id}
+                            look={k.id === control ? look : k.look}
+                            current={k.id === control}
+                            on={k.id === control || also.has(k.id)}
+                            name={`${k.n}. ${k.look.label?.trim() || ""}`}
+                            onToggle={() => {
+                              const next = new Set(also);
+                              if (next.has(k.id)) next.delete(k.id);
+                              else next.add(k.id);
+                              setAlso(next);
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
                 ))}
               </div>
-              <p className="help">{t("studio.togetherHelp", { count: also.size })}</p>
+              <p className="help">{t("studio.togetherHelp", { count: ticked.length })}</p>
             </>
           )}
         </section>
