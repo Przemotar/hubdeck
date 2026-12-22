@@ -401,15 +401,28 @@ export function KeyDesigner({ look, onChange, others, onApplyTo, appIcon }: { lo
                   </label>
                 ));
                 if (p === null) return boxes;
-                // a whole keys module in one click, the other's ticks kept
+                // a whole keys module in one click, and off again when it is all ticked; the other's ticks kept
                 const range = { from: p * 15 + 1, to: p * 15 + 15 };
+                const all = keys.every((o) => picking.has(o.id));
                 return (
                   <div key={p} className="apply-group" role="group" aria-label={t("designer.panel", range)}>
                     <div className="apply-head">
                       <span className="label" aria-hidden="true">
                         {t("designer.panel", range)}
                       </span>
-                      <button className="tool small ghost" aria-label={t("designer.panelAll", range)} onClick={() => setPicking(new Set([...picking, ...keys.map((o) => o.id)]))}>
+                      <button
+                        className="tool small ghost"
+                        aria-label={t("designer.panelAll", range)}
+                        aria-pressed={all}
+                        onClick={() => {
+                          const next = new Set(picking);
+                          for (const o of keys) {
+                            if (all) next.delete(o.id);
+                            else next.add(o.id);
+                          }
+                          setPicking(next);
+                        }}
+                      >
                         {t("designer.all")}
                       </button>
                     </div>
