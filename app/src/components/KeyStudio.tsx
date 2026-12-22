@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, inTauri, inWindow, usePreview, type Binding, type EngineView, type Look } from "../engine";
-import { keyPanels, withLook } from "../editing";
+import { keyPanels, keysModuleOf, withLook } from "../editing";
 import { save as saveDialog } from "../confirm";
 import { looksLike, templateOf } from "../lookTemplates";
 import { t } from "../i18n";
@@ -76,7 +76,7 @@ function KeyChip({ look, on, current, name, onToggle }: { look: Look; on: boolea
  * work in): the icon library on the left, the key big and live in the middle (drag the icon or
  * the label), the look's tabs on the right, and the page's other keys to change together.
  */
-export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineView; control: string; keysCount: number; onClose: () => void }) {
+export function KeyStudio({ view, control, modules, onClose }: { view: EngineView; control: string; modules: number[]; onClose: () => void }) {
   const profile = view.profile;
   const page = view.state?.page ?? null;
   const start = profile?.controls[control];
@@ -107,7 +107,8 @@ export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineV
       document.removeEventListener("keydown", key);
     };
   }, [packMenu]);
-  // with two keys modules: keys 1-15 (0), keys 16-30 (1) or all of them (null), from a menu
+  // with two keys modules: keys 1-15 (0), keys 16-30 (1) or all of them (null), from a menu; with one,
+  // its keys, the pack named "1-15" or "16-30" only when the page has keys on the other one too
   const savePack = async (module: number | null = null) => {
     setPackMenu(false);
     if (!profile) return;
@@ -128,8 +129,10 @@ export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineV
       .saveProfile({ ...profile, keyStyle: on ? templateOf(look) : undefined })
       .then(() => setNote(t(on ? "studio.styleSet" : "studio.styleOff", { name: profile.name })), (e) => setNote(String(e)));
   };
-  const latest = useRef({ look, also });
-  latest.current = { look, also };
+  // the ticked keys of the modules attached now: with one taken off, its keys are out of sight and stay as they are
+  const ticked = [...also].filter((id) => modules.includes(keysModuleOf(id)));
+  const latest = useRef({ look, ticked });
+  latest.current = { look, ticked };
 
   // saved a moment after the last change (as the panel does), the ticked keys with it
   const save = () => {
@@ -137,7 +140,7 @@ export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineV
     const p = view.profile;
     const b = p?.controls[control];
     if (!p || !b) return;
-    const { look: l, also: more } = latest.current;
+    const { look: l, ticked: more } = latest.current;
     const changes: Record<string, Binding> = { [control]: { ...b, look: l } };
     for (const id of more) if (p.controls[id]) changes[id] = { ...p.controls[id], look: withLook(p.controls[id].look ?? {}, l) };
     api.setBindings(p.id, changes).catch((e) => console.error("bindings_set", e));
@@ -236,9 +239,11 @@ export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineV
   };
   const moved = !!(look.iconDx || look.iconDy || look.labelDx || look.labelDy);
 
-  // the page's keys that do something: tick them to change them together; two keys modules are a
-  // panel of 5 x 3 each, in its own order, a key that does nothing keeping its place empty
-  const panels = profile ? keyPanels(profile.controls, page, keysCount) : [];
+  // the attached modules' keys that do something on this page: tick them to change them together; two
+  // keys modules are a panel of 5 x 3 each, in its own order, a key that does nothing keeping its place empty
+  const panels = profile ? keyPanels(page, modules) : [];
+  // the page has keys on a keys module that is not attached
+  const others = keyPanels(page, [0, 1].filter((m) => !modules.includes(m))).flat().some((id) => profile?.controls[id]);
   const keyOf = (id: string) => (profile?.controls[id] ? { id, n: Number(id.split(".").pop()) + 1, look: profile.controls[id].look ?? {} } : null);
   const keys = panels.flat().filter((id) => profile?.controls[id]);
   const number = Number(control.split(".").pop()) + 1;
@@ -303,7 +308,7 @@ export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineV
             )}
           </span>
         ) : (
-          <button className="tool small" onClick={() => savePack()} title={t("studio.packHelp")}>
+          <button className="tool small" onClick={() => savePack(others ? modules[0] : null)} title={t("studio.packHelp")}>
             <Icon name="archive" />
             {t("studio.pack")}
           </button>
@@ -380,7 +385,7 @@ export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineV
                   </div>
                 ))}
               </div>
-              <p className="help">{t("studio.togetherHelp", { count: also.size })}</p>
+              <p className="help">{t("studio.togetherHelp", { count: ticked.length })}</p>
             </>
           )}
         </section>

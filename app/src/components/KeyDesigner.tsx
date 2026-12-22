@@ -100,6 +100,8 @@ export function KeyDesigner({ look, onChange, others, onApplyTo, appIcon }: { lo
   const angle = look.angle ?? 180;
   // the keys modules the other keys are on: a group each in "Apply this look to other keys" when two
   const panels = [...new Set(others.map((o) => o.panel ?? 0))].sort((a, b) => a - b);
+  // the ticked keys that are still in the list: a keys module taken off takes its keys out of it
+  const picked = others.filter((o) => picking?.has(o.id)).map((o) => o.id);
 
   return (
     <div className="designer">
@@ -432,13 +434,12 @@ export function KeyDesigner({ look, onChange, others, onApplyTo, appIcon }: { lo
               })}
             </div>
             <div className="row">
-              <button className="tool small" disabled={picking.size === 0} onClick={() => {
-                  const ids = [...picking];
+              <button className="tool small" disabled={picked.length === 0} onClick={() => {
                   setPicking(null);
-                  onApplyTo(ids).then(() => setApplied(t("designer.applied", { count: ids.length })), (e) => setApplied(String(e)));
+                  onApplyTo(picked).then(() => setApplied(t("designer.applied", { count: picked.length })), (e) => setApplied(String(e)));
                 }}
               >
-                {t("designer.apply", { n: picking.size })}
+                {t("designer.apply", { n: picked.length })}
               </button>
               <button className="tool small ghost" onClick={() => setPicking(new Set(others.map((o) => o.id)))}>
                 {t("designer.all")}

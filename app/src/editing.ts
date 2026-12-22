@@ -1,6 +1,6 @@
 import { withTemplate } from "./lookTemplates";
 import { useEffect, useRef } from "react";
-import type { ControlRef } from "./deck";
+import type { ControlRef, ModuleInfo } from "./deck";
 import { actionName, t } from "./i18n";
 import { actionFits, api, controlId, newBinding, type Binding, type EngineView, type Gesture, type Look, type Profile } from "./engine";
 
@@ -23,15 +23,20 @@ export function withLook(to: Look, from: Look): Look {
 }
 
 /**
- * The full editor's key panels, each a keys module's 15 control ids in its order (5 across, 3
- * down from the top left): the first module's, and the second's (keys 16-30) when one is attached
- * (`attached`: the keys the attached modules have) or the page has a binding on one of its keys.
+ * The attached keys modules, in order: 0 has keys 1-15, 1 has keys 16-30. A second module keeps its
+ * numbers with the first taken off, so it can be [1] alone; [0] without one, so a profile's keys
+ * still show.
  */
-export function keyPanels(controls: Record<string, Binding>, page: string | null, attached: number): string[][] {
-  const panel = (p: number) => Array.from({ length: 15 }, (_, i) => controlId("keys", p * 15 + i, page));
-  const second = panel(1);
-  return attached > 15 || second.some((id) => controls[id]) ? [panel(0), second] : [panel(0)];
+export function keysModules(modules: ModuleInfo[]): number[] {
+  const on = [0, 1].filter((p) => modules.some((m) => m.kind === "keys" && (m.first ?? 0) === p * 15));
+  return on.length ? on : [0];
 }
+
+/** Which keys module (see `keysModules`) a key's control id is on. */
+export const keysModuleOf = (id: string) => Math.floor(Number(id.split(".").pop()) / 15);
+
+/** A panel for each of these keys modules: its 15 control ids in its order (5 across, 3 down from the top left). */
+export const keyPanels = (page: string | null, modules: number[]): string[][] => modules.map((m) => Array.from({ length: 15 }, (_, i) => controlId("keys", m * 15 + i, page)));
 
 /** Typing in a field keeps the browser's own copy, paste and undo. */
 const inField = (e: KeyboardEvent) => {
