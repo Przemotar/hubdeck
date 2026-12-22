@@ -236,8 +236,8 @@ export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineV
   };
   const moved = !!(look.iconDx || look.iconDy || look.labelDx || look.labelDy);
 
-  // the page's keys that do something: tick them to change them together; each keys module as a
-  // panel of 5 x 3 in its own order, a key that does nothing keeping its place empty
+  // the page's keys that do something: tick them to change them together; two keys modules are a
+  // panel of 5 x 3 each, in its own order, a key that does nothing keeping its place empty
   const panels = profile ? keyPanels(profile.controls, page, keysCount) : [];
   const keyOf = (id: string) => (profile?.controls[id] ? { id, n: Number(id.split(".").pop()) + 1, look: profile.controls[id].look ?? {} } : null);
   const keys = panels.flat().filter((id) => profile?.controls[id]);
@@ -359,7 +359,7 @@ export function KeyStudio({ view, control, keysCount, onClose }: { view: EngineV
                     <div className="studio-keys">
                       {ids.map((id) => {
                         const k = keyOf(id);
-                        if (!k) return <span key={id} className="studio-slot" aria-hidden="true" />;
+                        if (!k) return panels.length > 1 ? <span key={id} className="studio-slot" aria-hidden="true" /> : null;
                         return (
                           <KeyChip
                             key={k.id}
