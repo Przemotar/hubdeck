@@ -4,14 +4,17 @@ import { open } from "../confirm";
 import { invoke } from "@tauri-apps/api/core";
 import type { ControlRef, LiveState } from "../deck";
 import { KeyDesigner, type OtherKey } from "./KeyDesigner";
-import { withLook } from "../editing";
-import { themeTitle, actionFits, ADVANCED_PARAMS, api, BACKGROUNDS, COMMON_SHORTCUTS, controlId, hasState, inWindow, newBinding, pressable, TURN_PARAMS, usePreview, withMonitorNames, type ActionDef, type Binding, type DialFace, type EngineView, type Gesture, type AppInfo, type InstalledItem, type Look, type Mode, type MonitorName, type ParamDef, type Step, STEP_CONDITIONS } from "../engine";
+import { audioChoices, withLook } from "../editing";
+import { themeTitle, actionFits, ADVANCED_PARAMS, api, BACKGROUNDS, COMMON_SHORTCUTS, controlId, hasState, inWindow, offeredActions, groupColour, newBinding, pressable, TURN_PARAMS, usePreview, withMonitorNames, type ActionDef, type Binding, type CutOut, type DialFace, type EngineView, type Gesture, type AppInfo, type InstalledItem, type Look, type Mode, type MonitorName, type ParamDef, type Step, STEP_CONDITIONS } from "../engine";
 import { actionName, localizeAction, specialKeyName, t, useLanguage, type Key } from "../i18n";
 import { installedMatches } from "../installed";
+import { ChangePanel } from "./Change";
+import type { CanPlace } from "./WhatCan";
 import { hasIcon, Icon } from "./Icon";
 import { IconPicker } from "./IconPicker";
 import { EffectFields } from "./Panels";
-import { ActionChooser, ActionIcon } from "./ActionChooser";
+import { ActionChooser, ServiceLine, ActionIcon } from "./ActionChooser";
+import { serviceOf, useServices, type ServiceId } from "../services";
 import { demoParam } from "../demo/params";
 
 // `?demo&gesture=hold` opens the hold tab of the selected control (screenshots)
@@ -109,7 +112,7 @@ function HotkeyField({ value, onChange, specialKeys, onNamed }: { value: string;
 /** A searchable list of the apps or games installed on this PC, with their icons; Refresh scans again. */
 const SOURCE_NAMES: Record<string, string> = { steam: "Steam", epic: "Epic Games", gog: "GOG", store: "Microsoft Store" };
 
-export function InstalledPicker({ games, onPick }: { games: boolean; onPick: (item: InstalledItem) => void }) {
+export function InstalledPicker({ games, onPick, above, but, title }: { games: boolean; onPick: (item: InstalledItem) => void; /** What stands between the search and the list, for the words searched. */ above?: (query: string) => React.ReactNode; /** Names that stand there already. */ but?: string[]; title?: string }) {
   useLanguage();
   const [items, setItems] = useState<InstalledItem[] | null>(null);
   const [query, setQuery] = useState("");
@@ -118,7 +121,8 @@ export function InstalledPicker({ games, onPick }: { games: boolean; onPick: (it
     api.installed(refresh).then((all) => setItems(games ? all.games : all.apps), () => setItems([]));
   };
   useEffect(() => load(false), [games]);
-  const shown = installedMatches(items, query);
+  const said = new Set((but ?? []).map((n) => n.toLowerCase()));
+  const shown = installedMatches(items, query).filter((i) => !said.has(i.name.toLowerCase()));
   return (
     <div className="field">
       <div className="row">
@@ -127,6 +131,8 @@ export function InstalledPicker({ games, onPick }: { games: boolean; onPick: (it
           <Icon name="refresh-cw" />
         </button>
       </div>
+      {above?.(query)}
+      {title && <h3 className="sec-title">{title}</h3>}
       <div className="menu-list" style={{ maxHeight: 260, overflowY: "auto" }}>
         {items === null && <p className="help">{t("installed.scanning")}</p>}
         {items !== null && shown.length === 0 && <p className="help">{t(games ? "installed.noGames" : "installed.noApps")}</p>}
@@ -249,6 +255,106 @@ function AppField({ id, value, onChange, onPicked, foreground }: { id: string; v
           {t("param.typeApp")}
         </button>
       </div>
+    </>
+  );
+}
+
+/** Several apps, each with a way out; one more is picked from the same list as a single one. */
+function AppsField({ id, value, onChange, foreground }: { id: string; value: string[]; onChange: (v: unknown) => void; foreground: string }) {
+  useLanguage();
+  const [adding, setAdding] = useState(false);
+  // a name typed by hand waits for its button; one picked from the list goes in at once
+  const [typed, setTyped] = useState("");
+  const [apps, setApps] = useState<AppInfo[]>([]);
+  useEffect(() => {
+    api.apps().then(setApps, () => {});
+  }, []);
+  const known = (exe: string) => apps.find((a) => appStem(a.exe) === appStem(exe));
+  const add = (exe: string) => {
+    const name = exe.trim();
+    if (name && !value.some((v) => appStem(v) === appStem(name))) onChange([...value, name]);
+    setAdding(false);
+    setTyped("");
+  };
+  return (
+    <>
+      {value.map((exe) => {
+        const app = known(exe), name = app?.name ?? appShown(exe);
+        return (
+          <div className="row" key={exe}>
+            <span className="input grow app-choice">
+              {app?.icon ? <img src={app.icon} alt="" width={18} height={18} /> : <Icon name="app-window" />}
+              <span>{name}</span>
+            </span>
+            <button type="button" className="icon-btn" aria-label={t("param.removeApp", { app: name })} title={t("param.removeApp", { app: name })} onClick={() => onChange(value.filter((v) => v !== exe))}>
+              <Icon name="x" />
+            </button>
+          </div>
+        );
+      })}
+      {adding ? (
+        <>
+          <AppField id={id} value={typed} onChange={(v) => setTyped(String(v ?? ""))} onPicked={(exe) => add(exe)} foreground={foreground} />
+          {typed.trim() && (
+            <button type="button" className="tool" onClick={() => add(typed)}>
+              <Icon name="plus" />
+              {t("param.addApp")}
+            </button>
+          )}
+        </>
+      ) : (
+        <button id={id} type="button" className="add-row" onClick={() => setAdding(true)}>
+          <Icon name="plus" />
+          {t("param.addApp")}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** What the clipboard's action remembers, gone at a press. */
+function ForgetClips() {
+  useLanguage();
+  const [done, setDone] = useState(false);
+  return (
+    <div className="field">
+      <button type="button" className="tool" onClick={() => api.clipsForget().then(() => setDone(true), () => {})}>
+        <Icon name="trash" />
+        {t(done ? "clips.forgotten" : "clips.forget")}
+      </button>
+    </div>
+  );
+}
+
+/** A part of the screen for a key: what it is of now, and the button that lets one draw another. */
+function CutOutField({ id, value, onPicked }: { id: string; value: CutOut | null; onPicked: (v: CutOut) => void }) {
+  useLanguage();
+  const [picking, setPicking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const pick = () => {
+    setPicking(true);
+    setFailed(false);
+    api
+      .cutPick()
+      .then((v) => v && onPicked(v), (e) => (console.error("cut-out:", e), setFailed(true)))
+      .finally(() => setPicking(false));
+  };
+  return (
+    <>
+      {value?.exe && (
+        <div className="cut-of">
+          <Icon name="app-window" />
+          <span className="grow">
+            <b>{value.exe.replace(/\.exe$/i, "")}</b>
+            <small>{value.title}</small>
+          </span>
+        </div>
+      )}
+      <button id={id} type="button" aria-label={t(value?.exe ? "cut.again" : "cut.pick")} className={`tool${value?.exe ? "" : " primary"}`} disabled={picking} onClick={pick}>
+        <Icon name="crop" />
+        {t(value?.exe ? "cut.again" : "cut.pick")}
+      </button>
+      {failed && <p className="help">{t("cut.failed")}</p>}
     </>
   );
 }
@@ -475,7 +581,7 @@ function ParamField({
   /** The other params of the same binding (an OBS filter is listed for the source picked). */
   siblings?: Record<string, unknown>;
   /** An installed app or game (or a named shortcut) was picked: the param's value and the look it brings. */
-  onPicked?: (value: string, look: { image?: string; icon?: string; label: string }) => void;
+  onPicked?: (value: unknown, look: { image?: string; icon?: string; label: string }) => void;
 }) {
   const id = `param-${def.key}`;
   // an empty app or game field opens its list at once: picking is the next step (variant A)
@@ -615,6 +721,12 @@ function ParamField({
       if (!String(siblings?.body ?? "").trim()) return null;
       field = <PetFitField id={id} value={value} siblings={siblings ?? {}} onChange={onChange} />;
       break;
+    case "cutout":
+      field = <CutOutField id={id} value={value as CutOut | null} onPicked={(v) => (onPicked ? onPicked(v, { label: "" }) : onChange(v))} />;
+      break;
+    case "apps":
+      field = <AppsField id={id} value={Array.isArray(value) ? value.map(String) : []} onChange={onChange} foreground={view.state?.foreground ?? ""} />;
+      break;
     case "app":
       field = <AppField id={id} value={str} onChange={onChange} onPicked={onPicked} foreground={view.state?.foreground ?? ""} />;
       break;
@@ -645,7 +757,7 @@ function StepsEditor({ steps, onChange, view }: { steps: Step[]; onChange: (s: S
     setRecording(false);
     api.macroRecordStop().then((recorded) => recorded.length && onChange([...steps, ...recorded]), (e) => setRecordError(String(e)));
   };
-  const choices = (view.catalog?.actions ?? []).filter((a) => a.id !== "core.multi" && a.inputs.includes("press")).map(localizeAction);
+  const choices = offeredActions(view.catalog).filter((a) => a.id !== "core.multi" && a.inputs.includes("press")).map(localizeAction);
   const set = (i: number, step: Step) => onChange(steps.map((s, j) => (j === i ? step : s)));
   const move = (i: number, by: number) => {
     const next = [...steps];
@@ -776,7 +888,7 @@ function MonitorField({ id, value, onChange, options }: { id: string; value: str
  * Twitch categories as you type (owner, 2026-10-15/16: lists, not names from memory). While the
  * service is not connected the name is typed, and a typed name stays possible.
  */
-function NamedField({ id, value, onChange, what, arg }: { id: string; value: string; onChange: (v: string) => void; what: string; arg?: string }) {
+export function NamedField({ id, value, onChange, what, arg }: { id: string; value: string; onChange: (v: string) => void; what: string; arg?: string }) {
   useLanguage();
   type Name = { value: string; label: string };
   const [names, setNames] = useState<Name[] | null>(null);
@@ -857,7 +969,6 @@ function AudioDeviceField({ id, value, onChange, empty }: { id: string; value: s
   }, []);
   // a key may keep the device's system id (a converted Stream Deck key): it shows by its name
   const known = devices ? [...devices[0], ...devices[1]].some((d) => d.name === value || d.id === value) : true;
-  const pick = (d: { id: string; name: string }) => (d.id === value ? d.id : d.name);
   return (
     <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">{empty ?? t("audio.next")}</option>
@@ -865,16 +976,16 @@ function AudioDeviceField({ id, value, onChange, empty }: { id: string; value: s
       {devices && (
         <>
           <optgroup label={t("audio.outputs")}>
-            {devices[0].map((d) => (
-              <option key={`o${d.name}`} value={pick(d)}>
-                {d.name}
+            {audioChoices(devices[0], value).map((d) => (
+              <option key={`o${d.id}`} value={d.value}>
+                {d.label}
               </option>
             ))}
           </optgroup>
           <optgroup label={t("audio.inputs")}>
-            {devices[1].map((d) => (
-              <option key={`i${d.name}`} value={pick(d)}>
-                {d.name}
+            {audioChoices(devices[1], value).map((d) => (
+              <option key={`i${d.id}`} value={d.value}>
+                {d.label}
               </option>
             ))}
           </optgroup>
@@ -913,19 +1024,36 @@ function MidiPortField({ id, value, onChange }: { id: string; value: string; onC
 
 /** Modes of a dial or knob: a name and a turning action each; a press goes to the next. */
 function ModesEditor({ modes, onChange, view }: { modes: Mode[]; onChange: (m: Mode[]) => void; view: EngineView }) {
-  const choices = (view.catalog?.actions ?? []).filter((a) => a.id !== "core.modes" && a.inputs.includes("turn")).map(localizeAction);
+  const choices = offeredActions(view.catalog).filter((a) => a.id !== "core.modes" && a.inputs.includes("turn")).map(localizeAction);
   const set = (i: number, mode: Mode) => onChange(modes.map((m, j) => (j === i ? mode : m)));
+  // one job open at a time, so the list of them is seen whole
+  const [openAt, setOpenAt] = useState(modes.length > 1 ? -1 : 0);
   return (
     <div className="steps">
       {modes.map((mode, i) => {
         const def = choices.find((a) => a.id === mode.action);
         return (
+          i !== openAt ? (
+            <button type="button" key={i} className="step mode-row" aria-expanded={false} onClick={() => setOpenAt(i)}>
+              <span className="step-n">{i + 1}</span>
+              <span className="grow">
+                <b>{mode.label || def?.name}</b>
+                <small>{def ? `${def.group} · ${def.name}` : mode.action}</small>
+              </span>
+              <Icon name="chevron-down" />
+            </button>
+          ) : (
           <div className="step" key={i}>
             <div className="step-head">
               <span className="step-n">{i + 1}</span>
               <input className="input grow" aria-label={t("modes.name", { n: i + 1 })} placeholder={t("modes.namePlaceholder")} value={mode.label} onChange={(e) => set(i, { ...mode, label: e.target.value })} />
               <span className="step-tools">
-                <button className="icon-btn danger" aria-label={t("modes.remove")} title={t("modes.remove")} onClick={() => onChange(modes.filter((_, j) => j !== i))}>
+                {modes.length > 1 && (
+                  <button className="icon-btn" aria-label={t("modes.fold")} title={t("modes.fold")} onClick={() => setOpenAt(-1)}>
+                    <Icon name="chevron-up" />
+                  </button>
+                )}
+                <button className="icon-btn danger" aria-label={t("modes.remove")} title={t("modes.remove")} onClick={() => (onChange(modes.filter((_, j) => j !== i)), setOpenAt(-1))}>
                   <Icon name="trash" />
                 </button>
               </span>
@@ -951,13 +1079,14 @@ function ModesEditor({ modes, onChange, view }: { modes: Mode[]; onChange: (m: M
                 <ParamField key={p.key} def={p} value={mode.params[p.key]} view={view} siblings={mode.params} onChange={(v) => set(i, { ...mode, params: { ...mode.params, [p.key]: v } })} />
               ))}
           </div>
+          )
         );
       })}
       <button
         className="add-row"
         onClick={() => {
           const first = choices.find((a) => a.id === "core.volume") ?? choices[0];
-          if (first) onChange([...modes, { label: first.name, action: first.id, params: newBinding(first).params }]);
+          if (first) onChange([...modes, { label: first.name, action: first.id, params: newBinding(first).params }]), setOpenAt(modes.length);
         }}
       >
         <Icon name="plus" />
@@ -1071,11 +1200,15 @@ function LookEditor({ look, onChange, screen, view, idPrefix = "look", program, 
             {!look.image && (
               <span className="pop-anchor" ref={iconsRef}>
                 <button className={`tool small${iconsOpen ? " is-open" : ""}`} aria-expanded={iconsOpen} onClick={() => setIconsOpen((o) => !o)}>
-                  <Icon name="sparkles" />
-                  {t("look.changeIcon")}
+                  <Icon name="image" />
+                  {t("look.iconOrPicture")}
                 </button>
                 {iconsOpen && (
-                  <div className="popover icon-popover" role="dialog" aria-label={t("look.icon")}>
+                  <div className="popover icon-popover" role="dialog" aria-label={t("look.iconOrPicture")}>
+                    <button className="tool wide" onClick={() => (setIconsOpen(false), choosePicture())} title={t(screen === "dial" ? "look.pictureHelpDial" : "look.pictureHelp")}>
+                      <Icon name="folder-open" />
+                      {t("look.pictureFile")}
+                    </button>
                     <IconPicker
                       value={look.icon}
                       onChange={(icon) => (onChange({ ...look, icon }), setIconsOpen(false))}
@@ -1086,16 +1219,12 @@ function LookEditor({ look, onChange, screen, view, idPrefix = "look", program, 
                 )}
               </span>
             )}
-            {onOpenStudio && (
-              <button className="tool small" onClick={onOpenStudio} title={t("look.openStudioHelp")}>
-                <Icon name="palette" />
-                {t("look.openStudio")}
+            {look.image && (
+              <button className="tool small" onClick={choosePicture} title={t(screen === "dial" ? "look.pictureHelpDial" : "look.pictureHelp")}>
+                <Icon name="image" />
+                {t("look.changePicture")}
               </button>
             )}
-            <button className="tool small" onClick={choosePicture} title={t(screen === "dial" ? "look.pictureHelpDial" : "look.pictureHelp")}>
-              <Icon name="image" />
-              {look.image ? t("look.changePicture") : t("look.picture")}
-            </button>
             {look.image && (
               <button className="tool small ghost" onClick={() => onChange({ ...look, image: undefined })}>
                 {t("look.removePicture")}
@@ -1105,10 +1234,20 @@ function LookEditor({ look, onChange, screen, view, idPrefix = "look", program, 
         </div>
       </div>
       {!look.image && (
-        <div className="tints" role="listbox" aria-label={t("look.iconColor")}>
-          {ICON_TINTS.map((c) => (
-            <button key={c} role="option" aria-selected={tinted(c)} className={`tint${tinted(c) ? " is-active" : ""}`} style={{ background: c }} title={c} onClick={() => tint(c)} />
-          ))}
+        <div className="field">
+          <span className="label">{t("look.iconTint")}</span>
+          <div className="tint-row">
+            <div className="tints" role="listbox" aria-label={t("look.iconColor")}>
+            {ICON_TINTS.map((c) => (
+              <button key={c} role="option" aria-selected={tinted(c)} className={`tint${tinted(c) ? " is-active" : ""}`} style={{ background: c }} title={c} onClick={() => tint(c)} />
+            ))}
+          </div>
+            {/* the other colour people look for: the key's own, under the icon */}
+            <label className="color tint-bg">
+              <input type="color" value={look.bg ?? HOUSE_BG} onChange={(e) => onChange({ ...look, bg: e.target.value })} />
+              {t("look.background")}
+            </label>
+          </div>
         </div>
       )}
       {look.image && (
@@ -1127,8 +1266,15 @@ function LookEditor({ look, onChange, screen, view, idPrefix = "look", program, 
       {imageError && <p className="help">{imageError}</p>}
       {screen === "key" ? (
         <details className="more-looks">
-          <summary>{t("look.edit")}</summary>
+          <summary>{t("look.moreLook")}</summary>
+          {onOpenStudio && (
+            <button className="tool small align-start" onClick={onOpenStudio} title={t("look.openStudioHelp")}>
+              <Icon name="palette" />
+              {t("look.openStudio")}
+            </button>
+          )}
           <KeyDesigner
+            view={view}
             look={look}
             onChange={onChange}
             others={others}
@@ -1146,7 +1292,7 @@ function LookEditor({ look, onChange, screen, view, idPrefix = "look", program, 
         </details>
       ) : (
       <details className="more-looks">
-        <summary>{t("look.moreDial")}</summary>
+        <summary>{t("look.moreLook")}</summary>
         <div className="look-colors">
           <label className="color">
             <input type="color" value={look.bg ?? HOUSE_BG} onChange={(e) => onChange({ ...look, bg: e.target.value })} />
@@ -1334,10 +1480,43 @@ function SdInspector({ control, action, settings }: { control: string; action: s
   );
 }
 
-export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenPlugins, focusPlugin, onOpenStudio }: { live: LiveState; selected: ControlRef | null; view: EngineView; fresh?: boolean; onDismissFresh?: () => void; onOpenPlugins?: () => void; focusPlugin?: { id: string; at: number } | null; onOpenStudio?: (control: string) => void }) {
+export function Inspector({
+  live,
+  selected,
+  view,
+  fresh,
+  onDismissFresh,
+  onOpenPlugins,
+  focusActions,
+  onOpenStudio,
+  onBack,
+  onService,
+  onForApp,
+  onGoTo,
+  onAsk,
+}: {
+  live: LiveState;
+  selected: ControlRef | null;
+  view: EngineView;
+  fresh?: boolean;
+  onDismissFresh?: () => void;
+  onOpenPlugins?: () => void;
+  /** The action list open at a group: a plugin's after "Use it", or where the search found an action. */
+  focusActions?: { plugin?: string; group?: string; at: number } | null;
+  onOpenStudio?: (control: string) => void;
+  /** Back to the list of every action. */
+  onBack?: () => void;
+  onService?: (id: ServiceId) => void;
+  /** "A deck for a program". */
+  onForApp?: () => void;
+  /** The place where something on the list of what it can do is set. */
+  onGoTo?: (p: CanPlace) => void;
+  onAsk?: (text: string) => void;
+}) {
   useLanguage();
   const profile = view.profile;
   const page = view.state?.page ?? null;
+  const services = useServices();
   const [gesture, setGesture] = useState<Gesture>("tap");
   const canGesture = !!selected && pressable(selected.kind);
   const activeGesture = canGesture ? gesture : "tap";
@@ -1422,12 +1601,9 @@ export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenP
     }
     // nothing selected: every action, to drag onto any control, as other decks' apps show it
     // (owner's pick 1a, 2026-10-16); a click on an action only says to drag it or pick a control
-    const all = (view.catalog?.actions ?? []).map(localizeAction);
-    return (
-      <aside className="inspector sectioned">
-        <div className="sec">
-          {all.length > 0 ? (
-            <ActionChooser key={focusPlugin?.at} view={view} kind="keys" gesture="tap" fitting={all} others={[]} browse onPick={() => {}} onCopy={() => {}} onOpenPlugins={onOpenPlugins} focusGroup={focusPlugin ? (all.find((a) => a.id.startsWith(`${focusPlugin.id}/`))?.group ?? null) : null} />
+    const all = offeredActions(view.catalog).map(localizeAction);
+    const library = all.length > 0 ? (
+            <ActionChooser key={focusActions?.at} view={view} kind="keys" gesture="tap" fitting={all} others={[]} browse onPick={() => {}} onCopy={() => {}} onOpenPlugins={onOpenPlugins} onService={onService} focusGroup={focusActions?.group ?? (focusActions?.plugin ? (all.find((a) => a.id.startsWith(`${focusActions.plugin}/`))?.group ?? null) : null)} />
           ) : (
             <div className="empty">
               <span className="eic">
@@ -1436,21 +1612,23 @@ export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenP
               <b>{t("inspector.nothingSelected")}</b>
               <span>{t("inspector.empty")}</span>
             </div>
-          )}
-        </div>
-      </aside>
-    );
+          );
+    const keys = Math.max(15, ...live.deck.modules.filter((m) => m.kind === "keys").map((m) => (m.first ?? 0) + 15));
+    return <ChangePanel view={view} keys={keys} actions={library} actionsAt={focusActions?.at} onForApp={onForApp} kinds={live.deck.modules.map((m) => m.kind)} onGoTo={onGoTo} onAsk={onAsk} />;
   }
   const module = live.deck.modules.find((m) => m.id === selected.module);
   const name = selected.kind === "dial" && selected.index === 0 ? t("control.dial") : `${t(`control.${selected.kind}`)} ${selected.index + 1}`;
   // a hold or double press is a press: only actions that react to one
-  const fitting = (view.catalog?.actions ?? []).filter((a) => (activeGesture === "tap" ? actionFits(a, selected.kind) : a.inputs.includes("press"))).map(localizeAction);
+  const fitting = offeredActions(view.catalog).filter((a) => (activeGesture === "tap" ? actionFits(a, selected.kind) : a.inputs.includes("press"))).map(localizeAction);
   const found = draft ? view.catalog?.actions.find((a) => a.id === draft.action) : undefined;
   const action: ActionDef | undefined = found && localizeAction(found);
   const update = (b: Binding | null, delay?: number) => {
     setDraft(b);
     saver.schedule(b, delay);
   };
+  const shownName = draft?.look?.label?.replace(/\s+/g, " ").trim() || null;
+  const service = draft && serviceOf(draft.action);
+  const ready = service && services[service];
   const hasScreen = selected.kind === "keys" || selected.kind === "dial";
   // the inputs that apply here: the ones most people set, and the rest under "More options"
   const shownParams = (draft ? action?.params ?? [] : [])
@@ -1475,7 +1653,10 @@ export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenP
     if (selected.kind === "keys" && profile?.keyStyle) fresh.look = withTemplate(fresh.look, profile.keyStyle);
     // the label and icon say what the control does, so they follow the new action; the
     // colors, style and picture the user picked stay (Ctrl+Z brings the old label back)
-    update({ ...fresh, look: draft ? { ...draft.look, label: fresh.look.label, icon: fresh.look.icon } : fresh.look }, 0);
+    // the group's colour follows, too, unless he gave the icon one of his own
+    const own = draft?.look.iconColor && draft.look.iconColor !== groupColour(draft.action);
+    const colour = draft && !own && fresh.look.iconColor && (draft.look.iconColor || !draft.look.bg) ? { iconColor: fresh.look.iconColor } : {};
+    update({ ...fresh, look: draft ? { ...draft.look, label: fresh.look.label, icon: fresh.look.icon, ...colour } : fresh.look }, 0);
     setChoosing(false);
   };
   const suggestions = (bound: boolean) =>
@@ -1501,17 +1682,25 @@ export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenP
   return (
     <aside className="inspector sectioned">
       <div className="insp-head">
+        {onBack && (
+          <button className="tool ghost small insp-back" onClick={onBack} title={`${t("inspector.backHelp")} (Esc)`}>
+            <Icon name="chevron-left" />
+            {t("chooser.browseTitle")}
+          </button>
+        )}
+        {/* what the drawing calls it first, then which control that is ("Knob 1" beside a knob named "Game" was
+            taken for the wrong one; an outside look at the window, 2026-12-21) */}
         <div className="grow">
+          <h2>{shownName ?? name}</h2>
           <div className="crumb">
-            {t(`module.${selected.kind}`)}
-            {profile && (
+            {shownName && name !== shownName && (
               <>
+                {name}
                 <span className="dotsep" />
-                {profile.name}
               </>
             )}
+            {t(`module.${selected.kind}`)}
           </div>
-          <h2>{name}</h2>
         </div>
       </div>
       <div className="sec">
@@ -1525,15 +1714,16 @@ export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenP
           </div>
         </div>
       )}
-      {/* hold and double press as tabs only once one is set or open (owner's pick 7a); else links under the action */}
-      {canGesture && showGestureTabs && (
+      {/* press, hold and double press always in one place, a plus on what is not set (the great review, 2026-12-22, his "Poprawiaj
+          wszystko"; before, his 7a: links under the action until one was set) */}
+      {canGesture && (showGestureTabs || (draft && !choosing)) && (
         <div className="gesture-tabs seg" role="tablist" aria-label={t("inspector.gesture")}>
           {GESTURES.map(([g, label]) => {
             const bound = !!profile?.controls[controlId(selected.kind, selected.index, page, g)];
             return (
               <button key={g} role="tab" aria-selected={activeGesture === g} className={`tab${activeGesture === g ? " is-active" : ""}`} onClick={() => setGesture(g)}>
                 {g === "tap" && turns ? t("gesture.turnPress") : t(label)}
-                {bound && g !== "tap" && <span className="bound-dot" aria-label={t("inspector.gestureSet")} />}
+                {g !== "tap" && (bound ? <span className="bound-dot" aria-label={t("inspector.gestureSet")} /> : <span className="tab-add" aria-hidden="true">+</span>)}
               </button>
             );
           })}
@@ -1546,7 +1736,7 @@ export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenP
         </p>
       )}
 
-      {profile && activeGesture === "tap" && selected.kind === "dial" && <DialLooks bound={!!draft} onPick={(b) => update(b, 0)} />}
+      {profile && activeGesture === "tap" && selected.kind === "dial" && !draft && <DialLooks bound={false} onPick={(b) => update(b, 0)} />}
 
       <div className="field">
         {draft && !choosing ? (
@@ -1562,7 +1752,7 @@ export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenP
               <b id="action-name" data-action={draft.action}>
                 {action ? action.name : draft.action ? t("inspector.missingOption", { id: draft.action }) : t("inspector.nothing")}
               </b>
-              {action && <small title={action.description}>{action.description}</small>}
+              {action && <small>{action.description}</small>}
             </div>
             <button type="button" className="tool" onClick={() => setChoosing(true)}>
               {t("chooser.change")}
@@ -1589,22 +1779,13 @@ export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenP
             onClear={draft ? () => (update(null, 0), setChoosing(false)) : undefined}
             onCancel={draft ? () => setChoosing(false) : undefined}
             onOpenPlugins={onOpenPlugins}
+            onService={onService}
           />
         )}
         {/* an empty action is a look without an action (made so by an assistant), not a missing plugin */}
         {draft && draft.action && !action && view.catalog && <div className="banner-inline">{t("inspector.missing", { plugin: draft.action.split("/")[0] })}</div>}
-        {canGesture && !showGestureTabs && (draft ? !choosing : true) && (
-          <div className="row wrap gesture-links">
-            <button className="link-btn" onClick={() => setGesture("hold")}>
-              {t("gesture.addHold")}
-            </button>
-            <button className="link-btn" onClick={() => setGesture("double")}>
-              {t("gesture.addDouble")}
-            </button>
-          </div>
-        )}
       </div>
-      {draft && !choosing && suggestions(true)}
+      {draft && !choosing && service && ready && <ServiceLine id={service} state={ready} onService={onService} />}
 
       {draft &&
         !choosing &&
@@ -1630,6 +1811,8 @@ export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenP
         </label>
       )}
 
+      {draft?.action === "core.clipboard" && !choosing && <ForgetClips />}
+
       {/* every rarely changed option in one place, also "speed up when turned fast" */}
       {draft && !choosing && (advanced.length > 0 || canAccel) && (
         <details className="more-opts" open={!!draft.accel || advanced.some((p) => draft.params[p.key] !== undefined && JSON.stringify(draft.params[p.key]) !== JSON.stringify(p.default)) || undefined}>
@@ -1646,6 +1829,8 @@ export function Inspector({ live, selected, view, fresh, onDismissFresh, onOpenP
         </details>
       )}
 
+      {draft && !choosing && suggestions(true)}
+      {profile && draft && !choosing && activeGesture === "tap" && selected.kind === "dial" && <DialLooks bound onPick={(b) => update(b, 0)} />}
       </div>
 
       {draft && !choosing && activeGesture === "tap" && (
@@ -1713,6 +1898,6 @@ function namedLabel(draft: Binding, key: string, value: unknown, view: EngineVie
   if (!nameOf) return undefined;
   const label = draft.look.label ?? "";
   const def = view.catalog?.actions.find((x) => x.id === draft.action);
-  const auto = !label || (!!def && [newBinding(def), newBinding(localizeAction(def))].some((b) => b.look.label === label)) || label === nameOf(draft.params[key]);
+  const auto = !label || (!!def && [newBinding(def), newBinding(localizeAction(def))].some((b) => b.look.label === label || b.look.label?.split(" ")[0] === label)) || label === nameOf(draft.params[key]);
   return auto ? nameOf(value) : undefined;
 }

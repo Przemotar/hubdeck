@@ -9,8 +9,9 @@ use std::ffi::{CStr, c_void};
 
 use crate::{Error, Result};
 
-/// Writes in flight at once (eight was the fastest on Windows; `examples/pipeline.rs` on the Mac).
-pub const DEPTH: i32 = 8;
+/// Writes in flight at once: eight are as fast, but the sender sleeps while half of them go out (2.2 ms of 32) and a
+/// sleep that ends late must not leave the wire empty (`examples/pipeline_mac.rs`, 2026-12-24).
+pub const DEPTH: i32 = 32;
 /// As hidapi on Windows: a picture whose writes take longer than this has failed (a module pulled off).
 const TIMEOUT_S: f64 = 1.0;
 

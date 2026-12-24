@@ -142,7 +142,7 @@ mod mac {
             let ms = start.elapsed().as_secs_f64() * 1000.0 / n as f64;
             println!("  hidapi one by one: {ms:6.1} ms a picture, {:5.1} a second, CPU {:.2} ms a picture", 1000.0 / ms, (cpu_ms() - cpu0) / n as f64);
 
-            for depth in [1, 2, 4, 8, 16] {
+            for depth in [8, 16, 32] {
                 let mut p = match Pipelined::open_with(&path, depth) {
                     Ok(p) => p,
                     Err(e) => {

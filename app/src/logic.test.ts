@@ -2,7 +2,7 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { canRun, controlId, editor, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, pressable, RAINBOW_MS, SEASONS, seasonDates, THEMES, withMonitorNames } from "./engine";
+import { canRun, controlId, editor, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, presetLights, PRESETS_HIDDEN, pressable, RAINBOW_MS, SEASONS, seasonDates, THEMES, withMonitorNames } from "./engine";
 import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, rotatedSize } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
 import type { ModuleInfo } from "./deck";
@@ -280,6 +280,24 @@ describe("seasons (owner, 2026-11-27: out of season a preset folds, it does not 
     expect(inSeasonFirst(list, dec2).map((x) => x.id)).toEqual(["christmas-first-star", "winter-aurora", "japan-tokyo-rain", "matrix-rain", "halloween-hill"]);
     expect(inSeasonFirst(list, new Date(2026, 6, 1)).map((x) => x.id)).toEqual(list.map((x) => x.id));
   });
+  it("has another light on the edge for every two presets side by side, at any time of the year (owner, 2026-12-22)", () => {
+    const hue = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+      return (60 * (max === r ? (g - b) / d + 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4)) % 360;
+    };
+    const offered = THEMES.filter((th) => !PRESETS_HIDDEN.has(th.id));
+    for (const day of [new Date(2026, 6, 1), new Date(2026, 8, 20), new Date(2026, 9, 20), new Date(2026, 11, 2), new Date(2026, 11, 29), new Date(2027, 1, 1)]) {
+      const shown = [offered.filter((th) => !outOfSeason(th.id, day)), offered.filter((th) => outOfSeason(th.id, day))];
+      for (const row of [inSeasonFirst(shown[0], day), shown[1]]) {
+        row.slice(1).forEach((th, i) => {
+          const [a, b] = [row[i], th].map((x) => hue(presetLights(x.id)![0]));
+          const apart = Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+          expect(apart, `${day.toDateString()}: ${row[i].id} and ${th.id}`).toBeGreaterThan(25);
+        });
+      }
+    }
+  });
   it("says a season's dates in the window's language", () => {
     expect(seasonDates("halloween", "en")).toBe("Oct 1 – Nov 5");
     expect(seasonDates("christmas", "pl")).toMatch(/^1 gru – 6 sty$/);
@@ -358,5 +376,26 @@ describe("edits of what is stored (a panel left open never puts an old copy back
     fail = false;
     await edit((v) => v + 1);
     expect(stored).toBe(2);
+  });
+});
+
+describe("a new key's label", () => {
+  it("is the whole name where two lines hold it", async () => {
+    const { startLabel } = await import("./engine");
+    expect(["Open windows", "Someone's here", "Show / hide source", "Remove from this playlist", "Volume", "Seek in a player", "Stream title and game", "Replay buffer on / off", "Multi action switch"].map(startLabel)).toEqual(["Open windows", "Someone's here", "Show / hide source", "Remove", "Volume", "Seek in a player", "Stream title", "Replay buffer", "Multi action switch"]);
+    expect(startLabel("Go to page (x)")).toBe("Go to page");
+  });
+});
+
+describe("calibration's arrows", () => {
+  it("move the drawing the way the user sees, however the keys module stands", async () => {
+    const { inPanel } = await import("./components/Calibration");
+    // a module turned clockwise by a quarter has its columns running down: to the user's right is up its rows
+    expect(inPanel(1, 0, 0)).toEqual([1, 0]);
+    expect(inPanel(1, 0, 90)).toEqual([0, -1]);
+    expect(inPanel(0, 1, 90)).toEqual([1, 0]);
+    expect(inPanel(1, 0, 180)).toEqual([-1, 0]);
+    expect(inPanel(1, 0, -90)).toEqual([0, 1]);
+    expect(inPanel(0, -1, 450)).toEqual(inPanel(0, -1, 90));
   });
 });

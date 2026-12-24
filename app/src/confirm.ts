@@ -45,8 +45,8 @@ export function askInWindow(q: Question): Promise<boolean> {
 }
 
 /** A question as one sentence, with a red Delete. */
-export function confirmed(message: string, ok: string = t("confirm.delete")): Promise<boolean> {
-  return askInWindow({ title: message, ok, danger: true });
+export function confirmed(message: string, ok: string = t("confirm.delete"), body?: string): Promise<boolean> {
+  return askInWindow({ title: message, body, ok, danger: true });
 }
 
 /** Something went wrong: said in the window, in its look, with one OK (not `window.alert`, a system

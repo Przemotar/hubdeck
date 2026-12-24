@@ -31,11 +31,12 @@ pub fn everyday_desk() -> Profile {
         bind("core.hotkey", json!({"keys": format!("{cmd}+Z")}), "Undo", "undo-2", EDIT),
         bind("core.hotkey", json!({"keys": format!("{cmd}+F")}), "Find", "search", EDIT),
         bind("core.launch", json!({"target": "https://www.google.com"}), "Web", "globe", WEB),
-        bind("core.hotkey", json!({"keys": "F13"}), "F13", "zap", FN),
-        bind("core.hotkey", json!({"keys": "F14"}), "F14", "zap", FN),
-        bind("core.hotkey", json!({"keys": "F15"}), "F15", "zap", FN),
-        bind("core.hotkey", json!({"keys": "F16"}), "F16", "zap", FN),
-        bind("core.hotkey", json!({"keys": "F17"}), "F17", "zap", FN),
+        // five that do something at once (F13 to F17 stood here: five same bolts that did nothing until somebody gave them a job)
+        bind("core.mic", json!({}), "Mic", "mic", FN),
+        bind(super::actions::TIMER, json!({"minutes": 25}), "Focus 25", "timer", FN),
+        bind("core.hotkey", json!({"keys": if cfg!(target_os = "macos") { "Ctrl+Cmd+Q" } else { "Win+L" }}), "Lock", "lock", FN),
+        bind(super::actions::MONITOR, json!({"metric": "cpu"}), "CPU", "cpu", FN),
+        bind(super::actions::CLOCK, json!({}), "Clock", "clock", FN),
     ];
     for (i, b) in keys.into_iter().enumerate() {
         c.insert(format!("keys.{i}"), b);
@@ -168,9 +169,9 @@ pub fn meetings() -> Profile {
             hotkey("Ctrl+Shift+H", "Teams leave", "x", DANGER),
             hotkey("Alt+A", "Zoom mute", "mic-off", MEET),
             hotkey("Alt+V", "Zoom camera", "video-off", MEET),
-            hotkey("Alt+Y", "Zoom hand", "star", MEET),
+            hotkey("Alt+Y", "Zoom hand", "hand", MEET),
             hotkey("Alt+Q", "Zoom leave", "x", DANGER),
-            hotkey("Ctrl+Shift+K", "Teams hand", "star", MEET),
+            hotkey("Ctrl+Shift+K", "Teams hand", "hand", MEET),
             hotkey("Ctrl+D", "Meet mic", "mic-off", MEET),
             hotkey("Ctrl+E", "Meet camera", "video-off", MEET),
             bind("core.hotkey", json!({"keys": "VolumeMute"}), "Mute all", "volume-x", DANGER),
@@ -196,8 +197,8 @@ pub fn photoshop() -> Profile {
             hotkey("L", "Lasso", "circle-dot", TOOL),
             hotkey("W", "Quick select", "sparkles", TOOL),
             hotkey("C", "Crop", "crop", TOOL),
-            hotkey("B", "Brush", "lightbulb", TOOL),
-            hotkey("E", "Eraser", "x", TOOL),
+            hotkey("B", "Brush", "brush", TOOL),
+            hotkey("E", "Eraser", "eraser", TOOL),
             hotkey("S", "Clone", "layers", TOOL),
             hotkey("J", "Heal", "heart", TOOL),
             hotkey("T", "Text", "type", TOOL),
@@ -231,8 +232,8 @@ pub fn illustrator() -> Profile {
             hotkey("T", "Type", "type", TOOL),
             hotkey("M", "Rectangle", "square", TOOL),
             hotkey("L", "Ellipse", "circle-dot", TOOL),
-            hotkey("B", "Paintbrush", "lightbulb", TOOL),
-            hotkey("Shift+E", "Eraser", "x", TOOL),
+            hotkey("B", "Paintbrush", "brush", TOOL),
+            hotkey("Shift+E", "Eraser", "eraser", TOOL),
             hotkey("I", "Eyedropper", "sparkles", TOOL),
             hotkey("Shift+O", "Artboard", "layers", TOOL),
             hotkey("Ctrl+G", "Group", "layers", EDIT),
@@ -1219,6 +1220,12 @@ mod tests {
         }
     }
 
+    /// A program in the user's own folders, not one that an installer put there.
+    fn own_program(command: &str) -> bool {
+        let command = command.to_lowercase().replace('/', "\\");
+        command.contains(r"\users\") && !command.contains(r"\appdata\")
+    }
+
     /// Writes `app/src/demo/fixture.json`: the real action catalog, icons, presets as profiles and
     /// the engine's own pictures of their keys and dial, for the browser demo (`?demo`). Run after
     /// changing actions, icons, presets or drawing:
@@ -1227,6 +1234,24 @@ mod tests {
     #[ignore]
     fn dump_demo_fixture() {
         use super::super::commands;
+        render::set_icon_material("enamel");
+        render::set_largest_icon(56);
+        // smaller for the site: 64 steps a colour and the tightest packing, no difference to be seen at this size
+        let lighter = |uri: &str| {
+            use base64::Engine as _;
+            use image::ImageEncoder as _;
+            let b64 = base64::engine::general_purpose::STANDARD;
+            let mut img = image::load_from_memory(&b64.decode(uri.strip_prefix("data:image/png;base64,").unwrap()).unwrap()).unwrap().to_rgba8();
+            for p in img.pixels_mut() {
+                let a = p[3] & 0xf8;
+                p.0 = if a == 0 { [0; 4] } else { [p[0] & 0xfc, p[1] & 0xfc, p[2] & 0xfc, if a >= 0xf8 { 255 } else { a }] };
+            }
+            let mut out = Vec::new();
+            image::codecs::png::PngEncoder::new_with_quality(&mut out, image::codecs::png::CompressionType::Best, image::codecs::png::FilterType::Adaptive)
+                .write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8)
+                .unwrap();
+            format!("data:image/png;base64,{}", b64.encode(out))
+        };
         let mut profiles = Vec::new();
         let mut previews = serde_json::Map::new();
         for (i, preset) in catalog().iter().enumerate() {
@@ -1234,6 +1259,15 @@ mod tests {
             p.id = format!("demo-{}", preset.id);
             if i == 0 {
                 p.edge = Some("#8b5cf6".into());
+            }
+            // a preset takes what is found on this computer: a program outside the usual places is somebody's own work, not for a
+            // public file (it stopped the export on 2026-11-02 and 2026-12-24)
+            for b in p.controls.values_mut() {
+                if b.action == "core.run" && b.params.get("command").and_then(|c| c.as_str()).is_some_and(own_program) {
+                    b.look.label = Some("Paint".into());
+                    b.params["command"] = r"C:\Windows\System32\mspaint.exe".into();
+                    b.params["folder"] = r"C:\Windows\System32".into();
+                }
             }
             for (control, b) in &p.controls {
                 let svg = if control == "dial" {
@@ -1249,7 +1283,25 @@ mod tests {
             }
             profiles.push(p);
         }
+        let names: Vec<String> = super::super::icons::ICONS.iter().map(|(n, _)| n.to_string()).collect();
+        // an icon that stands on many keys is in the file once
+        let mut pictures: Vec<String> = Vec::new();
+        for svg in previews.values_mut() {
+            let mut text = svg.as_str().unwrap().to_string();
+            while let Some(from) = text.find("data:image/png;base64,") {
+                let to = from + text[from..].find('"').unwrap();
+                let uri = text[from..to].to_string();
+                let at = pictures.iter().position(|p| *p == uri).unwrap_or_else(|| {
+                    pictures.push(uri);
+                    pictures.len() - 1
+                });
+                text.replace_range(from..to, &format!("@{at}@"));
+            }
+            *svg = text.into();
+        }
         let fixture = serde_json::json!({
+            "pictures": pictures.iter().map(|p| lighter(p)).collect::<Vec<_>>(),
+            "iconPictures": render::icon_pictures(&names).into_iter().map(|(n, p)| (n, lighter(&p))).collect::<Vec<_>>(),
             "catalog": commands::actions_list(),
             "icons": commands::icons_list(),
             "presets": commands::presets_list(),

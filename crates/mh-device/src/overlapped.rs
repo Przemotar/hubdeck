@@ -6,7 +6,10 @@
 //! in flight 21.7-28.2 ms and 2.2-2.5 ms; two in flight 21.9-42.1 ms, 3.3-3.6 ms). The reports
 //! still go in order: the HID class driver queues writes on a handle and the device takes them as
 //! they come; the camera saw every picture whole (two in flight).
-//! `HUBDECK_PIPELINE=0` turns it off (hidapi again), for comparing.
+//! A picture is about 440 reports, and the thread woke for each of them, 6800 times a second: as much of the
+//! processor as drawing (18 % of a core, 90 % of it in Windows, 2026-12-21). So it keeps a longer queue and, when that is
+//! full, sleeps until half of it has gone.
+//! `HUBDECK_PIPELINE=0` turns it off (hidapi again), `=8` is the queue of eight as before, for comparing.
 
 use std::ffi::CStr;
 
@@ -17,8 +20,10 @@ use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 use crate::{Error, Result};
 
-/// Writes in flight at once (eight was the fastest and the cheapest of 1, 2, 4, 8).
-const DEPTH: usize = 8;
+/// Writes in flight at once, about 5 ms of sending; more than [`EACH`] are waited for by halves.
+const DEPTH: usize = 32;
+/// Up to this many in flight every write is waited for on its own.
+const EACH: usize = 8;
 /// As hidapi: a write that takes longer than this has failed (a module pulled off).
 const TIMEOUT_MS: u32 = 1000;
 
@@ -42,7 +47,8 @@ unsafe impl Send for Pipelined {}
 impl Pipelined {
     /// Opens the device again for overlapped writes; None when Windows refuses it (hidapi then).
     pub fn open(path: &CStr) -> Option<Self> {
-        if std::env::var("HUBDECK_PIPELINE").is_ok_and(|v| v == "0") {
+        let depth = std::env::var("HUBDECK_PIPELINE").ok().and_then(|v| v.parse().ok()).unwrap_or(DEPTH);
+        if depth == 0 {
             return None;
         }
         let wide: Vec<u16> = path.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
@@ -52,7 +58,7 @@ impl Pipelined {
             return None;
         }
         let mut slots = Vec::new();
-        for _ in 0..DEPTH {
+        for _ in 0..depth.min(64) {
             // SAFETY: a manual-reset event, closed in Drop.
             let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
             if event.is_null() {
@@ -90,17 +96,33 @@ impl Pipelined {
         Ok(())
     }
 
+    /// Room for write `n`: waits for the oldest write, or in a long queue for the oldest half of it (they end in
+    /// order, so one sleep is enough; the others are only looked at).
+    fn room(&mut self, n: usize) -> Result<()> {
+        let depth = self.slots.len();
+        if !self.slots[n % depth].busy {
+            return Ok(());
+        }
+        let many = if depth > EACH { depth / 2 } else { 1 };
+        Self::finish(self.handle, &mut self.slots[(n + many - 1) % depth])?;
+        for i in 0..many - 1 {
+            Self::finish(self.handle, &mut self.slots[(n + i) % depth])?;
+        }
+        Ok(())
+    }
+
     /// Writes every report (each padded to `len`), up to [`DEPTH`] at a time, and returns when all
     /// have ended.
     pub fn write_all<'a>(&mut self, reports: impl Iterator<Item = &'a [u8]>, len: usize) -> Result<()> {
         let handle = self.handle;
         let mut result = Ok(());
         for (n, bytes) in reports.enumerate() {
-            let slot = &mut self.slots[n % DEPTH];
-            if let Err(e) = Self::finish(handle, slot) {
+            if let Err(e) = self.room(n) {
                 result = Err(e);
                 break;
             }
+            let depth = self.slots.len();
+            let slot = &mut self.slots[n % depth];
             slot.buf.clear();
             slot.buf.extend_from_slice(bytes);
             slot.buf.resize(len.max(bytes.len()), 0);

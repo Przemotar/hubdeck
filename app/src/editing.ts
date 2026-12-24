@@ -140,19 +140,24 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
     api.setBindings(profile.id, changes).then(() => notify(t("edit.cleared")), (err) => notify(String(err)));
   };
 
+  /** Take the last change to the profile back (Ctrl+Z, and Undo in Look). */
+  const undo = () => {
+    const { notify } = now.current;
+    const prev = history.current.pop();
+    if (!prev) return notify(t("edit.nothingToUndo"));
+    undoing.current = true;
+    api.saveProfile(prev).then(() => notify(t("edit.undone")), (err) => notify(String(err)));
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { view, selected, notify } = now.current;
+      const { view, selected } = now.current;
       if (inField(e) || !view.profile) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && key === "z") {
-        const prev = history.current.pop();
-        if (!prev) return notify(t("edit.nothingToUndo"));
-        e.preventDefault();
-        undoing.current = true;
-        api.saveProfile(prev).then(() => notify(t("edit.undone")), (err) => notify(String(err)));
-        return;
+        if (history.current.length) e.preventDefault();
+        return undo();
       }
       if (!selected) return;
       if (mod && key === "c") {
@@ -219,5 +224,23 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
     return a === "core.page" || a === "core.nextPage" || a === "core.previousPage";
   };
 
-  return { dropAction, moveKey, openControl, copy, paste, pasteLook, clear, isSet, canPaste, opensPage };
+  return { dropAction, moveKey, openControl, copy, paste, pasteLook, clear, isSet, canPaste, opensPage, undo };
+}
+
+/**
+ * The audio devices of one list as the picker offers them. A key keeps a device's name, so it finds it again after Windows
+ * installs it anew; two devices with one name are told apart by a number and kept by their system id (the first was always
+ * taken; mcoupe on Discord, 2026-12-21). `saved`: what the key has now, an id stays an id.
+ */
+export function audioChoices(devices: { id: string; name: string }[], saved: string): { id: string; value: string; label: string }[] {
+  const seen = new Map<string, number>();
+  return devices.map((d) => {
+    const name = d.name.toLowerCase();
+    const twins = devices.filter((x) => x.name.toLowerCase() === name).length > 1;
+    const n = (seen.get(name) ?? 0) + 1;
+    seen.set(name, n);
+    // a key saved by the shared name works with the first, so the list shows it there
+    const byName = !twins || (n === 1 && saved === d.name);
+    return { id: d.id, value: d.id === saved || !byName ? d.id : d.name, label: twins ? `${d.name} · ${n}` : d.name };
+  });
 }

@@ -265,10 +265,13 @@ Consequences:
   before it (`0xe00002c5`, kIOReturnExclusiveAccess). Every module's report descriptor is usage
   page 0x0C with opaque byte arrays (usage 0xFF00, report ids 01/02/03 and feature ids), no
   standard consumer usages, so the system's driver has nothing to act on in a shared open.
+  Since 2026-12-24 32 reports in flight, their answers taken on the sending thread's run loop after a
+  sleep of half a queue (a report takes ~0.14 ms on the wire): the same pace, a ~49 KB panel 4.0-5.5 ->
+  2.3 ms of CPU, a ~180 KB one 12-19 -> 8-9 ms.
 - **The same pace on Windows** (2026-10-31, his PC, eight reports in flight, the installed app's log):
   Lantern Hollow at 99 KB a picture took 46.5 ms to send (21.5 a second), at its lighter moments 27.6 ms
   (24.6 a second, the engine's limit): ~2.1 MB/s, as on the Mac. Past it the picture's size sets the rate.
-  HubDeck opens keys and dial shared with eight in flight (`mh-device` `pictures.rs`;
+  HubDeck opens keys and dial shared with several in flight (`mh-device` `pictures.rs`;
   `HUBDECK_PIPELINE=0` turns it off).
 - **No known way**: single LEDs inside a knob ring or along the base edge (the hardware has many,
   its "water" mode lights them in turn, but no SDK function addresses one). Probing unknown

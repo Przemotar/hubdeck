@@ -6,23 +6,28 @@ import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-sans/600.css";
 import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/outfit/500.css";
+import "@fontsource/outfit/600.css";
 import "./styles.css";
 import "./theme";
 import { useDeck, type ControlRef } from "./deck";
-import type { LeftTab } from "./components/Panels";
 import { api, saverEnd, triedPresets, useEngine, useSaverShown } from "./engine";
 import { DeckView } from "./components/DeckView";
+import { askForChange, ChangeBar, useTip } from "./components/Change";
 import { Inspector } from "./components/Inspector";
 import type { SettingsSection } from "./components/Panels";
-import { PluginsTab } from "./components/PluginsTab";
 import { DeckLook } from "./components/DeckLook";
+import { Bar, LookPlace, Rail, ServicesPlace, type LookPart, type Place, type ProfileMenuState, type ServicesTab } from "./components/Shell";
+import type { FindGo } from "./components/Finder";
+import { reveal } from "./reveal";
+import type { ServiceId } from "./services";
+import { Letter } from "./components/Letter";
 import { WhatsNew } from "./components/WhatsNew";
-import { ArrangePanel, Banner, ControlMenu, BaseTurnPicker, EdgePanel, SaverPanel, MusicPanel, ShareArrangement, ForAppPanel, GalleryPanel, GamesPanel, LeftPanel, PageBar, PluginFileSheet, ProfilePanel, SettingsPanel, Sheet, TopBar } from "./components/Panels";
+import { ArrangePanel, Banner, ControlMenu, BaseTurnPicker, ShareArrangement, ForAppPanel, GalleryPanel, PageBar, PluginFileSheet, ProfilePanel, ServiceSheet, SettingsPanel, Sheet } from "./components/Panels";
 import { listen } from "@tauri-apps/api/event";
 import { Builder } from "./components/Builder";
 import { Tour } from "./components/Tour";
-import { Guide, guideSeen } from "./components/Guide";
-import { askAssistant, useSetUp } from "./components/Assistant";
+import { askAssistant, AssistantPanel } from "./components/Assistant";
 import { Icon } from "./components/Icon";
 import { CalibrationPanel } from "./components/Calibration";
 import { detachedKinds, placeModules, placementKey, usePlacements } from "./layout";
@@ -31,7 +36,8 @@ import { useEditing } from "./editing";
 import { BUILT_IN_LANGUAGES, setLanguage, storedLanguageFile, t, useLanguage, type Key } from "./i18n";
 import { demoParam } from "./demo/params";
 
-// `?demo&panel=profile|settings|plugins|calibrate` opens a side panel at start (screenshots)
+// `?demo&panel=profile|settings|connections|plugins|installed|assistant|calibrate` opens a place or a panel at start, `&look=scenes|lights|...`
+// a part of Look (screenshots)
 const DEMO_PANEL = demoParam("panel");
 // `&select=keys.6` (or `dial`, `knobs.1`...) selects that control at start
 const DEMO_SELECT = demoParam("select");
@@ -73,45 +79,39 @@ export default function App() {
   const [arranging, setArranging] = useState(false);
   const [profileOpen, setProfileOpen] = useState(DEMO_PANEL === "profile");
   const [calibrating, setCalibrating] = useState(DEMO_PANEL === "calibrate");
-  const [gamesOpen, setGamesOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(DEMO_PANEL === "settings" || DEMO_PANEL === "plugins");
   // the full key editor, on one key (owner's "2 a", 2026-10-25)
   const [studio, setStudio] = useState<string | null>(null);
   // it holds one profile's key: when the deck goes to another profile it closes (it wrote that key's look
   // into the other profile, 2026-12-17)
   useEffect(() => setStudio(null), [view.profile?.id]);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>(DEMO_PANEL === "plugins" ? "plugins" : "general");
-  const [pluginsOpen, setPluginsOpen] = useState(DEMO_PANEL === "catalog");
-  // "Use it" in the Plugins tab: the deck, with the library open at that plugin's actions
-  const [focusPlugin, setFocusPlugin] = useState<{ id: string; at: number } | null>(null);
+  // the places of the window (owner, 2026-12-21, the rail on the left) and where in each
+  const [place, setPlace] = useState<Place>(
+    demoParam("look") ? "look" : DEMO_PANEL === "settings" ? "settings" : ["connections", "plugins", "installed"].includes(DEMO_PANEL ?? "") ? "services" : DEMO_PANEL === "assistant" ? "assistant" : "deck",
+  );
+  const [lookPart, setLookPart] = useState<LookPart>((demoParam("look") as LookPart | null) ?? "scenes");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
+  const [servicesTab, setServicesTab] = useState<ServicesTab>(DEMO_PANEL === "plugins" || DEMO_PANEL === "installed" ? DEMO_PANEL : "connections");
+  // one service's sign-in, opened from the key or the list that needs it
+  const [service, setService] = useState<ServiceId | null>(null);
+  // the action list open at a group: a plugin's after "Use it", or an action's found in the search
+  const [focusActions, setFocusActions] = useState<{ plugin?: string; group?: string; at: number } | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(DEMO_PANEL === "gallery");
-  const [newRequest, setNewRequest] = useState(0);
-  // Get started is open when the app opens (owner, 2026-10-14); once set up, Profiles is
-  // (docs/FLOWS.md difference 3), unless the user picked a tab already
-  const [leftTab, setLeftTab] = useState<LeftTab>(DEMO_PANEL === "profiles" ? "profiles" : "assistant");
-  const setUp = useSetUp(view);
-  const tabPicked = useRef(false);
-  useEffect(() => {
-    if (setUp && !tabPicked.current && !DEMO_PANEL) setLeftTab("profiles");
-  }, [setUp]);
+  const [profileMenu, setProfileMenu] = useState<ProfileMenuState>(DEMO_PANEL === "profiles" ? "list" : DEMO_PANEL === "new" ? "new" : null);
   const [forAppOpen, setForAppOpen] = useState(DEMO_PANEL === "forapp");
-  // "Edge" under the drawing: this profile's lights (owner's pick 3a, 2026-10-16)
-  const [edgeOpen, setEdgeOpen] = useState(false);
-  const [livingOpen, setLivingOpen] = useState(false);
-  // "Screensaver" under the deck, beside the living deck (owner, 2026-10-26)
-  const [saverOpen, setSaverOpen] = useState(false);
-  // "Music" under the deck, beside the screensaver (owner's "3 a", 2026-10-30)
-  const [musicOpen, setMusicOpen] = useState(false);
-  useEffect(() => {
-    const open = () => (setSettingsOpen(false), setLivingOpen(false), setSaverOpen(false), setSelected(null), setMusicOpen(true));
-    window.addEventListener("hubdeck:open-music", open);
-    return () => window.removeEventListener("hubdeck:open-music", open);
+  // the mixer of elements, where scenes are made (the dev app only, DeckLook.tsx)
+  const [elements, setElements] = useState(false);
+  const go = useCallback((to: Place) => {
+    setPlace(to);
+    api.insightsPlace(to).catch(() => {});
+    setElements(false);
+    setProfileMenu(null);
   }, []);
+  // What's new leads to the panel beside the deck, by the page of it
   useEffect(() => {
-    const open = () => (setSettingsOpen(false), setLivingOpen(false), setSelected(null), setSaverOpen(true));
-    window.addEventListener("hubdeck:open-saver", open);
-    return () => window.removeEventListener("hubdeck:open-saver", open);
-  }, []);
+    const parts = ([["change", "start"], ["can", "can"]] as const).map(([name, page]) => [`hubdeck:open-${name}`, () => (setSelected(null), go("deck"), askForChange(page))] as const);
+    parts.forEach(([name, open]) => window.addEventListener(name, open));
+    return () => parts.forEach(([name, open]) => window.removeEventListener(name, open));
+  }, [go]);
   // a profile just made for an app: the inspector suggests next steps until something is picked
   const [fresh, setFresh] = useState<string | null>(DEMO_PANEL === "fresh" ? "demo-obs" : null);
   const { saved, save } = usePlacements();
@@ -122,7 +122,7 @@ export default function App() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), ms);
   }, []);
-  const { dropAction, moveKey, openControl, copy, paste, pasteLook, clear, isSet, canPaste, opensPage } = useEditing(view, selected, notify);
+  const { dropAction, moveKey, openControl, copy, paste, pasteLook, clear, isSet, canPaste, opensPage, undo } = useEditing(view, selected, notify);
   // a ready-made profile tried and left without Add (Back, or another profile picked) is thrown away
   const tried = useRef<string | null>(null);
   useEffect(() => {
@@ -138,11 +138,7 @@ export default function App() {
   const [ctlMenu, setCtlMenu] = useState<{ c: ControlRef; x: number; y: number } | null>(null);
   // a control picked in the window is to be edited: whatever covers the inspector goes away
   const showInspector = () => {
-    setLivingOpen(false);
-    setSaverOpen(false);
     setProfileOpen(false);
-    setSettingsOpen(false);
-    setGamesOpen(false);
     setGalleryOpen(false);
     setForAppOpen(false);
   };
@@ -161,19 +157,9 @@ export default function App() {
   const [tourOpen, setTourOpen] = useState(DEMO_PANEL === "tour");
   // the first start goes straight into the tour, from its desk check (owner's pick 1a,
   // 2026-10-14); Edit layout from there comes back to it when done
-  // where things are, after "Use as my home deck" (owner's pick 2a): once, over the main window
-  const [guideOpen, setGuideOpen] = useState(DEMO_PANEL === "guide");
-  const startGuide = () => {
-    if (guideSeen()) return;
-    // a key is picked so the inspector shows its editor with "What should it do?"
-    const keys = live.deck.modules.find((m) => m.kind === "keys");
-    if (keys) setSelected({ module: keys.id, kind: keys.kind, index: 0 } as ControlRef);
-    showInspector();
-    setGuideOpen(true);
-  };
   // plugin files opened with HubDeck (a double click, Open with) or dropped on the window: one at a
   // time, each asked about before it installs
-  const [pluginFiles, setPluginFiles] = useState<string[]>(DEMO_PANEL === "pluginfile" ? ["C:\Users\you\Downloads\com.fredemmott.audiooutputswitch.streamDeckPlugin"] : []);
+  const [pluginFiles, setPluginFiles] = useState<string[]>(DEMO_PANEL === "pluginfile" ? ["C:\\Users\\you\\Downloads\\com.fredemmott.audiooutputswitch.streamDeckPlugin"] : []);
   const [dropping, setDropping] = useState(false);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -232,7 +218,12 @@ export default function App() {
       offDrop.then((f) => f());
     };
   }, []);
+  const tip = useTip();
   const setupPending = !!view.state && !view.state.onboarded;
+  // the first start stays on its page until it is left: the deck is saved (and the first start over) before its last words
+  useEffect(() => {
+    if (setupPending) setTourOpen(true);
+  }, [setupPending]);
   const tourShown = (tourOpen || setupPending) && !arranging && !builderOpen;
   // leaving arrange mode confirms every module as it is shown, touched or not
   const toggleArrange = () => {
@@ -272,41 +263,69 @@ export default function App() {
     }
   }, [live.lastTouched]);
 
-  // "Show" on the made-by-itself banner: the profile list was often open already, so the click
-  // looked dead (owner, 2026-10-22); bring the first new profile into view and light it once
+  // "Show" on the made-by-itself banner: the list opens and the first new profile is lit (owner, 2026-10-22:
+  // the click looked dead when the list was open already)
   const showProfiles = (ids: string[]) => {
-    setLeftTab("profiles");
-    window.setTimeout(() => {
-      const row = ids.map((id) => document.querySelector<HTMLElement>(`.prow[data-profile="${CSS.escape(id)}"]`)).find(Boolean);
-      if (!row) return;
-      row.scrollIntoView({ block: "center", behavior: "smooth" });
-      row.classList.remove("is-shown");
-      void row.offsetWidth; // restart the glow on a second click
-      row.classList.add("is-shown");
-    }, 50);
+    setProfileMenu("list");
+    void reveal(ids.map((id) => `.prow[data-profile="${CSS.escape(id)}"]`).join(", "));
   };
 
+  // Escape on the deck: back to the action list, unless something over it or a field takes the key
+  useEffect(() => {
+    // the key's full editor has its own Escape: letting go of the key here drew it anew in the middle of the event, and its
+    // listener was taken off before its turn (the editor stayed open)
+    if (studio || (place !== "deck" && place !== "assistant")) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".popover, .sheet, .sheet-backdrop, .confirm, .wn")) return;
+      if ((e.target as HTMLElement | null)?.closest?.("input, select, textarea")) return (e.target as HTMLElement).blur();
+      setSelected(null);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [place, studio]);
+
+  /** Where a found thing leads: there, lit. */
+  const find: FindGo = (x) => {
+    setStudio(null);
+    if (x.to === "look") return setLookPart(x.part), go("look"), void (x.show && reveal(x.show));
+    if (x.to === "settings") return setSettingsSection(x.section), go("settings"), void (x.show && reveal(x.show));
+    if (x.to === "services") return setServicesTab(x.tab), go("services"), void (x.show && reveal(x.show).then((ok) => ok && document.querySelector<HTMLDetailsElement>(`details${x.show}`)?.setAttribute("open", "")));
+    if (x.to === "profile") return void api.activate(x.id), go("deck");
+    if (x.to === "control") return go("deck"), setSelected(x.control), showInspector();
+    if (x.to === "action") return go("deck"), setSelected(null), showInspector(), setFocusActions({ group: x.group, at: Date.now() }), void reveal(`[data-action-row="${CSS.escape(x.action)}"]`);
+    if (x.what === "newProfile") return setProfileMenu("new");
+    if (x.what === "profileSettings") return setProfileOpen(true);
+    if (x.what === "layout") return go("deck"), void (arranging || toggleArrange());
+    if (x.what === "tour") return setTourOpen(true);
+    if (x.what === "build") return setBuilderOpen(true);
+    if (x.what === "news") return void window.dispatchEvent(new CustomEvent("hubdeck:whats-new"));
+    go(x.what);
+  };
+  const plain = tourShown || builderOpen;
+  const openTour = () => (setTourOpen(true), setGalleryOpen(false), setForAppOpen(false), setProfileOpen(false));
+  const openPlugins = () => (setServicesTab("plugins"), go("services"));
   return (
-    <div className="app">
-      <TopBar
-        kinds={kinds}
-        newRequest={newRequest}
+    <div className={`app${plain ? "" : " has-rail"}`}>
+      {!plain && <Rail place={place} onGo={(to) => (setStudio(null), go(to))} />}
+      <Bar
         live={live}
         view={view}
-        onOpenProfile={() => (setProfileOpen((o) => !o), setSettingsOpen(false), setGalleryOpen(false))}
-        onOpenGallery={() => (setGalleryOpen(true), setSettingsOpen(false), setProfileOpen(false))}
-        onOpenForApp={() => (setForAppOpen(true), setGalleryOpen(false), setSettingsOpen(false), setProfileOpen(false))}
-        onOpenAssistant={() => setLeftTab("assistant")}
-        onOpenTour={() => (setTourOpen(true), setSettingsOpen(false), setGalleryOpen(false), setForAppOpen(false), setProfileOpen(false))}
-        onOpenSettings={() => (setSettingsOpen((o) => !o), setPluginsOpen(false), setGamesOpen(false), setGalleryOpen(false), setForAppOpen(false))}
-        onOpenPlugins={() => (setPluginsOpen((o) => !o), setSettingsOpen(false), setGamesOpen(false), setGalleryOpen(false), setForAppOpen(false))}
-        onOpenGames={() => (setGamesOpen((o) => !o), setSettingsOpen(false))}
+        plain={plain}
+        kinds={kinds}
+        menu={profileMenu}
+        onMenu={setProfileMenu}
+        onFind={find}
+        onOpenProfile={() => (setProfileOpen(true), setGalleryOpen(false))}
+        onTour={openTour}
+        onForApp={() => (setForAppOpen(true), setGalleryOpen(false), setProfileOpen(false))}
+        onAssistant={() => go("assistant")}
       />
       <Banner
         live={live}
         view={view}
+        hold={tourShown}
         onOpenProfiles={showProfiles}
-        onOpenConnections={() => (setSettingsSection("connections"), setSettingsOpen(true))}
+        onOpenConnections={() => (setServicesTab("connections"), go("services"), void reveal("#svc-apps"))}
       />
       {tourShown ? (
         <main className="workspace">
@@ -317,47 +336,59 @@ export default function App() {
             onPlace={save}
             deskCheck={setupPending}
             onArrange={toggleArrange}
-            onClose={(home) => (setTourOpen(false), home && startGuide())}
-            onBuild={() => (setTourOpen(false), setBuilderOpen(true))}
-            onAsk={(message) => (setTourOpen(false), setLeftTab("assistant"), askAssistant(message))}
+            // "Change something" stands beside the deck when nothing is chosen
+            onClose={() => (setTourOpen(false), setSelected(null), go("deck"), showInspector())}
           />
         </main>
       ) : builderOpen ? (
         <main className="workspace">
           <Builder live={live} view={view} saved={saved} onPlace={save} onClose={() => setBuilderOpen(false)} />
         </main>
-      ) : pluginsOpen ? (
-        <main className="workspace">
-          <PluginsTab onClose={() => setPluginsOpen(false)} onInstalled={() => {}} onUse={(id) => (setPluginsOpen(false), setSelected(null), setFocusPlugin({ id, at: Date.now() }))} />
-        </main>
       ) : studio ? (
         <main className="workspace">
           <KeyStudio view={view} control={studio} onClose={() => setStudio(null)} />
         </main>
-      ) : livingOpen && !calibrating && !arranging ? (
-        // the Deck look view over the whole window (owner, 2026-10-28)
+      ) : elements && place === "look" ? (
         <main className="workspace">
           <DeckLook
             view={view}
             keysModule={[...live.deck.modules].filter((m) => m.kind === "keys").sort((a, b) => (a.first ?? 0) - (b.first ?? 0))[0]?.id}
             keysCount={Math.max(15, ...live.deck.modules.filter((m) => m.kind === "keys").map((m) => (m.first ?? 0) + 15))}
             keysTurn={(placeModules(live.deck.modules, saved).find((p) => p.module.kind === "keys")?.rotation ?? 0) + live.deck.turn}
-            onClose={() => setLivingOpen(false)}
+            onClose={() => setElements(false)}
           />
         </main>
-      ) : settingsOpen && !calibrating ? (
+      ) : place === "look" && !calibrating && !arranging ? (
+        <LookPlace
+          part={lookPart}
+          onPart={setLookPart}
+          view={view}
+          onUndo={undo}
+          onElements={import.meta.env.DEV ? () => setElements(true) : undefined}
+          deck={
+            // a press on a key here is a press for the scene: its answer shows on the deck and in the drawing
+            <DeckView live={live} selected={null} onSelect={(c) => c.kind === "keys" && api.effectsPress(c.index % 15).catch(() => {})} onEdge={() => (setLookPart("lights"), void reveal("#look-edge"))} saved={saved} onPlace={save} arranging={false} profile={view.profile} page={view.state?.page ?? null} />
+          }
+        />
+      ) : place === "services" && !calibrating && !arranging ? (
+        <ServicesPlace tab={servicesTab} onTab={setServicesTab} view={view} onUse={(id) => (go("deck"), setSelected(null), setFocusActions({ plugin: id, at: Date.now() }))} />
+      ) : place === "settings" && !calibrating && !arranging ? (
         <main className="workspace">
-          <SettingsPanel live={live} view={view} section={settingsSection} onSection={setSettingsSection} onClose={() => setSettingsOpen(false)} onCalibrate={() => (setCalibrating(true), setSettingsOpen(false))} onTour={() => (setTourOpen(true), setSettingsOpen(false))} onBuild={() => (setBuilderOpen(true), setSettingsOpen(false))} onBrowsePlugins={() => (setPluginsOpen(true), setSettingsOpen(false))} />
+          <SettingsPanel live={live} view={view} section={settingsSection} onSection={setSettingsSection} onCalibrate={() => setCalibrating(true)} onTour={openTour} onBuild={() => setBuilderOpen(true)} />
         </main>
       ) : (
       <main className={`workspace${arranging ? " is-arranging" : ""}`}>
-        <LeftPanel view={view} tab={leftTab} onTab={(tab) => ((tabPicked.current = true), setLeftTab(tab))} onBuild={() => setBuilderOpen(true)} onTour={() => (setTourOpen(true), setSettingsOpen(false))} onNewProfile={() => setNewRequest((n) => n + 1)} onOpenProfile={() => (setProfileOpen(true), setSettingsOpen(false), setGalleryOpen(false), setForAppOpen(false))} />
+        {place === "assistant" && !arranging && !calibrating && (
+          <aside className="library" aria-label={t("assistant.title")}>
+            <AssistantPanel view={view} onTour={openTour} onBuild={() => setBuilderOpen(true)} />
+          </aside>
+        )}
         <section className="center">
           <div className="stage-bar">
             {!arranging && live.deck.modules.some((m) => m.kind === "keys") && <PageBar view={view} />}
             <span className="spacer" />
             {/* a draft the assistant or the user put on the deck for a try: say so, and the way back */}
-            {view.state?.trying && (
+            {view.state?.trying && !view.state.change && (
               <span className="chip is-trying" role="status">
                 <Icon name="play" />
                 {view.state.comparing
@@ -388,6 +419,13 @@ export default function App() {
                 </button>
               </span>
             )}
+            {!arranging && !calibrating && (selected || view.state?.change) && (
+              <button className="chip change-chip" onClick={() => setSelected(null)}>
+                <Icon name="sparkles" />
+                {t("change.open")}
+                {tip && <i className="chip-dot" role="img" aria-label={t("tip.waits")} />}
+              </button>
+            )}
             {live.deck.modules.length > 0 && (
               <button className={`chip layout-chip${arranging ? " is-active" : ""}`} onClick={toggleArrange} title={t("stage.editLayoutHelp")}>
                 <Icon name={arranging ? "check" : "layout-grid"} />
@@ -395,6 +433,7 @@ export default function App() {
               </button>
             )}
           </div>
+          <ChangeBar view={view} onError={notify} />
           <div className="deck-area">
           <DeckView
             live={live}
@@ -408,10 +447,7 @@ export default function App() {
             saved={saved}
             onPlace={save}
             arranging={arranging}
-            onEdge={() => setEdgeOpen(true)}
-            onLiving={() => (setSelected(null), setSaverOpen(false), setMusicOpen(false), setLivingOpen(true))}
-            onSaver={() => (setSelected(null), setLivingOpen(false), setMusicOpen(false), setSaverOpen(true))}
-            onMusic={() => (setSelected(null), setLivingOpen(false), setSaverOpen(false), setMusicOpen(true))}
+            onEdge={() => (setLookPart("lights"), go("look"), void reveal("#look-edge"))}
             onDeselect={() => setSelected(null)}
             profile={view.profile}
             page={view.state?.page ?? null}
@@ -446,8 +482,6 @@ export default function App() {
           {arranging && <BaseTurnPicker live={live} />}
           {arranging && <ShareArrangement live={live} saved={saved} />}
           </div>
-          {/* while arranging the panel on the right says what to check */}
-          {!arranging && <p className="hintbar">{t("app.hint")}</p>}
           {toast && (
             <div className="toast" role="status">
               {toast}
@@ -455,36 +489,43 @@ export default function App() {
           )}
         </section>
         {calibrating ? (
-          <CalibrationPanel onClose={() => setCalibrating(false)} />
+          <CalibrationPanel onClose={() => setCalibrating(false)} turn={(placeModules(live.deck.modules, saved).find((p) => p.module.kind === "keys")?.rotation ?? 0) + live.deck.turn} />
         ) : arranging ? (
           <ArrangePanel onDone={toggleArrange} live={live} saved={saved} onPlace={save} />
-        ) : saverOpen ? (
-          <SaverPanel view={view} onClose={() => setSaverOpen(false)} />
-        ) : musicOpen ? (
-          <MusicPanel onClose={() => setMusicOpen(false)} />
         ) : (
-          <Inspector live={live} selected={selected} view={view} fresh={!!fresh && fresh === view.state?.active} onDismissFresh={() => setFresh(null)} onOpenPlugins={() => (setPluginsOpen(true), setSettingsOpen(false), setGamesOpen(false), setGalleryOpen(false), setForAppOpen(false))} focusPlugin={focusPlugin} onOpenStudio={setStudio} />
+          <Inspector
+            live={live}
+            selected={selected}
+            view={view}
+            fresh={!!fresh && fresh === view.state?.active}
+            onDismissFresh={() => setFresh(null)}
+            onOpenPlugins={openPlugins}
+            focusActions={focusActions}
+            onOpenStudio={setStudio}
+            onBack={() => setSelected(null)}
+            onService={setService}
+            onForApp={() => (setForAppOpen(true), setGalleryOpen(false), setProfileOpen(false))}
+            onAsk={(text) => (go("assistant"), askAssistant(text))}
+            onGoTo={(p) => (p === "services" ? go("services") : (setLookPart(p), go("look")))}
+          />
         )}
       </main>
       )}
       {/* panels open over the window, so a touch on a control still shows its editor (docs/FLOWS.md, difference 4) */}
-      {!tourShown && !arranging && !calibrating && (forAppOpen || galleryOpen || gamesOpen || profileOpen || edgeOpen) && (
-        <Sheet onClose={() => (setForAppOpen(false), setGalleryOpen(false), setGamesOpen(false), setProfileOpen(false), setEdgeOpen(false))}>
-          {edgeOpen ? (
-            <EdgePanel view={view} onClose={() => setEdgeOpen(false)} onAll={() => (setEdgeOpen(false), setSettingsSection("lights"), setSettingsOpen(true))} />
-          ) : forAppOpen ? (
-            <ForAppPanel view={view} kinds={kinds} onClose={() => setForAppOpen(false)} onMade={(id) => (setForAppOpen(false), setFresh(id), setSelected(null))} />
+      {!tourShown && !arranging && !calibrating && (forAppOpen || galleryOpen || profileOpen) && (
+        <Sheet onClose={() => (setForAppOpen(false), setGalleryOpen(false), setProfileOpen(false))}>
+          {forAppOpen ? (
+            <ForAppPanel view={view} kinds={kinds} onClose={() => setForAppOpen(false)} onMade={(id) => (setForAppOpen(false), setFresh(id), setSelected(null), go("deck"))} />
           ) : galleryOpen ? (
             <GalleryPanel live={live} saved={saved} onClose={() => setGalleryOpen(false)} />
-          ) : gamesOpen ? (
-            <GamesPanel view={view} onClose={() => setGamesOpen(false)} />
           ) : (
             <ProfilePanel view={view} onClose={() => setProfileOpen(false)} />
           )}
         </Sheet>
       )}
-      {guideOpen && !tourShown && <Guide onClose={() => setGuideOpen(false)} />}
-      <WhatsNew onboarded={view.state?.onboarded} hold={tourShown || guideOpen} onOpenLook={() => (setSelected(null), setSaverOpen(false), setMusicOpen(false), setSettingsOpen(false), setLivingOpen(true))} />
+      {service && <ServiceSheet id={service} onClose={() => setService(null)} />}
+      <WhatsNew view={view} hold={tourShown} onFind={find} onDeck={() => (setSelected(null), go("deck"))} />
+      <Letter hold={tourShown || !view.state?.onboarded || !!view.state?.inCall || !!view.state?.playing} />
       <ConfirmHost />
       {pluginFiles.length > 0 && <PluginFileSheet key={pluginFiles[0]} path={pluginFiles[0]} onClose={() => setPluginFiles((now) => now.slice(1))} />}
       {dropping && (

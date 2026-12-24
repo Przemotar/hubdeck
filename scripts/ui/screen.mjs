@@ -19,3 +19,8 @@ export function screenClean(dir) {
     .map((l) => l.split("test copy: on the screen:")[1].trim() || "(a window without a title)");
   return [seen.length === 0, seen.length ? seen.join(" | ") : "no window of the test copy on the screen"];
 }
+
+/** "What's new" greets once after an update, over everything: a walk that starts as a user who updated closes it first. */
+export async function pastGreeting(page) {
+  await page.locator(".wn-x").click({ timeout: 4000 }).catch(() => {});
+}

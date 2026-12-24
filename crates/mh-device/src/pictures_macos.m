@@ -2,23 +2,30 @@
 // IOHIDDeviceSetReport, which waits for each 320-byte report before the next; on the owner's deck a
 // q98 key panel took 121-133 ms (2026-10-30, ~8 pictures a second). IOHIDDeviceSetReportWithCallback
 // (IOKit's documented asynchronous form of the same call) keeps several in flight on a device
-// object of our own, scheduled on a dispatch queue; the reports still go out in order on the
-// device's output pipe. Used by pictures.rs. Built without ARC (build.rs): the dispatch objects
-// live in a C struct and are released by hand.
+// object of our own; the reports still go out in order on the device's output pipe.
+//
+// macOS answers every report with a message of its own, ~8700 a second with a scene on keys and dial.
+// Taken on a dispatch queue each of them woke a thread: two thirds of HubDeck's processor time (2026-12-24).
+// So the sending thread takes them itself, on its run loop, many at a time: with the queue full it sleeps for
+// as long as half of the queue takes to go out, then finds that many answers waiting.
+// Used by pictures.rs, under the module's lock. Built without ARC (build.rs).
 #import <Foundation/Foundation.h>
 #import <IOKit/IOKitLib.h>
 #import <IOKit/hid/IOHIDDevice.h>
-#include <stdatomic.h>
+#include <mach/mach_time.h>
+#include <stdbool.h>
+
+// one report on the wire: 85.4 ms for 603, 26.3 for 162 (`examples/pipeline_mac.rs`)
+#define REPORT_S 0.000140
+#define MODE CFSTR("mh-device.pictures")
 
 typedef struct {
     IOHIDDeviceRef device;
-    dispatch_queue_t queue;
-    // the writes in flight, and the first one that failed
-    dispatch_group_t inflight;
-    dispatch_semaphore_t free_slots;
-    // signalled by the device's cancel handler
-    dispatch_semaphore_t cancelled;
-    atomic_int error;
+    // the run loop that takes the answers: the thread's that wrote last
+    CFRunLoopRef loop;
+    // the writes in flight, and the first one of a picture that failed
+    int in_flight;
+    int error;
     int depth;
 } mh_pictures;
 
@@ -32,13 +39,44 @@ static void write_done(void *context, IOReturn result, void *sender, IOHIDReport
     (void)sender; (void)type; (void)report_id; (void)report; (void)length;
     mh_write *w = context;
     mh_pictures *p = w->owner;
-    if (result != kIOReturnSuccess) {
-        int none = 0;
-        atomic_compare_exchange_strong(&p->error, &none, result);
-    }
+    if (result != kIOReturnSuccess && p->error == 0) p->error = result;
+    p->in_flight--;
     free(w);
-    dispatch_semaphore_signal(p->free_slots);
-    dispatch_group_leave(p->inflight);
+}
+
+static double now(void) {
+    static mach_timebase_info_data_t base;
+    if (base.denom == 0) mach_timebase_info(&base);
+    return (double)mach_absolute_time() * base.numer / base.denom / 1e9;
+}
+
+// Takes answers until no more than `want` writes are in flight; false when that took past the deadline.
+static bool wait_for(mh_pictures *p, int want, double deadline) {
+    while (p->in_flight > want) {
+        double left = deadline - now();
+        if (left <= 0) return false;
+        // asleep while they go out; what came is then taken in one go, without a wait
+        double sleep = (p->in_flight - want) * REPORT_S;
+        usleep((useconds_t)((sleep < left ? sleep : left) * 1e6));
+        int before = p->in_flight;
+        while (p->in_flight > 0 && CFRunLoopRunInMode(MODE, 0, true) == kCFRunLoopRunHandledSource) {
+        }
+        // nothing at all: the module is slow or gone; wait for the next answer instead of asking again and again
+        if (p->in_flight == before) CFRunLoopRunInMode(MODE, left < 0.02 ? left : 0.02, true);
+    }
+    return true;
+}
+
+// The answers come to the run loop of the thread that writes; another one may write the next picture.
+static void take_here(mh_pictures *p) {
+    CFRunLoopRef here = CFRunLoopGetCurrent();
+    if (p->loop == here) return;
+    if (p->loop) {
+        IOHIDDeviceUnscheduleFromRunLoop(p->device, p->loop, MODE);
+        CFRelease(p->loop);
+    }
+    p->loop = (CFRunLoopRef)CFRetain(here);
+    IOHIDDeviceScheduleWithRunLoop(p->device, here, MODE);
 }
 
 static int write_reports(void *handle, const uint8_t *data, size_t len, size_t count, double timeout_s);
@@ -65,18 +103,7 @@ void *mh_pictures_open(uint64_t registry_id, int depth, int *code) {
     }
     mh_pictures *p = calloc(1, sizeof *p);
     p->device = device;
-    p->queue = dispatch_queue_create("mh-device.pictures", DISPATCH_QUEUE_SERIAL);
-    p->inflight = dispatch_group_create();
     p->depth = depth < 1 ? 1 : depth;
-    p->free_slots = dispatch_semaphore_create(p->depth);
-    IOHIDDeviceSetDispatchQueue(device, p->queue);
-    // a device on a dispatch queue is cancelled before it is released (IOHIDDevice.h)
-    p->cancelled = dispatch_semaphore_create(0);
-    dispatch_semaphore_t cancelled = p->cancelled;
-    IOHIDDeviceSetCancelHandler(device, ^{
-        dispatch_semaphore_signal(cancelled);
-    });
-    IOHIDDeviceActivate(device);
     *code = kIOReturnSuccess;
     return p;
 }
@@ -94,53 +121,47 @@ int mh_pictures_write(void *handle, const uint8_t *data, size_t len, size_t coun
 
 static int write_reports(void *handle, const uint8_t *data, size_t len, size_t count, double timeout_s) {
     mh_pictures *p = handle;
-    atomic_store(&p->error, 0);
-    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout_s * NSEC_PER_SEC));
+    take_here(p);
+    p->error = 0;
+    double deadline = now() + timeout_s;
     int result = 0;
     for (size_t i = 0; i < count; i++) {
-        if (dispatch_semaphore_wait(p->free_slots, deadline) != 0) {
+        if (p->in_flight >= p->depth && !wait_for(p, p->depth / 2, deadline)) {
             result = kIOReturnTimeout;
             break;
         }
-        int failed = atomic_load(&p->error);
-        if (failed != 0) {
-            dispatch_semaphore_signal(p->free_slots);
-            result = failed;
-            break;
-        }
+        if (p->error != 0) break;
         mh_write *w = malloc(sizeof *w + len);
         w->owner = p;
         memcpy(w->bytes, data + i * len, len);
-        dispatch_group_enter(p->inflight);
+        p->in_flight++;
         IOReturn sent = IOHIDDeviceSetReportWithCallback(p->device, kIOHIDReportTypeOutput, w->bytes[0], w->bytes, (CFIndex)len, timeout_s, write_done, w);
         if (sent != kIOReturnSuccess) {
             free(w);
-            dispatch_semaphore_signal(p->free_slots);
-            dispatch_group_leave(p->inflight);
+            p->in_flight--;
             result = sent;
             break;
         }
     }
     // every write ends before the next picture
-    if (dispatch_group_wait(p->inflight, deadline) != 0 && result == 0) {
+    if (!wait_for(p, 0, deadline) && result == 0) {
         result = kIOReturnTimeout;
     }
-    if (result == 0) {
-        result = atomic_load(&p->error);
-    }
-    return result;
+    return result != 0 ? result : p->error;
 }
 
 void mh_pictures_close(void *handle) {
-    mh_pictures *p = handle;
-    dispatch_group_wait(p->inflight, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
-    IOHIDDeviceCancel(p->device);
-    dispatch_semaphore_wait(p->cancelled, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
-    IOHIDDeviceClose(p->device, kIOHIDOptionsTypeNone);
-    CFRelease(p->device);
-    dispatch_release(p->cancelled);
-    dispatch_release(p->free_slots);
-    dispatch_release(p->inflight);
-    dispatch_release(p->queue);
-    free(p);
+    @autoreleasepool {
+        mh_pictures *p = handle;
+        if (p->loop) take_here(p);
+        bool ended = wait_for(p, 0, now() + 2);
+        if (p->loop) {
+            IOHIDDeviceUnscheduleFromRunLoop(p->device, p->loop, MODE);
+            CFRelease(p->loop);
+        }
+        IOHIDDeviceClose(p->device, kIOHIDOptionsTypeNone);
+        CFRelease(p->device);
+        // a write that never came back still names this: a few bytes left rather than a crash
+        if (ended) free(p);
+    }
 }

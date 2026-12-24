@@ -1,11 +1,15 @@
-//! "Help improve HubDeck" (owner, 2026-12-17): once a week, only after the user said yes, the
+//! "Help improve HubDeck" (owner, 2026-12-17; once a day since 2026-12-22, once a week for a yes to the older list): only after the user said yes, the
 //! numbers that say what is used and what breaks. Every name in a report is an identifier from
-//! HubDeck's own code (an action, a preset, a place in the source); nothing a person typed, no app,
-//! no address, no serial number. The window shows the very report before the yes and after it.
+//! HubDeck's own code (an action, a preset, a place in the source); nothing a person typed, no
+//! address, no serial number; of programs only those on a closed list (`PROGRAMS`), any other is "other". The window shows the very report before the yes and after it.
 //! The server: `server/insights/`.
 //!
 //! Counting starts with the yes; a no (or switching it off) forgets the counts and asks the server
 //! to delete what this installation sent.
+//!
+//! How long an action stands on the deck and which places of the window are opened came with 0.3.0 (owner, 2026-12-21).
+//! Who said yes before that said yes to a shorter list: they are asked once whether the report may say more, and until
+//! they say so neither is counted (`File::wider`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -25,18 +29,85 @@ const ENDPOINT: &str = "https://hubdeck-insights.przemotar.workers.dev";
 /// A test copy's server (`HUBDECK_AUTOMATION` only), e.g. a local `wrangler dev`.
 const TEST_ENDPOINT: &str = "HUBDECK_INSIGHTS_URL";
 
-const EVERY_DAYS: i64 = 7;
-/// The question comes after this many days with HubDeck, not at the first start.
-const ASK_AFTER_DAYS: i64 = 3;
+/// Days between reports: of who said yes to the list of 0.3.0, and of who has only said yes to the one before.
+const EVERY_DAYS: i64 = 1;
+const EVERY_DAYS_BEFORE: i64 = 7;
 const SAVE_EVERY: Duration = Duration::from_secs(120);
 /// A knob turned is one use, not one a detent.
 const ONE_TURN: Duration = Duration::from_secs(5);
 /// Different places of errors kept in a week.
 const MAX_PLACES: usize = 60;
 
+/// The programs a report may name when they have a key, a knob or a profile; a test keeps this and the server's list the same.
+const PROGRAMS: [&str; 63] = [
+    "1password",
+    "adobeaudition",
+    "afterfx",
+    "battle.net",
+    "bitwarden",
+    "blender",
+    "brave",
+    "calculator",
+    "chrome",
+    "claude",
+    "code",
+    "cs2",
+    "cursor",
+    "davinci-resolve",
+    "discord",
+    "ea",
+    "epicgameslauncher",
+    "excel",
+    "explorer",
+    "figma",
+    "firefox",
+    "gimp",
+    "gog-galaxy",
+    "illustrator",
+    "inkscape",
+    "keepass",
+    "krita",
+    "lightroom",
+    "msedge",
+    "notepad",
+    "notepad++",
+    "notion",
+    "obs64",
+    "obsidian",
+    "olk",
+    "onenote",
+    "opera",
+    "outlook",
+    "photoshop",
+    "powerpnt",
+    "powershell",
+    "premiere-pro",
+    "reaper",
+    "rider",
+    "signal",
+    "slack",
+    "spotify",
+    "starcitizen",
+    "steam",
+    "streamlabs-obs",
+    "teams",
+    "telegram",
+    "thunderbird",
+    "tidal",
+    "unity",
+    "unrealeditor",
+    "vivaldi",
+    "vlc",
+    "whatsapp",
+    "windowsterminal",
+    "winword",
+    "zen",
+    "zoom",
+];
+
 /// The presets of Deck look by name (`engine.ts` THEMES; a test keeps the two the same). Any other
 /// name in a profile (a trial, a file edited by hand) is not sent.
-const PRESETS: [&str; 27] = [
+const PRESETS: [&str; 31] = [
     "halloween-hill",
     "halloween-hollow",
     "halloween-night",
@@ -47,7 +118,11 @@ const PRESETS: [&str; 27] = [
     "japan-sakura",
     "japan-koi",
     "japan-tokyo-rain",
+    "calm-aquarium",
+    "calm-fireplace",
     "clockwork",
+    "calm-lava-lamp",
+    "calm-summer-night",
     "newyear-midnight",
     "christmas-gingerbread",
     "christmas-first-star",
@@ -72,6 +147,17 @@ struct Uses {
     failed: u64,
 }
 
+/// How long an action was to be seen, seconds.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+struct Stood {
+    keys: u64,
+    dial: u64,
+}
+
+/// The places of the window (`Shell.tsx` Place); no other name is counted.
+const PLACES: [&str; 6] = ["deck", "look", "games", "assistant", "services", "settings"];
+
 /// A preset on the keys: how long, and how often the user put it on a profile.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -88,6 +174,10 @@ struct Counts {
     shown: BTreeMap<String, Shown>,
     /// Screensavers, seconds.
     savers: BTreeMap<String, u64>,
+    /// By action, on the page that shows and on the dial.
+    stood: BTreeMap<String, Stood>,
+    /// How often each place of the window was opened.
+    places: BTreeMap<String, u64>,
     errors: BTreeMap<String, u64>,
     crashes: u64,
 }
@@ -98,7 +188,16 @@ struct Counts {
 struct File {
     /// The question was answered (either way): it does not come back by itself.
     asked: bool,
+    /// The day of that answer (none for answers before 0.3.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    asked_on: Option<String>,
     on: bool,
+    /// The yes was to the list of 0.3.0, with the time on the deck and the window's places.
+    wider: bool,
+    /// A control was set in the window since the yes: the deck is not only what the start or the assistant made.
+    by_hand: bool,
+    /// Whether the report may say more was asked of who had said yes before, and answered.
+    asked_wider: bool,
     /// A random number of this installation, made at the yes, gone at the no.
     install: Option<String>,
     /// The day counting started, or of the last report sent (`2026-12-17`).
@@ -120,6 +219,8 @@ struct State_ {
     /// Each profile's preset as last seen: another one is the user's pick, a change of profile is not.
     /// Only in memory, by the profile's id.
     worn: BTreeMap<String, String>,
+    /// Up to when what stands on the deck is counted.
+    stood_at: Option<Instant>,
 }
 
 static STATE: Mutex<Option<State_>> = Mutex::new(None);
@@ -148,7 +249,7 @@ impl State_ {
     }
 }
 
-fn endpoint() -> Option<String> {
+pub(super) fn endpoint() -> Option<String> {
     let url = match crate::automation::get() {
         Some(_) => std::env::var(TEST_ENDPOINT).unwrap_or_default(),
         None => ENDPOINT.to_string(),
@@ -156,12 +257,12 @@ fn endpoint() -> Option<String> {
     (!url.is_empty()).then(|| url.trim_end_matches('/').to_string())
 }
 
-fn today() -> String {
+pub(super) fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 /// Whole days from `from` to `to` (both start with `2026-12-17`); None when one is not a day.
-fn days_between(from: &str, to: &str) -> Option<i64> {
+pub(super) fn days_between(from: &str, to: &str) -> Option<i64> {
     let day = |s: &str| chrono::NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok();
     Some((day(to)? - day(from)?).num_days())
 }
@@ -172,7 +273,7 @@ pub fn init(data_dir: &Path) {
     }
     let path = data_dir.join("insights.json");
     let file: File = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let mut s = State_ { path, file, saved: Instant::now(), dirty: false, last_turn: BTreeMap::new(), now: None, worn: BTreeMap::new() };
+    let mut s = State_ { path, file, saved: Instant::now(), dirty: false, last_turn: BTreeMap::new(), now: None, worn: BTreeMap::new(), stood_at: None };
     // the guard leaves a crash report beside: one more crash for the next report
     if s.file.on && data_dir.join(crate::guard::REPORT).is_file() {
         s.file.counts.crashes += 1;
@@ -218,12 +319,17 @@ fn tick(app: &AppHandle) {
             Err(e) => log::info!("usage reports: the server did not delete yet: {e}"),
         }
     }
-    let due = with(|s| s.file.on && s.file.install.is_some() && s.file.sent.as_deref().and_then(|d| days_between(d, &today())).is_none_or(|d| !(0..EVERY_DAYS).contains(&d))).unwrap_or(false);
+    let due = with(|s| {
+        s.file.on
+            && s.file.install.is_some()
+            && s.file.sent.as_deref().and_then(|d| days_between(d, &today())).is_none_or(|d| !(0..if s.file.wider { EVERY_DAYS } else { EVERY_DAYS_BEFORE }).contains(&d))
+    })
+    .unwrap_or(false);
     if !due {
         return;
     }
     let engine = app.state::<Engine>();
-    let Some((report, counted)) = current(&engine) else { return };
+    let Some((report, counted)) = current(&engine, false) else { return };
     match agent.post(format!("{url}/v1/usage")).send_json(&report) {
         Ok(_) => {
             with(|s| {
@@ -236,7 +342,7 @@ fn tick(app: &AppHandle) {
                 s.file.since = Some(today());
                 s.save();
             });
-            log::info!("usage reports: this week's report is sent");
+            log::info!("usage reports: a report is sent");
         }
         Err(e) => log::info!("usage reports: not sent, tried again in an hour: {e}"),
     }
@@ -265,6 +371,19 @@ fn minus(all: &Counts, sent: &Counts) -> Counts {
         }
     }
     left.savers.retain(|_, n| *n > 0);
+    for (id, t) in &sent.stood {
+        if let Some(l) = left.stood.get_mut(id) {
+            l.keys = l.keys.saturating_sub(t.keys);
+            l.dial = l.dial.saturating_sub(t.dial);
+        }
+    }
+    left.stood.retain(|_, t| t.keys + t.dial > 0);
+    for (place, n) in &sent.places {
+        if let Some(l) = left.places.get_mut(place) {
+            *l = l.saturating_sub(*n);
+        }
+    }
+    left.places.retain(|_, n| *n > 0);
     for (place, n) in &sent.errors {
         if let Some(l) = left.errors.get_mut(place) {
             *l = l.saturating_sub(*n);
@@ -329,7 +448,49 @@ pub fn note_shown(what: Option<(&str, Option<&str>, Option<&str>)>) {
     with(|s| s.shown(what, Instant::now()));
 }
 
+/// Whether a second or more of what stands on the deck is still to be counted: the engine asks at every tick and
+/// gathers the actions only then.
+pub fn stood_due() -> bool {
+    ON.load(Ordering::Relaxed) && with(|s| s.file.wider && s.stood_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))).unwrap_or(false)
+}
+
+/// The actions to be seen now, on the keys' page that shows and on the dial; none while the screens are dark or show
+/// something else.
+pub fn note_stood(keys: &[&str], dial: &[&str]) {
+    with(|s| s.stood(keys, dial, Instant::now()));
+}
+
 impl State_ {
+    fn stood(&mut self, keys: &[&str], dial: &[&str], at: Instant) {
+        let since = self.stood_at.replace(at);
+        let Some(seconds) = since.map(|s| at.duration_since(s).as_secs()).filter(|_| self.file.wider) else { return };
+        if seconds == 0 {
+            self.stood_at = since;
+            return;
+        }
+        // a computer that slept in between was not showing anything
+        if seconds > 60 {
+            return;
+        }
+        // the rest of a second is not lost
+        self.stood_at = since.map(|s| s + Duration::from_secs(seconds));
+        let names = |ids: &[&str]| ids.iter().filter_map(|id| action_name(id)).collect::<BTreeSet<_>>();
+        for name in names(keys) {
+            self.file.counts.stood.entry(name.to_string()).or_default().keys += seconds;
+        }
+        for name in names(dial) {
+            self.file.counts.stood.entry(name.to_string()).or_default().dial += seconds;
+        }
+        self.changed();
+    }
+
+    fn opened(&mut self, place: &str) {
+        if let Some(p) = PLACES.iter().find(|p| **p == place).filter(|_| self.file.on && self.file.wider) {
+            *self.file.counts.places.entry(p.to_string()).or_default() += 1;
+            self.changed();
+        }
+    }
+
     fn shown(&mut self, what: Option<(&str, Option<&str>, Option<&str>)>, at: Instant) {
         let name = what.map(|(_, theme, saver)| saver.map_or((look_name(theme), false), |id| (saver_name(id), true)));
         let same = match (&self.now, name) {
@@ -404,7 +565,7 @@ fn panic_place(text: &str) -> Option<String> {
     place(file, line.parse().ok()?)
 }
 
-fn head() -> Value {
+pub(super) fn head() -> Value {
     // "11 (26200)" -> "11"
     let os_version = sysinfo::System::os_version().unwrap_or_default().split(' ').next().unwrap_or_default().to_string();
     json!({
@@ -417,10 +578,37 @@ fn head() -> Value {
 }
 
 /// The report about these settings and profiles.
-fn build<'a>(settings: &Settings, profiles: impl Iterator<Item = &'a Profile>, modules: BTreeMap<String, u32>, counts: &Counts, days: i64) -> Value {
+/// The known programs the profiles have a place for, by how many places; the others together.
+fn programs<'a>(profiles: impl Iterator<Item = &'a Profile>) -> BTreeMap<&'static str, u64> {
+    use super::actions::param_str;
+    let mut out = BTreeMap::new();
+    let mut note = |name: &str| {
+        let stem = super::profile::app_stem(name);
+        if !stem.is_empty() {
+            *out.entry(PROGRAMS.iter().find(|p| **p == stem).copied().unwrap_or("other")).or_default() += 1;
+        }
+    };
+    for p in profiles {
+        p.apps.iter().for_each(|a| note(a));
+        for b in p.controls.values() {
+            match b.action.as_str() {
+                // a page, a folder and a document are not programs
+                "core.launch" if [".exe", ".app"].iter().any(|e| param_str(&b.params, "target").trim().to_lowercase().ends_with(e)) => note(param_str(&b.params, "target")),
+                "core.volume" if param_str(&b.params, "target") == "app" => note(param_str(&b.params, "app")),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// `wider`: with the time on the deck, the window's places and the known programs.
+fn build<'a>(settings: &Settings, profiles: impl Iterator<Item = &'a Profile>, modules: BTreeMap<String, u32>, counts: &Counts, days: i64, wider: bool, by_hand: bool) -> Value {
     let (mut presets, mut layers, mut savers, mut features) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     let mut set: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut count = 0;
+    let profiles: Vec<&Profile> = profiles.collect();
+    let (known, assistant) = (programs(profiles.iter().copied()), profiles.iter().any(|p| p.assistant));
     let preset = |id: &str| PRESETS.iter().find(|p| **p == id).copied();
     let saver = |id: &str| (!id.is_empty()).then(|| saver_name(id));
     savers.extend(saver(&settings.saver));
@@ -468,6 +656,16 @@ fn build<'a>(settings: &Settings, profiles: impl Iterator<Item = &'a Profile>, m
         let bound = set.get(id.as_str()).copied().unwrap_or(0);
         actions.insert(id, json!({ "set": bound, "used": u.used, "failed": u.failed }));
     }
+    if wider {
+        for id in counts.stood.keys() {
+            actions.entry(id).or_insert_with(|| json!({ "set": 0, "used": 0, "failed": 0 }));
+        }
+        for (id, a) in &mut actions {
+            let t = counts.stood.get(*id).cloned().unwrap_or_default();
+            a["minutes"] = json!((t.keys + 30) / 60);
+            a["dialMinutes"] = json!((t.dial + 30) / 60);
+        }
+    }
     let shown: BTreeMap<&String, Value> = counts.shown.iter().map(|(id, p)| (id, json!({ "minutes": (p.seconds + 30) / 60, "picked": p.picked }))).collect();
     let saver_minutes: BTreeMap<&String, u64> = counts.savers.iter().map(|(id, s)| (id, (s + 30) / 60)).collect();
     let mut report = head();
@@ -479,13 +677,29 @@ fn build<'a>(settings: &Settings, profiles: impl Iterator<Item = &'a Profile>, m
     });
     if let (Some(r), Value::Object(m)) = (report.as_object_mut(), more) {
         r.extend(m);
+        if wider {
+            r.insert("places".into(), json!(counts.places));
+            r.insert("programs".into(), json!(known));
+            r.insert(
+                "start".into(),
+                json!(if assistant {
+                    "assistant"
+                } else if by_hand {
+                    "hand"
+                } else {
+                    "starter"
+                }),
+            );
+            r.insert("daily".into(), json!(true));
+        }
     }
     report
 }
 
-/// This installation's report as it would go now, and the counts in it.
-fn current(engine: &Engine) -> Option<(Value, Counts)> {
-    let (install, counts, since) = with(|s| (s.file.install.clone(), s.file.counts.clone(), s.file.since.clone()))?;
+/// This installation's report as it would go now, and the counts in it. `asked`: as it would be after the yes the
+/// window asks for.
+fn current(engine: &Engine, asked: bool) -> Option<(Value, Counts)> {
+    let (install, counts, since, wider, by_hand) = with(|s| (s.file.install.clone(), s.file.counts.clone(), s.file.since.clone(), s.file.wider || asked, s.file.by_hand))?;
     let mut modules: BTreeMap<String, u32> = BTreeMap::new();
     for m in &engine.deck().snapshot().modules {
         *modules.entry(m.kind.to_string()).or_default() += 1;
@@ -495,7 +709,7 @@ fn current(engine: &Engine) -> Option<(Value, Counts)> {
         let s = engine.lock();
         // drafts of the assistant are not profiles yet
         let drafts = &s.store.settings.drafts;
-        build(&s.store.settings, s.store.profiles.values().filter(|p| !drafts.contains(&p.id)), modules, &counts, days)
+        build(&s.store.settings, s.store.profiles.values().filter(|p| !drafts.contains(&p.id)), modules, &counts, days, wider, by_hand)
     };
     report["install"] = json!(install.unwrap_or_else(|| "made when you say yes".into()));
     if crate::automation::get().is_some() || cfg!(debug_assertions) || option_env!("HUBDECK_TEST_BUILD").is_some() {
@@ -521,25 +735,79 @@ pub struct View {
     on: bool,
     /// The question is due.
     ask: bool,
+    /// The report says how long an action stands on the deck and which places of the window are opened.
+    wider: bool,
+    /// Who said yes to the shorter list is to be asked whether it may.
+    ask_wider: bool,
     /// The day of the last report.
     sent: Option<String>,
 }
 
-#[tauri::command]
-pub fn insights_get() -> View {
-    let since = super::usage::since();
-    with(|s| View { available: true, on: s.file.on, ask: !s.file.asked && days_between(&since, &today()).is_some_and(|d| d >= ASK_AFTER_DAYS), sent: s.file.sent.clone() }).unwrap_or(View {
-        available: false,
-        on: false,
-        ask: false,
-        sent: None,
-    })
+/// The question comes the day after the first start, once the deck is set up (owner, 2026-12-22, his pick: by then one
+/// has used it; it was three days, and for some hours right after the guide).
+fn due_to_ask(set_up: bool, first_start: &str, today: &str) -> bool {
+    set_up && days_between(first_start, today).is_some_and(|d| d >= 1)
 }
 
-/// The report as it would go now, word for word.
 #[tauri::command]
-pub fn insights_report(engine: State<'_, Engine>) -> Option<Value> {
-    current(&engine).map(|(r, _)| r)
+pub fn insights_get() -> View {
+    let due = due_to_ask(SET_UP.load(Ordering::Relaxed), &super::usage::since(), &today());
+    with(|s| View { available: true, on: s.file.on, ask: !s.file.asked && due, wider: s.file.wider, ask_wider: s.file.on && !s.file.wider && !s.file.asked_wider, sent: s.file.sent.clone() })
+        .unwrap_or(View { available: false, on: false, ask: false, wider: false, ask_wider: false, sent: None })
+}
+
+/// The question about reports stands in the window, or was answered in the last days: nothing else
+/// asks anything of the user then.
+pub(super) fn just_asked(days: i64) -> bool {
+    if insights_get().ask || insights_get().ask_wider {
+        return true;
+    }
+    with(|s| s.file.asked_on.as_deref().and_then(|d| days_between(d, &today())).is_some_and(|d| (0..days).contains(&d))).unwrap_or(false)
+}
+
+/// The report as it would go now, word for word; `asked`: as it would be after a yes.
+#[tauri::command]
+pub fn insights_report(engine: State<'_, Engine>, asked: bool) -> Option<Value> {
+    current(&engine, asked).map(|(r, _)| r)
+}
+
+/// Whether the report of who said yes before 0.3.0 may say more. Asked once.
+#[tauri::command]
+pub fn insights_wider(yes: bool) -> View {
+    with(|s| {
+        s.file.asked_wider = true;
+        s.file.wider |= yes && s.file.on;
+        s.stood_at = None;
+        s.save();
+    });
+    insights_get()
+}
+
+/// The first start's guide is over (or was, at an earlier start).
+static SET_UP: AtomicBool = AtomicBool::new(false);
+
+pub fn set_up() {
+    SET_UP.store(true, Ordering::Relaxed);
+}
+
+/// A control was set in the window.
+pub fn note_by_hand() {
+    if ON.load(Ordering::Relaxed) {
+        with(|s| {
+            if !s.file.by_hand {
+                s.file.by_hand = true;
+                s.save();
+            }
+        });
+    }
+}
+
+/// The user opened a place of the window.
+#[tauri::command]
+pub fn insights_place(place: String) {
+    if ON.load(Ordering::Relaxed) {
+        with(|s| s.opened(&place));
+    }
 }
 
 /// Yes or no. A no forgets the counts here and deletes the reports at the server.
@@ -547,7 +815,7 @@ pub fn insights_report(engine: State<'_, Engine>) -> Option<Value> {
 pub fn insights_set(on: bool) -> View {
     with(|s| switch(&mut s.file, on, &today()));
     with(State_::save);
-    with(|s| (s.now, s.worn) = (None, BTreeMap::new()));
+    with(|s| (s.now, s.worn, s.stood_at) = (None, BTreeMap::new(), None));
     ON.store(with(|s| s.file.on).unwrap_or(false), Ordering::Relaxed);
     if let Some(tx) = WAKE.get() {
         let _ = tx.send(());
@@ -557,11 +825,15 @@ pub fn insights_set(on: bool) -> View {
 
 fn switch(f: &mut File, on: bool, today: &str) {
     f.asked = true;
+    f.asked_on = Some(today.to_string());
     if on == f.on {
         return;
     }
     f.on = on;
+    // the yes is given beside the whole list
+    f.wider = on;
     f.counts = Counts::default();
+    f.by_hand = false;
     f.since = on.then(|| today.to_string());
     if on {
         f.install = Some(uuid::Uuid::new_v4().to_string());
@@ -620,7 +892,7 @@ mod tests {
         settings.saver = SECRET.into();
         settings.ha_url = Some(format!("http://{SECRET}.local"));
         settings.language = SECRET.into();
-        let report = build(&settings, [&p, &q].into_iter(), BTreeMap::from([("keys".to_string(), 1)]), &Counts::default(), 7);
+        let report = build(&settings, [&p, &q].into_iter(), BTreeMap::from([("keys".to_string(), 1)]), &Counts::default(), 7, true, false);
         let text = report.to_string();
         assert!(!text.contains("Secret") && !text.contains("Anna"), "{text}");
         assert_eq!(report["presets"], json!(["neon-circuit"]));
@@ -680,6 +952,7 @@ mod tests {
             last_turn: BTreeMap::new(),
             now: None,
             worn: BTreeMap::new(),
+            stood_at: None,
         };
         let t0 = Instant::now();
         let at = |s: u64| t0 + Duration::from_millis(s * 1000 + 10);
@@ -706,6 +979,83 @@ mod tests {
         assert_eq!(c.savers, [("fire".to_string(), 11)].into());
         s.shown(Some(("q", Some("Secret Anna"), None)), at(8001));
         assert_eq!(s.file.counts.shown["own"].picked, 1, "a name that is not ours goes as the user's own");
+    }
+
+    #[test]
+    fn what_stands_on_the_deck_is_counted_only_after_a_yes_to_it() {
+        let state = |file: File| State_ {
+            path: std::env::temp_dir().join("hubdeck-insights-stood.json"),
+            file,
+            saved: Instant::now(),
+            dirty: false,
+            last_turn: BTreeMap::new(),
+            now: None,
+            worn: BTreeMap::new(),
+            stood_at: None,
+        };
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // a file of 0.2.9: on, nothing said about the longer list
+        let mut s = state(serde_json::from_value(json!({ "asked": true, "on": true, "install": "x" })).unwrap());
+        for t in 0..10 {
+            s.stood(&["core.launch"], &["core.volume"], at(t * 1000));
+            s.opened("look");
+        }
+        assert_eq!(s.file.counts, Counts::default());
+        let settings: Settings = serde_json::from_value(json!({ "active": "a", "fallback": "a" })).unwrap();
+        let old = build(&settings, std::iter::empty(), BTreeMap::new(), &s.file.counts, 7, false, false).to_string();
+        assert!(!old.contains("inutes\":0") && !old.contains("places"), "{old}");
+        s.file.wider = true;
+        s.stood_at = None;
+        // every 40 ms for 90 s, two keys with the same action are one
+        for t in 0..=2250 {
+            s.stood(&["core.launch", "core.launch", "com.Secret Anna.do"], &["core.volume"], at(20_000 + t * 40));
+        }
+        s.stood(&["core.launch"], &[], at(9_000_000)); // the computer slept
+        for place in ["look", "look", "deck", "Secret Anna"] {
+            s.opened(place);
+        }
+        let c = &s.file.counts;
+        assert_eq!((c.stood["core.launch"].keys, c.stood["plugin"].keys, c.stood["core.volume"].dial), (90, 90, 90));
+        assert_eq!(c.places, [("deck".to_string(), 1), ("look".to_string(), 2)].into());
+        let report = build(&settings, std::iter::empty(), BTreeMap::new(), c, 7, true, true);
+        assert_eq!(report["actions"]["core.launch"], json!({ "set": 0, "used": 0, "failed": 0, "minutes": 2, "dialMinutes": 0 }));
+        assert_eq!(report["places"], json!({ "deck": 1, "look": 2 }));
+        assert!(!report.to_string().contains("Anna"));
+        assert_eq!(minus(c, c), Counts::default());
+        let mut f = File::default();
+        switch(&mut f, true, "2026-12-21");
+        assert!(f.wider, "a new yes is to the whole list");
+    }
+
+    #[test]
+    fn a_program_is_named_only_when_it_is_on_the_list() {
+        let js = include_str!("../../../../server/insights/src/report.js");
+        let list = &js[js.find("export const PROGRAMS").expect("PROGRAMS")..];
+        let ids: Vec<&str> = list[..list.find("];").expect("its end")].split('"').skip(1).step_by(2).collect();
+        assert_eq!(ids, PROGRAMS, "the server's list");
+        let mut p = Profile::new("Anna's");
+        p.apps = vec!["Photoshop.exe".into(), "Annas Diary.exe".into()];
+        let key = |action: &str, params: Value| serde_json::from_value::<super::super::profile::Binding>(json!({ "action": action, "params": params })).unwrap();
+        p.controls.insert("keys.0".into(), key("core.launch", json!({ "target": "C:\\Users\\Anna\\Spotify.exe" })));
+        p.controls.insert("keys.1".into(), key("core.launch", json!({ "target": "https://anna.example/spotify" })));
+        p.controls.insert("keys.2".into(), key("core.launch", json!({ "target": "C:\\Users\\Anna\\letter.docx" })));
+        p.controls.insert("knobs.0".into(), key("core.volume", json!({ "target": "app", "app": "spotify.exe" })));
+        assert_eq!(programs([&p].into_iter()), [("photoshop", 1), ("spotify", 2), ("other", 1)].into());
+        let settings: Settings = serde_json::from_value(json!({ "active": "a", "fallback": "a" })).unwrap();
+        let of = |p: &Profile, wider, by_hand| build(&settings, [p].into_iter(), BTreeMap::new(), &Counts::default(), 1, wider, by_hand);
+        assert!(of(&p, false, true).get("programs").is_none() && of(&p, false, true).get("start").is_none(), "not before a yes to it");
+        assert!(!of(&p, true, true).to_string().contains("nna"));
+        assert_eq!((of(&p, true, false)["start"].as_str(), of(&p, true, true)["start"].as_str()), (Some("starter"), Some("hand")));
+        p.assistant = true;
+        assert_eq!(of(&p, true, true)["start"], "assistant");
+    }
+
+    #[test]
+    fn the_question_waits_for_the_next_day_and_a_deck_that_is_set_up() {
+        assert!(!due_to_ask(true, "2026-12-22 23:50", "2026-12-22"), "not on the first day");
+        assert!(due_to_ask(true, "2026-12-22 23:50", "2026-12-23"));
+        assert!(!due_to_ask(false, "2026-12-20 10:00", "2026-12-23"), "the guide was never finished");
     }
 
     #[test]

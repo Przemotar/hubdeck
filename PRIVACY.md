@@ -18,21 +18,26 @@ What leaves your computer, and only when you use the feature:
 | Stream Deck plugins | whatever each plugin does; they are separate programs |
 | The deck assistant | your messages, and with your OK a list of the apps you used most, go to Anthropic through your own Claude Code; nothing is sent until you start a talk |
 | Report a problem | a GitHub issue form opens in your browser; you choose what to send |
-| Help improve HubDeck (off until you say yes) | once a week, a short report to the maker's own server; see below |
+| Help improve HubDeck (off until you say yes) | once a day, a short report to the maker's own server; see below |
 | Send a crash report (only with your click) | the text the window shows you, with HubDeck's version, your system's version and the place in the code; kept for 90 days |
+| Write to the author (only with your click) | what you wrote, the e-mail or name you gave if you want an answer, HubDeck's version and your system's version, to the maker's own server; kept for a year, then deleted |
 
 ## Help improve HubDeck
 
-After a few days HubDeck asks once whether it may send a weekly report. Until you say yes, nothing is
+The day after your first start, once your deck is set up, HubDeck asks once whether it may send a daily report. Until you say yes, nothing is
 counted for it and nothing is sent. The window shows the very report, word for word, before you decide
 and at any time later (Settings > Help).
 
 **What is in it**: HubDeck's version, your system and its version, the window's language, how many modules of
 each kind and how many profiles you have; which of HubDeck's own presets, screensavers, options and actions
-you use, how often and for how long; how often something failed, and where in HubDeck's code; and a random
+you use, how often and for how long; how long each action is to be seen on the keys and the dial, and which
+places of HubDeck's window you open and how often; which programs of a closed list of about 60 well-known ones (Spotify,
+Discord, OBS, Photoshop…) have a key, a knob or a profile, any other only as a number of "others"; whether your layout is as made
+at the start, made with the assistant or set by hand (these four since 0.3.0; whoever said yes before is asked once, and
+until then none of them is in the report, which stays weekly); how often something failed, and where in HubDeck's code; and a random
 number made when you say yes, so that one computer is counted once.
 
-**What is never in it**: your texts and labels, names of profiles, apps or files, addresses, passwords,
+**What is never in it**: your texts and labels, names of profiles, of files and of programs outside that list, addresses, passwords,
 serial numbers, what you typed or played.
 
 **Where it goes**: a server of the maker's at Cloudflare, with its database in the European Union. Your IP
@@ -43,6 +48,10 @@ delete what this computer sent. The code of both sides is in this repository
 (`app/src-tauri/src/engine/insights.rs`, `server/insights/`).
 
 ## What stays on your computer
+
+The key that lights up because you mostly press it next (Look > Motion) is learnt by counting: names of programs and places of
+keys with a number each, in `next.json`; a button there forgets it. What you copied, the live pictures of windows and the keys you
+recorded for the Crank are in memory only, and gone when you close them or HubDeck.
 
 Counting which keys you press (for the assistant, and for the next day's "you never used this
 knob" card after the tour) is off until you switch it on, stays on your computer, and switching it

@@ -28,6 +28,11 @@ pub fn icon_color(hue: f32) -> String {
     hsl(hue, 0.75, 0.70)
 }
 
+/// The same hue on a key whose state is on: lit from inside.
+pub fn lit_color(hue: f32) -> String {
+    hsl(hue, 0.92, 0.76)
+}
+
 fn hsl(h: f32, s: f32, l: f32) -> String {
     let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     let hp = (h.rem_euclid(360.0)) / 60.0;
@@ -68,17 +73,27 @@ pub fn hue_of(hex: &str) -> Option<f32> {
 /// The group hue of an action, for keys that come without a tint of their own.
 pub fn hue_for_action(action: &str, params: &serde_json::Value) -> Option<f32> {
     let target = super::actions::param_str(params, "target");
+    // a service has one colour everywhere: here, in the window's list and among the services
+    // OBS is not red: red says "look here" (muted, live; the owner's pick, 2026-12-22)
+    let service = [("obs.", 52.0), ("streamlabs.", 168.0), ("twitch.", 264.0), ("spotify.", 142.0), ("ha.", hue::LIVE), ("midi.", 38.0), ("vjoy.", 24.0), ("claude.", 18.0)];
+    if let Some((_, h)) = service.iter().find(|(start, _)| action.starts_with(start)) {
+        return Some(*h);
+    }
+    // a time that runs out has the colours it has on the dial
+    if let Some(h) = [("core.timer", 24.0), ("core.pomodoro", 345.0)].iter().find(|(a, _)| *a == action).map(|(_, h)| *h) {
+        return Some(h);
+    }
     Some(match action {
         "core.media" | "core.seek" | "core.nowPlaying" => hue::MEDIA,
         "core.mic" => hue::MIC,
         "core.volume" if target == "mic" => hue::MIC,
         "core.volume" | "core.audioDevice" | "core.sound" => hue::SOUND,
-        "core.page" | "core.profile" => hue::NAV,
-        "core.launch" => hue::APP,
+        "core.page" | "core.nextPage" | "core.previousPage" | "core.profile" | "core.modes" | "core.dialGallery" => hue::NAV,
+        "core.launch" | "core.windows" | "core.arrange" | "core.desk" | "core.cutout" | "core.clipboard" => hue::APP,
         "core.game" | "core.games" => hue::GAME,
-        "core.clock" | "core.timer" | "core.pomodoro" | "core.monitor" | "core.live" => hue::LIVE,
-        "core.hotkey" | "core.text" | "core.multi" | "core.run" => hue::TOOL,
-        "core.lighting" | "core.deckBrightness" | "core.brightness" => hue::SHOW,
+        "core.clock" | "core.monitor" | "core.live" | "core.state" => hue::LIVE,
+        "core.hotkey" | "core.text" | "core.multi" | "core.toggle" | "core.run" | "core.http" | "core.scroll" | "core.crank" | "core.away" => hue::TOOL,
+        "core.lighting" | "core.deckBrightness" | "core.brightness" | "core.dayMode" | "core.saver" | "core.pet" | "core.monitorInput" | "core.monitorVolume" => hue::SHOW,
         _ => return None,
     })
 }
@@ -109,6 +124,13 @@ pub fn apply(profile: &mut Profile) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn every_action_has_a_colour_of_its_group() {
+        for a in super::super::actions::all() {
+            assert!(hue_for_action(a.id, &json!({})).is_some(), "{} would be a grey key", a.id);
+        }
+    }
 
     #[test]
     fn hues_colors_and_the_look() {

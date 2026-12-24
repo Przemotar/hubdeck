@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, editProfile, type Look, baseKind, canRun, DISCORD, inSeasonFirst, outOfSeason, SEASON_ICON, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, seasonDates, seasonOf, themeTitle, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
+import { api, editProfile, type Look, baseKind, canRun, DISCORD, inSeasonFirst, outOfSeason, SEASON_ICON, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, seasonDates, seasonOf, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
 import { getLanguage, t, useLanguage, type Key } from "../i18n";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
+import { GONE, LIGHTS, loadTrials, themeName, themeOf, type Trial } from "../looks";
 import { FX_COST, FX_ORDER, FxOptions, skinned } from "./Panels";
 
 /**
@@ -20,7 +21,7 @@ const ORDER: Cat[] = ["scene", "canvas", "blocks", "light", "inhabitant", "react
 const DEPTH: Record<Cat, [number, number, number]> = { scene: [0, 0, 1], canvas: [1, 0, 0], blocks: [0, 1, 0], light: [0, 1, 0], inhabitant: [1, 0, 0], reaction: [1, 0, 0], page: [1, 0, 0], finish: [1, 0, 0], skin: [0, 1, 0] };
 /** Each preset's mark: its icon on its own colour (a grey line icon did not read, UX review). */
 const MARK: Record<string, [string, string]> = {
-  "halloween-hill": ["ghost", "#7c4dff"], "halloween-hollow": ["flame", "#f97316"], "japan-tokyo-rain": ["cloud-rain", "#db2777"], "clockwork": ["settings", "#b45309"], "newyear-midnight": ["party-popper", "#d4a017"], "christmas-gingerbread": ["cookie", "#c2703d"], "christmas-tree": ["trees", "#16a34a"], "winter-frost-pane": ["trees", "#60a5fa"], "winter-aurora": ["mountain-snow", "#34d399"], "christmas-first-star": ["sparkles", "#f59e0b"],
+  "halloween-hill": ["ghost", "#7c4dff"], "halloween-hollow": ["flame", "#f97316"], "japan-tokyo-rain": ["cloud-rain", "#db2777"], "calm-aquarium": ["fish-symbol", "#0284c7"], "calm-fireplace": ["flame-kindling", "#c2410c"], "calm-lava-lamp": ["flask-conical", "#ea580c"], "calm-summer-night": ["moon-star", "#65a30d"], "clockwork": ["settings", "#b45309"], "newyear-midnight": ["party-popper", "#d4a017"], "christmas-gingerbread": ["cookie", "#c2703d"], "christmas-tree": ["trees", "#16a34a"], "winter-frost-pane": ["trees", "#60a5fa"], "winter-aurora": ["mountain-snow", "#34d399"], "christmas-first-star": ["sparkles", "#f59e0b"],
   "halloween-night": ["ghost", "#7c4dff"], "halloween-lanterns": ["flame", "#f97316"], "halloween-spooky": ["skull", "#22a35a"],
   "poland-autumn": ["leaf", "#d4a017"], "poland-hunt": ["trees", "#8a5a2b"], "japan-sakura": ["mountain-snow", "#e0607e"], "japan-koi": ["fish", "#1f8fbf"],
   "matrix-rain": ["binary", "#16a34a"], "dev-editor": ["code", "#3b82f6"], "neon-synthwave": ["sunset", "#ec4899"], "neon-circuit": ["cpu", "#06b6d4"],
@@ -36,23 +37,9 @@ const MARK: Record<string, [string, string]> = {
 // only copies that work both lying and upright); the originals of those drawn anew give way to
 // them ("2/ b")
 const HIDDEN = PRESETS_HIDDEN;
-/** Elements taken off the lists (owner, 2026-10-28: the pumpkins looked ugly, the frames round the
- * lanterns cheap, and the scenes of the presets taken off); shown only where one is still on. */
-const GONE: FxKind[] = ["pumpkins", "carved", "code", "ink", "impasto", "orbit", "vinyl",
-  // his pass through the elements (2026-10-28): backgrounds cover aquarium, haunted landscape, ukiyo-e moon;
-  // blocks frames and light, stone frames; light gold, chrome, crystal; presses heart on like, firework (for
-  // New Year's Eve), color bloom
-  "cover", "haunt", "ukiyo", "frames", "stone", "gold", "chrome", "crystal", "heart", "firework", "bloom", "flip", "finish"];
 /** The mixer of elements only in the dev app, where presets are made (owner, 2026-10-29, "1 a"):
  * people pick a preset, then the keys' style and light in one Keys section. */
 const MIXER = import.meta.env.DEV;
-/** The lights on the icons offered in the Keys section, one at a time. */
-const LIGHTS = ((FX_GROUPS.find((g) => g.group === "light")?.kinds ?? []) as FxKind[]).filter((k) => !FX_RETIRED.includes(k) && !FX_PENDING.includes(k) && !GONE.includes(k));
-/** Looks being tried as presets (owner, 2026-10-29): one per `x-<name>.wgsl` in the shader folder, named in its `trials.json`;
- * only where trial layers run (a test build, `living_trials`). */
-type Trial = { id: string; name: string; layers: FxLayer[] };
-let TRIALS: Trial[] = [];
-const themeOf = (id: string | null) => THEMES.find((x) => x.id === id) ?? TRIALS.find((x) => x.id === id);
 const MY_ICONS = ["sparkles", "moon", "sun", "ghost", "flame", "leaf", "music", "palette"];
 const BUDGET = 1000 / 24;
 const GUARD = 0.8;
@@ -61,7 +48,6 @@ const PRESS_ONLY: FxKind[] = (FX_GROUPS.find((g) => g.group === "reaction")?.kin
 const groupOf = (kind: FxKind): Group => FX_GROUPS.find((g) => g.kinds.includes(baseKind(kind)))?.group ?? "canvas";
 const usedBy = (kind: FxKind) => THEMES.filter((th) => th.layers.some((l) => l.kind === kind)).map((th) => th.id);
 const hue = (kind: string) => [...kind].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-const themeName = (id: string) => TRIALS.find((x) => x.id === id)?.name ?? themeTitle(id);
 const shortName = (id: string) => themeName(id).replace(/^[^:]+:\s*/, "");
 const sorted = (layers: FxLayer[]) => [...layers].sort((x, y) => FX_ORDER.indexOf(baseKind(x.kind)) - FX_ORDER.indexOf(baseKind(y.kind)));
 
@@ -219,14 +205,9 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
   useEffect(() => {
     api.looksList().then((l) => setMine(Array.isArray(l) ? l : [])).catch(() => {});
     api.livingGpu().then(setGpu).catch(() => {});
+    api.livingPicking();
     api.livingLeftOut().then((l) => setLeftOut(Array.isArray(l) ? l : [])).catch(() => {});
-    api
-      .livingTrials()
-      .then((list) => {
-        TRIALS = list.map(([kind, name]) => ({ id: `trial:${kind}`, name, layers: [{ kind: kind as FxKind }] }));
-        setTrials(TRIALS);
-      })
-      .catch(() => {});
+    loadTrials().then(setTrials);
     let alive = true;
     api.frameCost().catch(() => {});
     const tick = () => {
@@ -583,7 +564,7 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
                 <div className="dl-tiles">
                   {/* "none" first (owner, 2026-10-30) */}
                   <button className={`dl-tile dl-none${!draft.theme && !on.length ? " is-sel" : ""}`} onClick={() => choosePreset(null)}>
-                    <NoneThumb label={t("look.none")} />
+                    <NoneThumb label="" />
                     <span className="dl-row">
                       <span className="dl-name">{t("look.none")}</span>
                     </span>
@@ -845,11 +826,11 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
                 </div>
                 <div className="dl-also-parts">
                   <label className="check">
-                    <input type="checkbox" checked={draft.presetEdge} onChange={(e) => edit((d) => ({ ...d, presetEdge: e.target.checked }))} />
+                    <input type="checkbox" checked={draft.presetEdge} onChange={({ target: { checked } }) => edit((d) => ({ ...d, presetEdge: checked }))} />
                     {t("look.presetEdge")}
                   </label>
                   <label className="check">
-                    <input type="checkbox" checked={draft.presetControls} onChange={(e) => edit((d) => ({ ...d, presetControls: e.target.checked }))} />
+                    <input type="checkbox" checked={draft.presetControls} onChange={({ target: { checked } }) => edit((d) => ({ ...d, presetControls: checked }))} />
                     {t("look.presetControls")}
                   </label>
                 </div>
@@ -873,7 +854,7 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
                   </div>
                 )}
                 <label className="check">
-                  <input type="checkbox" checked={draft.presetSaver} onChange={(e) => edit((d) => ({ ...d, presetSaver: e.target.checked }))} />
+                  <input type="checkbox" checked={draft.presetSaver} onChange={({ target: { checked } }) => edit((d) => ({ ...d, presetSaver: checked }))} />
                   {t("look.presetSaver")}
                 </label>
                 <p className="help">{t("look.presetAlsoHelp")}</p>

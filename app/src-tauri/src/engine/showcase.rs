@@ -174,7 +174,7 @@ pub fn spotify_studio() -> Profile {
         ("spotify.like", json!({}), "Like", "heart", "#3b1220"),
         ("spotify.add", json!({"playlist": ""}), "Save to", "list-checks", g),
         ("core.launch", json!({"target": "spotify:"}), "Spotify", "music", "#06140c"),
-        ("core.hotkey", json!({"keys": "Ctrl+S"}), "Shuffle", "refresh-cw", g),
+        ("core.hotkey", json!({"keys": "Ctrl+S"}), "Shuffle", "shuffle", g),
         ("core.hotkey", json!({"keys": "Ctrl+R"}), "Repeat", "refresh-cw", g),
         ("core.hotkey", json!({"keys": "Ctrl+L"}), "Search", "search", g),
         ("spotify.remove", json!({}), "Remove", "x", "#2a1414"),

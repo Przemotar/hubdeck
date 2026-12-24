@@ -1,13 +1,13 @@
 # HubDeck's usage reports: the server
 
 A Cloudflare Worker and a D1 database. HubDeck sends here only after its user said yes ("Help improve
-HubDeck"), once a week; a crash report only with a click, after its text was shown.
+HubDeck"), once a day since 0.3.0 (once a week from older ones); a crash report only with a click, after its text was shown.
 
 ## What is taken
 
 | Request | What |
 |---|---|
-| `POST /v1/usage` | version, system, modules, names of HubDeck's own presets, layers, screensavers, options and actions, minutes each preset and screensaver was on the keys and how often it was picked, how often an action was used and failed, places in HubDeck's code that wrote a warning (`engine/spotify.rs:412`), a random number of the installation |
+| `POST /v1/usage` | version, system, modules, names of HubDeck's own presets, layers, screensavers, options and actions, minutes each preset and screensaver was on the keys and how often it was picked, how often an action was used and failed, how long it was to be seen on the keys and the dial and how often each place of the window was opened (both since 0.3.0, after a yes to them), which of the known programs on a closed list have a place on the deck (`PROGRAMS`; any other counts as "other"), how the first deck was made (starter, assistant, by hand), places in HubDeck's code that wrote a warning (`engine/spotify.rs:412`), a random number of the installation |
 | `DELETE /v1/usage/<number>` | sent when the user switches it off: everything of that installation is deleted |
 | `POST /v1/crash` | the text the user saw, with version and system; no number of the installation |
 | `GET /` and `GET /v1/stats` | the dashboard; its numbers open only with the key |
@@ -18,7 +18,7 @@ side (`app/src-tauri/src/engine/insights.rs`).
 
 ## What is kept
 
-- One report per installation and week (a newer one replaces it), by the week's Monday, no time of day. 13 months.
+- One row per installation and week, by the week's Monday, no time of day: a day's report adds its counts to it, a weekly one replaces it. 13 months.
 - Crash reports 90 days. At most 500 are taken a day.
 - No addresses: an IP address is only the key of the limit of 20 requests a minute, held by Cloudflare's counter. The Worker writes no request logs.
 

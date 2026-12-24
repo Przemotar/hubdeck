@@ -14,8 +14,8 @@ const GUM = 6.0;
 // a: x, z, yaw, kind; b: house: half width, half depth, wall, roof; others: size, seed
 struct Ob { a: vec4<f32>, b: vec4<f32> }
 
-var<private> obs: array<Ob, 24>;
-var<private> base_y: array<f32, 24>;
+var<workgroup> obs: array<Ob, 24>;
+var<workgroup> base_y: array<f32, 24>;
 var<private> upright: bool;
 var<private> pond: vec4<f32>; // centre x, z, half axes
 var<private> T: f32;
@@ -27,14 +27,31 @@ var<private> scene_t: f32;
 var<private> edge: f32;
 var<private> first_id: i32;
 var<private> first_sh: f32;
-var<private> lamps: array<vec3<f32>, 22>; // 20 bulbs and the two star lamps
+var<workgroup> lamps: array<vec3<f32>, 22>; // 20 bulbs and the two star lamps
 var<private> P: f32; // the clock the presses are told in
 // the skaters: 0 the old baker, 1 the dancer, 2 the kid. Each has its hands (right, left) and its feet
-var<private> hands: array<vec4<f32>, 3>;
-var<private> feet: array<vec4<f32>, 3>;
-var<private> down_t: f32; // seconds since the kid slipped (it lies from 0.3 to 3.2)
-var<private> hat_y: f32; // the snowman's hat, off its head when he sneezes
-var<private> look: vec2<f32>; // where the snowman looks, in his own space
+var<workgroup> hands: array<vec4<f32>, 3>;
+var<workgroup> feet: array<vec4<f32>, 3>;
+var<workgroup> down_t: f32; // seconds since the kid slipped (it lies from 0.3 to 3.2)
+var<workgroup> hat_y: f32; // the snowman's hat, off its head when he sneezes
+var<workgroup> look: vec2<f32>; // where the snowman looks, in his own space
+
+// Nine things in ten that a ray asks never move: the land, the houses, the trees, the canes, the sweets. What each ray meets of
+// them, whether it grazed an edge and what of them keeps the moon off is worked out once (`step`) and kept, three rays a pixel;
+// after that only the skaters and the snowman are asked. Where a press bends the picture everything is asked again.
+const KEPT: u32 = 1175040u;        // 480 x 272 pixels, 3 rays, 3 numbers; behind them the turn they were worked out for
+const ALL = 0;
+const STILL = 1;
+const MOVING = 2;
+var<private> asked: i32 = 0;       // which things a ray asks now: ALL, STILL or MOVING
+var<private> kept: vec3<f32>;      // of the ray in hand: distance; thing, and 100 more at an edge; the moon's light past what stands
+// `step` by another name: a scene that keeps something has an entry called so
+fn past(edge: f32, x: f32) -> f32 { return select(0.0, 1.0, x >= edge); }
+fn turn() -> f32 { return 10.0 + 3.0 * f.down.x + f.down.y; }
+fn passed_over(i: i32) -> bool {
+    if (asked == ALL) { return false; }
+    return ((i >= 2 && i <= 4) || i == 10) != (asked == MOVING);
+}
 
 fn ob(i: i32, x: f32, z: f32, yaw: f32, kind: f32, b: vec4<f32>) {
     obs[i] = Ob(vec4<f32>(x, z, yaw, kind), b);
@@ -301,7 +318,12 @@ struct Hit { t: f32, id: i32 } // id -1 sky, -2 snow, -3 ice
 
 fn trace(ro: vec3<f32>, rd: vec3<f32>, skip_land: bool) -> Hit {
     var best = Hit(40.0, -1);
-    if (!skip_land && rd.y < 0.04) {
+    if (asked == MOVING) {
+        let grazed = kept.y > 50.0;
+        best = Hit(kept.x, i32(round(kept.y - select(0.0, 100.0, grazed))));
+        if (grazed) { edge = 1.0; }
+    }
+    if (asked != MOVING && !skip_land && rd.y < 0.04) {
         // the land, as a height field
         var t = max((1.9 - ro.y) / min(rd.y, -0.0001), 3.0);
         if (ro.y < 1.9 || rd.y >= 0.0) { t = 3.0; }
@@ -319,6 +341,7 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>, skip_land: bool) -> Hit {
         }
     }
     for (var i = 0; i < N; i++) {
+        if (passed_over(i)) { continue; }
         let bd = bound(i);
         let c = vec3<f32>(obs[i].a.x, base_y[i] + bd.x, obs[i].a.y) - ro;
         let tc = dot(c, rd);
@@ -345,7 +368,7 @@ fn trace(ro: vec3<f32>, rd: vec3<f32>, skip_land: bool) -> Hit {
 fn shadow(p: vec3<f32>, l: vec3<f32>, me: i32) -> f32 {
     var sh = 1.0;
     for (var i = 0; i < N; i++) {
-        if (i == me || obs[i].a.w == GUM) { continue; }
+        if (i == me || obs[i].a.w == GUM || passed_over(i)) { continue; }
         let bd = bound(i);
         let c = vec3<f32>(obs[i].a.x, base_y[i] + bd.x, obs[i].a.y) - p;
         let tc = dot(c, l);
@@ -397,7 +420,7 @@ fn wall(m: Mat, uv: vec2<f32>, b: vec4<f32>, front: bool, seed: f32) -> Mat {
         let w = b.x;
         let door = box2(uv - vec2<f32>(0.0, 0.2), vec2<f32>(0.155, 0.33), 0.15);
         if (door < 0.0) {
-            r.alb = mix(RED, vec3<f32>(0.03, 0.2, 0.08), step(0.5, fract(seed * 1.7)));
+            r.alb = mix(RED, vec3<f32>(0.03, 0.2, 0.08), past(0.5, fract(seed * 1.7)));
             r.spec = 0.4;
             let knob = length(uv - vec2<f32>(0.09, 0.24));
             r.alb = mix(r.alb, vec3<f32>(0.9, 0.6, 0.15), smoothstep(0.035, 0.02, knob));
@@ -413,20 +436,20 @@ fn wall(m: Mat, uv: vec2<f32>, b: vec4<f32>, front: bool, seed: f32) -> Mat {
         let hw = vec2<f32>(0.135, 0.14);
         let win = box2(q, hw, 0.03);
         if (win < 0.0) { r.emi = pane(q, hw, seed); r.alb = vec3<f32>(0.1); }
-        ice = max(ice, max(piped(win - 0.012, 0.024), step(win, 0.0) * max(piped(q.x, 0.011), piped(q.y, 0.011))));
+        ice = max(ice, max(piped(win - 0.012, 0.024), past(win, 0.0) * max(piped(q.x, 0.011), piped(q.y, 0.011))));
         let gq = uv - vec2<f32>(0.0, b.z + b.w * 0.28);
         let rw = length(gq) - 0.125;
         if (rw < 0.0) { r.emi = pane(gq, vec2<f32>(0.125), seed + 2.0); r.alb = vec3<f32>(0.1); }
-        ice = max(ice, max(piped(rw - 0.012, 0.024), step(rw, 0.0) * max(piped(gq.x, 0.01), piped(gq.y, 0.01))));
+        ice = max(ice, max(piped(rw - 0.012, 0.024), past(rw, 0.0) * max(piped(gq.x, 0.01), piped(gq.y, 0.01))));
         // corners, and a wave of icing between the floors
-        ice = max(ice, piped(abs(uv.x) - w + 0.035, 0.026) * step(uv.y, b.z));
+        ice = max(ice, piped(abs(uv.x) - w + 0.035, 0.026) * past(uv.y, b.z));
         ice = max(ice, piped(uv.y - b.z + 0.02 - 0.03 * sin(uv.x * 26.0), 0.017));
     } else {
         let q = vec2<f32>(abs(uv.x) - b.y * 0.48, uv.y - 0.60);
         let hw = vec2<f32>(0.135, 0.14);
         let win = box2(q, hw, 0.03);
         if (win < 0.0) { r.emi = pane(q, hw, seed + 1.0); r.alb = vec3<f32>(0.1); }
-        ice = max(ice, max(piped(win - 0.012, 0.024), step(win, 0.0) * max(piped(q.x, 0.011), piped(q.y, 0.011))));
+        ice = max(ice, max(piped(win - 0.012, 0.024), past(win, 0.0) * max(piped(q.x, 0.011), piped(q.y, 0.011))));
         ice = max(ice, piped(abs(uv.x) - b.y + 0.035, 0.026));
     }
     // the foot of the wall stands in the dusk: the piping pales and the dough deepens toward the snow
@@ -466,11 +489,11 @@ fn material(i: i32, p: vec3<f32>, t: f32) -> Mat {
             let win = box2(uv - vec2<f32>(0.0, 0.89), vec2<f32>(0.11, 0.25), 0.11);
             if (win < 0.0) { m.emi = pane(uv - vec2<f32>(0.0, 0.89), vec2<f32>(0.11, 0.25), seed); }
             var ice = max(piped(win - 0.012, 0.022), piped(abs(uv.x) - 0.33, 0.026));
-            ice = max(ice, step(win, 0.0) * max(piped(uv.x, 0.01), piped(uv.y - 0.89, 0.01)));
+            ice = max(ice, past(win, 0.0) * max(piped(uv.x, 0.01), piped(uv.y - 0.89, 0.01)));
             let cq2 = uv - vec2<f32>(0.0, 1.40);
             let cl = length(cq2);
             if (cl < 0.2) {
-                let sw = step(0.0, sin(atan2(cq2.y, cq2.x) * 6.0 + cl * 14.0));
+                let sw = past(0.0, sin(atan2(cq2.y, cq2.x) * 6.0 + cl * 14.0));
                 m.alb = mix(ICING, RED, sw);
                 m.spec = 0.5;
             }
@@ -492,14 +515,14 @@ fn material(i: i32, p: vec3<f32>, t: f32) -> Mat {
             }
         } else if (mt == 4.0) {
             let br = fract(vec2<f32>((q.x + q.z) * 7.0 + 0.5 * floor(q.y * 9.0), q.y * 9.0));
-            m.alb = mix(RED * 0.6 + 0.02, ICING * 0.7, step(0.82, max(br.x, br.y)));
+            m.alb = mix(RED * 0.6 + 0.02, ICING * 0.7, past(0.82, max(br.x, br.y)));
         } else if (mt == 8.0) {
             // a gumdrop on the roof: light goes through it and it keeps a wet glint
             let glen = length(vec2<f32>(o.b.x, o.b.w));
             let gs = dot(vec2<f32>(abs(cq.x), cq.y - o.b.z - o.b.w), vec2<f32>(o.b.x, -o.b.w)) / glen;
             let gr = clamp(floor((gs - 0.14) / 0.3), 0.0, floor((glen - 0.30) / 0.3));
             let gz = round((cq.z - 0.21 * (gr - 2.0 * floor(gr * 0.5))) / 0.42);
-            let h = fract(gz * 0.37 + gr * 0.61 + seed + 0.3 * step(0.0, cq.x));
+            let h = fract(gz * 0.37 + gr * 0.61 + seed + 0.3 * past(0.0, cq.x));
             var sweet = vec3<f32>(0.80, 0.06, 0.07);
             if (h > 0.25) { sweet = vec3<f32>(0.10, 0.55, 0.20); }
             if (h > 0.5) { sweet = vec3<f32>(0.95, 0.50, 0.07); }
@@ -555,7 +578,7 @@ fn material(i: i32, p: vec3<f32>, t: f32) -> Mat {
         m.alb = ICING;
         m.soft = 1.0;
         m.spec = 0.06;
-        if (mt == 2.0) { m.alb = mix(RED, ICING * 0.8, step(0.6, fract(q.y * 12.0 + atan2(q.z, q.x) * 2.0))); m.soft = 0.0; }
+        if (mt == 2.0) { m.alb = mix(RED, ICING * 0.8, past(0.6, fract(q.y * 12.0 + atan2(q.z, q.x) * 2.0))); m.soft = 0.0; }
         if (mt == 3.0) { m.alb = vec3<f32>(0.035, 0.03, 0.04); m.spec = 0.3; m.soft = 0.0;
             if (abs(q.y - hat_y - 1.015) < 0.022) { m.alb = RED; } }
         if (mt == 4.0) { m.alb = vec3<f32>(0.85, 0.25, 0.03); m.soft = 0.0; }
@@ -570,7 +593,7 @@ fn material(i: i32, p: vec3<f32>, t: f32) -> Mat {
         let wool = array<vec3<f32>, 3>(vec3<f32>(0.04, 0.34, 0.13), vec3<f32>(0.80, 0.22, 0.32), vec3<f32>(0.85, 0.42, 0.04))[who];
         // baked longer, or not so long
         m.alb *= array<f32, 3>(0.92, 1.18, 1.45)[who];
-        if (mt == 2.0) { m.alb = RED * (0.85 + 0.35 * step(0.5, fract(q.x * 9.0))); m.soft = 0.6; }
+        if (mt == 2.0) { m.alb = RED * (0.85 + 0.35 * past(0.5, fract(q.x * 9.0))); m.soft = 0.6; }
         else if (mt == 3.0) { m.alb = ICING; m.soft = 1.0; }
         else if (mt == 4.0) { m.alb = wool; m.spec = 0.5; m.soft = 0.4; }
         else if (abs(ln.z) > 0.35) {
@@ -582,18 +605,18 @@ fn material(i: i32, p: vec3<f32>, t: f32) -> Mat {
                 if (who == 0) {
                     // small eyes under heavy brows, and a great moustache
                     ice = max(ice, smoothstep(0.030, 0.020, length(vec2<f32>(ax - 0.07, f2.y - 0.030))));
-                    ice *= step(q.y, 0.6);
+                    ice *= past(q.y, 0.6);
                     ice = max(ice, smoothstep(0.034, 0.024, length(vec2<f32>(ax - 0.07, f2.y - 0.040))));
                     let mo = vec2<f32>(ax, f2.y + 0.055 - 4.5 * (ax - 0.045) * (ax - 0.045));
-                    ice = max(ice, smoothstep(0.008, -0.004, abs(mo.y) - 0.034 * (1.0 - ax * 6.2)) * step(ax, 0.15));
+                    ice = max(ice, smoothstep(0.008, -0.004, abs(mo.y) - 0.034 * (1.0 - ax * 6.2)) * past(ax, 0.15));
                 } else if (who == 1) {
                     // eyes closed with joy, a smile, red cheeks
-                    ice = max(ice, smoothstep(0.018, 0.009, abs(length(vec2<f32>(ax - 0.075, f2.y - 0.015)) - 0.035)) * step(0.015, f2.y));
-                    ice = max(ice, smoothstep(0.018, 0.009, abs(length(f2 - vec2<f32>(0.0, -0.02)) - 0.065)) * step(f2.y, -0.045));
+                    ice = max(ice, smoothstep(0.018, 0.009, abs(length(vec2<f32>(ax - 0.075, f2.y - 0.015)) - 0.035)) * past(0.015, f2.y));
+                    ice = max(ice, smoothstep(0.018, 0.009, abs(length(f2 - vec2<f32>(0.0, -0.02)) - 0.065)) * past(f2.y, -0.045));
                     m.alb = mix(m.alb, vec3<f32>(0.75, 0.12, 0.12), 0.7 * smoothstep(0.045, 0.020, length(vec2<f32>(ax - 0.125, f2.y + 0.035))));
                 } else {
                     // wide eyes; the mouth is put in below
-                    ice *= step(q.y, 0.6);
+                    ice *= past(q.y, 0.6);
                     let e = length(vec2<f32>(ax - 0.078, f2.y - 0.012));
                     ice = max(ice, smoothstep(0.066, 0.054, e));
                 }
@@ -601,7 +624,7 @@ fn material(i: i32, p: vec3<f32>, t: f32) -> Mat {
             if (who == 1) {
                 // lace on the hem
                 ice = max(ice, piped(q.y - 0.275 - 0.018 * sin(q.x * 42.0), 0.014));
-                ice = max(ice, piped(q.y - 0.43, 0.010) * step(abs(q.x), 0.14));
+                ice = max(ice, piped(q.y - 0.43, 0.010) * past(abs(q.x), 0.14));
             }
             m.alb = mix(m.alb * 1.15, ICING, ice);
             if (who == 2 && q.z < 0.0 && min(length(vec2<f32>(ax - 0.078, f2.y - 0.016)) - 0.029, length((f2 + vec2<f32>(0.0, 0.092)) * vec2<f32>(1.0, 0.8)) - 0.030) < 0.0) { m.alb = vec3<f32>(0.05, 0.015, 0.01); }
@@ -614,7 +637,7 @@ fn material(i: i32, p: vec3<f32>, t: f32) -> Mat {
             let sc = abs(q.y - 0.592 - 0.02 * cos(q.x * 9.0)) - 0.045;
             let end = box2(q.xy - vec2<f32>(-0.10, 0.50), vec2<f32>(0.038, 0.09), 0.01);
             if ((sc < 0.0 && abs(q.x) < 0.17) || (end < 0.0 && q.z < 0.0)) {
-                m.alb = mix(wool, ICING, 0.75 * step(0.66, fract((q.x + q.y * select(0.0, 1.0, end < 0.0)) * 14.0)));
+                m.alb = mix(wool, ICING, 0.75 * past(0.66, fract((q.x + q.y * select(0.0, 1.0, end < 0.0)) * 14.0)));
             }
         }
     } else {
@@ -762,7 +785,7 @@ fn moon(v: vec2<f32>, c0: vec3<f32>, horizon: f32) -> vec3<f32> {
         let hole = min(length(md * vec2<f32>(cos(aa1), sin(aa1)) - vec2<f32>(6.6, 0.0)), md);
         alb *= 1.0 - 0.50 * smoothstep(1.35, 0.45, hole);
         // the broken edge shows its crumb
-        alb *= mix(vec3<f32>(1.0), vec3<f32>(0.80, 0.62, 0.42), smoothstep(-1.8, -0.2, d) * step(rim, d - 0.01));
+        alb *= mix(vec3<f32>(1.0), vec3<f32>(0.80, 0.62, 0.42), smoothstep(-1.8, -0.2, d) * past(rim, d - 0.01));
         c = mix(c, alb, smoothstep(0.6, -0.6, d));
     }
     return c;
@@ -856,8 +879,8 @@ fn far_land(v: vec2<f32>, horizon: f32) -> vec3<f32> {
                 let hx = (hc + 0.3 + 0.4 * hr) * hw - fk * 71.0;
                 let q = vec2<f32>(v.x - hx, hill(hx, fk, horizon) + 2.0 - v.y) / (1.05 + 0.2 * fk);
                 let roof = abs(q.x) * 0.75 + q.y - 10.0;
-                c = mix(c, vec3<f32>(0.075, 0.032, 0.030), smoothstep(0.5, -0.5, max(abs(q.x) - 4.5, roof)) * step(0.0, q.y));
-                c = mix(c, vec3<f32>(0.15, 0.20, 0.40), smoothstep(0.6, -0.6, max(abs(roof) - 0.9, abs(q.x) - 6.2)) * step(0.0, q.y));
+                c = mix(c, vec3<f32>(0.075, 0.032, 0.030), smoothstep(0.5, -0.5, max(abs(q.x) - 4.5, roof)) * past(0.0, q.y));
+                c = mix(c, vec3<f32>(0.15, 0.20, 0.40), smoothstep(0.6, -0.6, max(abs(roof) - 0.9, abs(q.x) - 6.2)) * past(0.0, q.y));
                 let wd = length(vec2<f32>(abs(q.x) - 2.0, q.y - 3.8));
                 c += GLOW * (smoothstep(1.4, 0.7, wd) * 0.9 + 0.16 * exp(-wd * 0.35)) * (0.9 + 0.1 * sin(T * 0.7 + hr * 40.0));
             }
@@ -1048,6 +1071,7 @@ fn picture(v: vec2<f32>, ctr: vec2<f32>, fw: vec3<f32>, upv: vec3<f32>, ro: vec3
         }
         let p = o + rd * h.t;
         if (h.id == -1) {
+            if (asked == STILL) { kept = vec3<f32>(h.t, -1.0 + select(0.0, 100.0, edge > 0.5), 1.0); return col; }
             if (bounce == 0) { col = far_land(v, horizon); }
             else { col += thr * vec3<f32>(0.05, 0.075, 0.19); }
             break;
@@ -1104,8 +1128,20 @@ fn picture(v: vec2<f32>, ctr: vec2<f32>, fw: vec3<f32>, upv: vec3<f32>, ro: vec3
         }
         var sh = 1.0;
         if (bounce == 0) {
-            if (first || h.id != first_id) { sh = shadow(p + m.n * 0.02, l, h.id); } else { sh = first_sh; }
+            if (first || h.id != first_id) {
+                // what stands still throws its shadow on what stands still: kept
+                let was = asked;
+                let of_kept = was == MOVING && (h.id < 2 || (h.id > 4 && h.id != 10));
+                if (was == MOVING && !of_kept) { asked = ALL; }
+                sh = shadow(p + m.n * 0.02, l, h.id);
+                if (of_kept) { sh = min(sh, kept.z); }
+                asked = was;
+            } else { sh = first_sh; }
             if (first) { first_sh = sh; }
+            if (asked == STILL) {
+                kept = vec3<f32>(h.t, f32(h.id) + select(0.0, 100.0, edge > 0.5), sh);
+                return col;
+            }
         }
         if (h.id == -3) { col = ice(p, rd, h.t, sh, ao); break; }
         var c = light(p, m, rd, sh, ao);
@@ -1218,7 +1254,7 @@ fn sweets(v: vec2<f32>, c0: vec3<f32>, at: vec2<f32>, t: f32, vs: vec2<f32>, see
         p.y += sink * R * 2.3;
         let line = land + R * 0.85;
         let spin = (t0 * (5.0 + 5.0 * r1) * (1.0 - 0.4 * smoothstep(0.0, t3, t0)) * sign(vx + 0.01));
-        let q = rot(v - p, -spin * step(t0, t3) - step(t3, t0) * t3 * (5.0 + 5.0 * r1) * 0.6 * sign(vx + 0.01));
+        let q = rot(v - p, -spin * past(t0, t3) - past(t3, t0) * t3 * (5.0 + 5.0 * r1) * 0.6 * sign(vx + 0.01));
         // once it comes down it is as far as the snow it falls on: nearer things hide it
         let away = cam.x / sin(cam.y + atan((land + R - vs.y * 0.5) / FOCAL));
         let above = clamp(line - v.y + 0.5, 0.0, 1.0) * select(1.0, 0.0, t0 > t1 * 0.72 && scene_t < away - 0.3);
@@ -1245,7 +1281,7 @@ fn sweet(s: vec2<f32>, q: vec2<f32>, R: f32, i: i32, c0: vec3<f32>, above: f32) 
         let fan = max(abs(q.y) - (abs(q.x) - R * 0.7) * 0.95, max(abs(q.x) - R * 1.75, R * 0.8 - abs(q.x)));
         let ball = length(q * vec2<f32>(0.9, 1.15)) - R * 0.9;
         d = min(ball, fan);
-        alb = mix(vec3<f32>(0.80, 0.42, 0.04), ICING * 0.8, step(0.45, fract(q.x / R * 1.1 + 0.2)));
+        alb = mix(vec3<f32>(0.80, 0.42, 0.04), ICING * 0.8, past(0.45, fract(q.x / R * 1.1 + 0.2)));
         if (fan < ball) { alb = vec3<f32>(0.80, 0.42, 0.04) * (0.7 + 0.3 * sin(q.y * 2.4)); n = normalize(vec3<f32>(0.0, -0.4, 0.8)); }
     } else if (k == 2) {
         // a little star of gingerbread, iced
@@ -1263,44 +1299,35 @@ fn sweet(s: vec2<f32>, q: vec2<f32>, R: f32, i: i32, c0: vec3<f32>, above: f32) 
     return mix(c0, l, clamp(0.5 - d, 0.0, 1.0) * above);
 }
 
-@compute @workgroup_size(16, 16)
-fn under(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= f.size.x || id.y >= f.size.y) { return; }
-    P = f.time;
-    T = f.time;
-    let vs = view_size();
-    upright = vs.y > vs.x;
-    let v0 = to_view(vec2<f32>(id.xy) + 0.5);
-    // a press dents the place like soft dough, and it springs back; the skaters hop
-    var v = v0;
-    var hop = 0.0;
-    for (var i = 0; i < 4; i++) {
-        let a = f.aux[i];
-        let t = P - a.z;
-        if (a.w < 0.5 || t < 0.0 || t > 2.0) { continue; }
-        let d = v0 - to_view(a.xy);
-        let s = exp(-3.2 * t) * sin(t * 15.0);
-        let g = exp(-dot(d, d) / 2600.0);
-        v += (d * 0.30 - vec2<f32>(0.0, 7.0)) * s * g;
-        let th = t - 0.22;
-        hop += 0.30 * max(1.0 - pow(abs(th - 0.26) / 0.26, 2.0), 0.0) + 0.09 * max(1.0 - pow(abs(th - 0.66) / 0.14, 2.0), 0.0);
-    }
+var<private> horizon: f32;
+var<private> ctr: vec2<f32>;
+var<private> ro: vec3<f32>;
+var<private> fw: vec3<f32>;
+var<private> upv: vec3<f32>;
+var<workgroup> sneeze: f32;
+var<workgroup> sm: vec4<f32>;
+const RAYS = array<vec2<f32>, 3>(vec2<f32>(-0.27, -0.23), vec2<f32>(0.30, -0.10), vec2<f32>(-0.03, 0.33));
 
+// the village at this moment. The camera is every pixel's own; where the things stand and hang is worked out by one pixel for its
+// 256 neighbours (each for itself, it was half of the whole picture's cost)
+fn set_out(vs: vec2<f32>, hop: f32, one: bool) {
     // the camera: at x 0, z 0, looking along z and a little down
     let cam_h = select(2.2, 3.55, upright);
-    let horizon = select(52.0, 93.0, upright);
-    let ctr = vs * 0.5;
+    horizon = select(52.0, 93.0, upright);
+    ctr = vs * 0.5;
     let pitch = atan((ctr.y - horizon) / FOCAL);
     cam = vec2<f32>(cam_h, pitch);
     let cp = cos(pitch);
     let sp = sin(pitch);
-    let ro = vec3<f32>(0.0, cam_h, 0.0);
-    let fw = vec3<f32>(0.0, -sp, cp);
-    let upv = vec3<f32>(0.0, cp, sp);
+    ro = vec3<f32>(0.0, cam_h, 0.0);
+    fw = vec3<f32>(0.0, -sp, cp);
+    upv = vec3<f32>(0.0, cp, sp);
+
+    pond = select(vec4<f32>(0.0, 7.7, 2.1, 1.2), vec4<f32>(0.05, 7.0, 1.4, 1.05), upright);
+    if (!one) { return; }
 
     // the village
     if (upright) {
-        pond = vec4<f32>(0.05, 7.0, 1.4, 1.05);
         ob(0, -1.15, 6.3, 0.0, CANE, vec4<f32>(1.0, 0.0, 0.0, 0.0));
         ob(1, 1.5, 7.4, 3.14159, CANE, vec4<f32>(1.0, 0.0, 0.0, 0.0));
         ob(5, -1.25, 9.8, -0.42, HOUSE, vec4<f32>(0.78, 0.8, 0.9, 0.8));
@@ -1323,7 +1350,6 @@ fn under(@builtin(global_invocation_id) id: vec3<u32>) {
         ob(22, 1.35, 6.2, 0.0, GUM, vec4<f32>(0.13, 0.0, 0.0, 0.0));
         ob(23, -0.75, 8.6, 0.0, GUM, vec4<f32>(0.12, 0.0, 0.0, 0.0));
     } else {
-        pond = vec4<f32>(0.0, 7.7, 2.1, 1.2);
         ob(0, -1.98, 6.65, 0.0, CANE, vec4<f32>(1.0, 0.0, 0.0, 0.0));
         ob(1, 2.02, 6.65, 3.14159, CANE, vec4<f32>(1.0, 0.0, 0.0, 0.0));
         ob(5, -2.75, 10.2, -0.45, HOUSE, vec4<f32>(0.85, 0.85, 0.95, 0.85));
@@ -1387,10 +1413,10 @@ fn under(@builtin(global_invocation_id) id: vec3<u32>) {
         if (i == 2) { base_y[4] += 0.18 * size * smoothstep(0.1, 1.4, abs(roll)) + 0.35 * max(1.0 - pow(abs(down_t - 3.6) / 0.3, 2.0), 0.0) * 0.5; }
     }
     // the snowman keeps an eye on the kid; now and then he sneezes, and his hat goes up
-    let sm = obs[10].a;
+    sm = obs[10].a;
     let to_kid = normalize(rot(obs[4].a.xy - sm.xy, sm.z) + vec2<f32>(0.0001, 0.0));
     look = normalize(to_kid + vec2<f32>(0.0, -0.9));
-    let sneeze = T + 52.0 - floor((T + 52.0) / 89.0) * 89.0;
+    sneeze = T + 52.0 - floor((T + 52.0) / 89.0) * 89.0;
     hat_y = 0.30 * max(1.0 - pow(abs(sneeze - 0.36) / 0.36, 2.0), 0.0) + 0.05 * max(1.0 - pow(abs(sneeze - 0.86) / 0.14, 2.0), 0.0);
 
     for (var i = 0; i < 20; i++) { lamps[i] = bulb(i / 10, i % 10); }
@@ -1399,13 +1425,68 @@ fn under(@builtin(global_invocation_id) id: vec3<u32>) {
         let sw = 0.035 * sin(T * 0.9 + f32(i) * 1.8);
         lamps[20 + i] = vec3<f32>(c.a.x + select(0.46, -0.46, i == 1) + sw, base_y[i] + 1.13, c.a.y);
     }
+}
+
+// what stands still, once for a turn of the deck (`KEEPS` in canvas.rs runs it)
+@compute @workgroup_size(16, 16)
+fn step(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    T = f.time;
+    P = f.time;
+    let vs = view_size();
+    upright = vs.y > vs.x;
+    set_out(vs, 0.0, li == 0u);
+    workgroupBarrier();
+    if (id.x >= f.size.x || id.y >= f.size.y) { return; }
+    let at = (id.y * f.size.x + id.x) * 9u;
+    if (id.x == 0u && id.y == 0u) { next[KEPT] = turn(); }
+    let v = to_view(vec2<f32>(id.xy) + 0.5);
+    asked = STILL;
+    for (var s = 0u; s < min(f.size.x, 3u); s++) {
+        let c = picture(v + array<vec2<f32>, 3>(RAYS[0], RAYS[1], RAYS[2])[s], ctr, fw, upv, ro, horizon, true);
+        next[at + s * 3u] = kept.x + 0.0 * c.x;
+        next[at + s * 3u + 1u] = kept.y;
+        next[at + s * 3u + 2u] = kept.z;
+    }
+}
+
+@compute @workgroup_size(16, 16)
+fn under(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    P = f.time;
+    T = f.time;
+    let vs = view_size();
+    upright = vs.y > vs.x;
+    let v0 = to_view(vec2<f32>(id.xy) + 0.5);
+    // a press dents the place like soft dough, and it springs back; the skaters hop
+    var v = v0;
+    var hop = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let a = f.aux[i];
+        let t = P - a.z;
+        if (a.w < 0.5 || t < 0.0 || t > 2.0) { continue; }
+        let d = v0 - to_view(a.xy);
+        let s = exp(-3.2 * t) * sin(t * 15.0);
+        let g = exp(-dot(d, d) / 2600.0);
+        v += (d * 0.30 - vec2<f32>(0.0, 7.0)) * s * g;
+        let th = t - 0.22;
+        hop += 0.30 * max(1.0 - pow(abs(th - 0.26) / 0.26, 2.0), 0.0) + 0.09 * max(1.0 - pow(abs(th - 0.66) / 0.14, 2.0), 0.0);
+    }
+
+    set_out(vs, hop, li == 0u);
+    workgroupBarrier();
+    if (id.x >= f.size.x || id.y >= f.size.y) { return; }
+    let still = now[KEPT] == turn() && distance(v, v0) < 0.002;
+    if (still) { asked = MOVING; }
     // one pass, two more where the first met an edge. A loop whose length the driver cannot know: each
     // picture() written out is compiled whole again (7.5 s the first time on an RTX 3060 Ti, 2 s this way)
     var col = vec3<f32>(0.0);
     let passes = i32(min(f.size.x, 3u));
     for (var s = 0; s < passes; s++) {
         if (s > 0 && rough < 0.5) { break; }
-        let off = array<vec2<f32>, 3>(vec2<f32>(-0.27, -0.23), vec2<f32>(0.30, -0.10), vec2<f32>(-0.03, 0.33))[s];
+        let off = array<vec2<f32>, 3>(RAYS[0], RAYS[1], RAYS[2])[s];
+        if (still) {
+            let k = (id.y * f.size.x + id.x) * 9u + u32(s) * 3u;
+            kept = vec3<f32>(now[k], now[k + 1u], now[k + 2u]);
+        }
         col += picture(v + off, ctr, fw, upv, ro, horizon, s == 0);
     }
     if (rough > 0.5) { col /= 3.0; }
@@ -1529,11 +1610,11 @@ fn under(@builtin(global_invocation_id) id: vec3<u32>) {
         let d = v - c;
         let tw = max(sin(T * (0.35 + 0.5 * h) + h * 90.0), 0.0);
         let close = smoothstep(vs.y * 0.80, vs.y * 0.97, v.y);
-        let tint = mix(vec3<f32>(0.70, 0.76, 0.95), vec3<f32>(1.0, 0.72, 0.40), step(0.5, fract(h * 7.3)));
+        let tint = mix(vec3<f32>(0.70, 0.76, 0.95), vec3<f32>(1.0, 0.72, 0.40), past(0.5, fract(h * 7.3)));
         // a grain, and on the nearest snow now and then a crystal with four rays
-        col += tint * tw * tw * tw * exp(-dot(d, d) * 1.8) * step(0.40, h) * (0.8 + 0.5 * close);
+        col += tint * tw * tw * tw * exp(-dot(d, d) * 1.8) * past(0.40, h) * (0.8 + 0.5 * close);
         let ray = exp(-abs(d.x) * 2.6 - abs(d.y) * 0.75) + exp(-abs(d.y) * 2.6 - abs(d.x) * 0.75);
-        col += tint * 0.55 * close * step(0.80, h) * pow(tw, 8.0) * ray;
+        col += tint * 0.55 * close * past(0.80, h) * pow(tw, 8.0) * ray;
     }
     // the snow: four depths, each behind what is nearer
     for (var k = 0; k < 4; k++) {
@@ -1551,7 +1632,7 @@ fn under(@builtin(global_invocation_id) id: vec3<u32>) {
         let sway = 0.16 * sin(T * (0.5 + 0.5 * h) + h * 50.0);
         let c = vec2<f32>(0.3 + 0.4 * h + sway, 0.25 + 0.5 * h2) * size;
         let d = length(vec2<f32>(cx - column * size, cy - row * size) - c);
-        let a = smoothstep(rad * (1.0 + fk * 0.15), rad * (0.45 - fk * 0.1), d) * step(array<f32, 4>(0.55, 0.34, 0.28, 0.28)[k], h2);
+        let a = smoothstep(rad * (1.0 + fk * 0.15), rad * (0.45 - fk * 0.1), d) * past(array<f32, 4>(0.55, 0.34, 0.28, 0.28)[k], h2);
         let warm = smoothstep(0.75, 0.2, abs(v.y - ctr.y * 1.1) / ctr.y) * 0.6 * f32(k == 1 || k == 2);
         col = mix(col, mix(vec3<f32>(0.48, 0.55, 0.82), vec3<f32>(0.95, 0.68, 0.42), warm), a * array<f32, 4>(0.42, 0.62, 0.72, 0.34)[k] * f32(depth > z));
     }

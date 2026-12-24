@@ -32,7 +32,7 @@ const ON_ITS_CONTROL: [&str; 3] = [actions::TIMER, actions::CLOCK, actions::POMO
 
 /// The answer to any `run` while it is switched off, with 403. It names the switch as the window
 /// shows it (`plugins.run` in app/src/i18n.ts) and where it is.
-const OFF: &str = "run is switched off: switch on \"Let other programs run your controls and actions\" in HubDeck's Settings > Plugins";
+const OFF: &str = "run is switched off: switch on \"Let other programs run your controls and actions\" under \"Services, plugins\" in HubDeck";
 
 fn bad(message: impl Into<String>) -> (u16, String) {
     (400, message.into())
@@ -196,7 +196,7 @@ mod tests {
         for m in [json!({"control": "keys.0"}), json!({"action": "core.media", "params": {"command": "next"}}), json!({"control": "keys.9"}), json!({})] {
             assert_eq!(check(&store, Some("desk"), &m), Err((403, OFF.to_string())), "{m}");
         }
-        assert!(OFF.contains("\"Let other programs run your controls and actions\" in HubDeck's Settings > Plugins"));
+        assert!(OFF.contains("\"Let other programs run your controls and actions\" under \"Services, plugins\" in HubDeck"));
         // switched on (the window saves it), the same messages are read and run as before
         store.settings.api_run = true;
         store.save_settings().unwrap();

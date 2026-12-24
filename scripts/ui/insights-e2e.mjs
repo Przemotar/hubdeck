@@ -1,4 +1,4 @@
-// The weekly usage report from end to end: a test copy of HubDeck (window off screen, virtual modules,
+// The daily usage report from end to end: a test copy of HubDeck (window off screen, virtual modules,
 // the owner's profiles) against the local server (`cd server/insights && pnpm dev`). Asked, shown, sent
 // after the yes, deleted after the no; a crash report sent with a click. Reads the server's database.
 //   node scripts/ui/insights-e2e.mjs [path to hubdeck.exe]
@@ -74,10 +74,11 @@ try {
     const p = JSON.parse(fs.readFileSync(path.join(dir, "profiles", f), "utf8"));
     [p.name, ...(p.apps ?? []), ...Object.values(p.controls ?? {}).map((c) => c.look?.label)].forEach((w) => w && w.length > 4 && words.add(w));
   }
-  const text = JSON.stringify(shown), found = [...words].filter((w) => text.includes(`"${w}"`));
+  // programs on the closed list are named in one place of the report, and nowhere else
+  const text = JSON.stringify({ ...shown, programs: undefined }), found = [...words].filter((w) => text.includes(`"${w}"`));
   check("none of the profiles' names, labels and apps is in it", found.length === 0, found.length ? found.join(", ") : `${words.size} looked for`);
   check("it holds presets, actions and modules", shown.presets.length > 0 && Object.keys(shown.actions).length > 5 && shown.modules.keys === 1, `${shown.presets.join(", ")}; ${Object.keys(shown.actions).length} actions`);
-  await dialog.getByRole("button", { name: /^(Yes, send once a week|Tak, wysyłaj raz w tygodniu)$/ }).click();
+  await dialog.getByRole("button", { name: /^(Yes, send once a day|Tak, wysyłaj raz dziennie)$/ }).click();
   const yes = Date.now();
   check("after the yes the report goes", await until(() => own().sent));
   const install = own().install;
@@ -85,6 +86,7 @@ try {
   check("the server has it, marked as a test copy's", !!row && JSON.parse(row.body).test === true);
   const { install: a, ...mine } = shown, kept = JSON.parse(row.body), lost = ["presets", "layers", "savers", "features", "modules", "actions"].filter((k) => !isDeepStrictEqual(kept[k], mine[k]));
   check("the server kept what was shown", lost.length === 0, lost.map((k) => `${k}: ${JSON.stringify(mine[k])} -> ${JSON.stringify(kept[k])}`).join("; ").slice(0, 400));
+  check("known programs, the others as a number, and how the layout was made", kept.daily === true && Object.keys(kept.programs).length > 1 && ["starter", "assistant", "hand"].includes(kept.start) && isDeepStrictEqual(kept.programs, mine.programs), `${kept.start}; ${JSON.stringify(kept.programs)}`);
   check("the question is gone", !(await see.isVisible()));
 
   const api = { token: fs.readFileSync(path.join(dir, "api-token"), "utf8").trim(), port: fs.readFileSync(path.join(dir, "api-http-port"), "utf8").trim() };
@@ -92,16 +94,20 @@ try {
     await fetch(`http://127.0.0.1:${api.port}/api/test/input`, { method: "POST", headers: { Authorization: `Bearer ${api.token}` }, body: JSON.stringify({ kind: "keys", index: 0, gesture: "press" }) });
     await sleep(700);
   }
-  const uses = (await win.evaluate(() => window.__TAURI_INTERNALS__.invoke("insights_report"))).actions["core.page"];
+  const uses = (await win.evaluate(() => window.__TAURI_INTERNALS__.invoke("insights_report", { asked: false }))).actions["core.page"];
   await sleep(62000 - (Date.now() - yes));
-  const on = (await win.evaluate(() => window.__TAURI_INTERNALS__.invoke("insights_report"))).shown;
+  const on = (await win.evaluate(() => window.__TAURI_INTERNALS__.invoke("insights_report", { asked: false }))).shown;
   check("a minute of the preset on the keys is a minute", on[shown.presets[0]]?.minutes === 1 && Object.keys(on).length === 1, JSON.stringify(on));
   console.log(`      a report: ${Buffer.byteLength(JSON.stringify(shown))} bytes`);
+  const page = (await win.evaluate(() => window.__TAURI_INTERNALS__.invoke("insights_report", { asked: false }))).actions["core.page"];
+  check("a minute of an action on the shown page is a minute", page?.minutes === 1 && page.dialMinutes === 0, JSON.stringify(page));
   check("three presses are three uses", uses?.used === 3 && uses.failed === 0, JSON.stringify(uses));
 
   await win.getByRole("button", { name: /^(Settings|Ustawienia)$/ }).click();
   await win.locator(".settings-nav-item").last().click();
-  const box = win.getByLabel(/^(Send a weekly report|Wysyłaj co tydzień)/);
+  const box = win.getByLabel(/^(Send a daily report|Wysyłaj raz dziennie)/);
+  const { places } = await win.evaluate(() => window.__TAURI_INTERNALS__.invoke("insights_report", { asked: false }));
+  check("the place of the window opened is counted", places?.settings === 1, JSON.stringify(places));
   check("Settings > Help shows it on", await box.isChecked());
   await box.scrollIntoViewIfNeeded();
   await win.screenshot({ path: path.join(shots, "3-settings.png") });
@@ -111,12 +117,12 @@ try {
   await box.click();
   check("on again only beside the report", (await dialog.isVisible()) && !own().on);
   await win.keyboard.press("Escape");
-  await win.locator(".settings-head button").first().click();
+  await win.locator('[data-place="deck"]').click();
 
   await win.getByRole("button", { name: /^(Report this crash|Zgłoś tę awarię)$/ }).click();
   await win.screenshot({ path: path.join(shots, "4-crash.png") });
   await dialog.getByRole("button", { name: /^(Send report|Wyślij raport)$/ }).click();
-  check("a crash report goes with a click, the weekly one off", await until(() => sql("SELECT count(*) n FROM crashes")[0].n === before + 1));
+  check("a crash report goes with a click, the daily one off", await until(() => sql("SELECT count(*) n FROM crashes")[0].n === before + 1));
   check("its place in the code is read", sql("SELECT place FROM crashes ORDER BY id DESC LIMIT 1")[0].place === "engine/canvas.rs:77");
   const log = fs.readdirSync(path.join(dir, "logs")).map((f) => fs.readFileSync(path.join(dir, "logs", f), "utf8")).join("\n");
   const bad = log.split("\n").filter((l) => l.includes("[ERROR]"));

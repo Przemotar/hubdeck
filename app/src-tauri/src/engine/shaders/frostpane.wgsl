@@ -1,703 +1,885 @@
-// Frost Pane — Winter ("zima") living-deck preset (Pass 3)
-// Fifteen frost-rimmed windowpanes looking into a blue-hour alpine winter twilight.
-// A key press radiates warm touch across the glass, melting frost into glistening amber-rimmed clarity.
+// Frost Pane: a winter dusk through frosted panes.
+// Two programs. `step` builds the land beyond the glass once (a marched valley, the hut, the trees, the ice that
+// mirrors them), one jittered sample a frame, averaged in the scene's own store; after BUILD frames it only keeps it.
+// `under` is the living part: weather, light that breathes, the frost on the fifteen panes, and what a finger does to it.
+// Everything is placed in the 480 x 480 world square; x 190 lies between two columns lying and upright, so the hut
+// stands there and shows a lit wall on either side of the grille's bar.
 
-// --- kit helpers (WGSL-strict, unique names) ---
+const TAU: f32 = 6.2831853;
+const FOC: f32 = 420.0;
+const HORIZ: f32 = 262.0;
+const EYE: vec3<f32> = vec3<f32>(0.0, 3.0, 0.0);
+const LM: vec3<f32> = vec3<f32>(0.8275, 0.4827, 0.2873);     // towards the moon, for all shading
+const LV: vec3<f32> = vec3<f32>(0.780, 0.500, -0.376);       // and for the far peaks, more from the front: their faces show
+const HUT: vec3<f32> = vec3<f32>(-4.45, 1.95, 37.0);
+const BUILD: f32 = 72.0;
+const META: u32 = 43290u;                                    // a cell behind the grille (90, 90): how far the building is
+const MOON: vec2<f32> = vec2<f32>(366.0, 121.0);
+const FIRE: vec3<f32> = vec3<f32>(1.0, 0.47, 0.13);
 
-fn hex_c(v: u32) -> vec3<f32> {
-    return vec3<f32>(f32((v >> 16u) & 255u), f32((v >> 8u) & 255u), f32(v & 255u)) / 255.0;
-}
-
-fn luma_c(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.299, 0.587, 0.114));
-}
-
-fn soft_knee_c(c: vec3<f32>, knee: f32, slope: f32) -> vec3<f32> {
-    let lv = luma_c(c);
-    if (lv <= knee) {
-        return c;
-    }
-    return c * (knee + (lv - knee) * slope) / lv;
-}
-
-fn fbm_n(p: vec2<f32>, oct: i32) -> f32 {
-    var acc = 0.0;
-    var amp = 0.5;
+fn upto(n: i32) -> i32 { return min(n, i32(f.size.x)); }     // a loop bound the compilers do not unroll
+fn luma(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.299, 0.587, 0.114)); }
+fn sq(x: f32) -> f32 { return x * x; }
+fn st(a: f32, b: f32) -> f32 { return select(0.0, 1.0, b >= a); }      // `step` is the name of the first program
+fn fbm(p: vec2<f32>, oct: i32) -> f32 {
+    var v = 0.0;
+    var a = 0.5;
     var q = p;
-    let rot = mat2x2<f32>(0.8, -0.6, 0.6, 0.8);
-    for (var i = 0; i < 4; i++) {
-        if (i >= oct) {
+    for (var i = 0; i < upto(oct); i++) {
+        v += a * vnoise(q);
+        q = vec2<f32>(0.8 * q.x + 0.6 * q.y, -0.6 * q.x + 0.8 * q.y) * 2.03 + vec2<f32>(17.3, 9.1);
+        a *= 0.5;
+    }
+    return v;
+}
+fn ridged(p: vec2<f32>, oct: i32) -> f32 {
+    var v = 0.0;
+    var a = 0.5;
+    var q = p;
+    var w = 1.0;
+    for (var i = 0; i < upto(oct); i++) {
+        let n = 1.0 - abs(vnoise(q) * 2.0 - 1.0);
+        v += a * n * n * w;
+        w = clamp(n * 1.5, 0.2, 1.0);
+        q = vec2<f32>(0.8 * q.x + 0.6 * q.y, -0.6 * q.x + 0.8 * q.y) * 2.07 + vec2<f32>(5.7, 13.9);
+        a *= 0.5;
+    }
+    return v;
+}
+fn smax(a: f32, b: f32, k: f32) -> f32 {
+    let h = clamp(0.5 - 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) + k * h * (1.0 - h);
+}
+
+// the store: 9 + 9 + 8 bits of colour, 3 of how much sky is seen; the top bits keep it an ordinary number
+fn pack_c(c: vec3<f32>, sky: f32, r: f32) -> f32 {
+    let v = vec4<u32>(clamp(vec4<f32>(c, sky) * vec4<f32>(511.0, 511.0, 255.0, 7.0) + r, vec4<f32>(0.0), vec4<f32>(511.0, 511.0, 255.0, 7.0)));
+    return bitcast<f32>(0x40000000u | (v.x << 20u) | (v.y << 11u) | (v.z << 3u) | v.w);
+}
+fn unpack_c(s: f32) -> vec4<f32> {
+    let u = bitcast<u32>(s);
+    return vec4<f32>(f32((u >> 20u) & 511u) / 511.0, f32((u >> 11u) & 511u) / 511.0, f32((u >> 3u) & 255u) / 255.0, f32(u & 7u) / 7.0);
+}
+
+// ------------------------------------------------------------------ the land (only while it is being built)
+
+fn cone(p: vec2<f32>, c: vec2<f32>, h: f32, r: f32) -> f32 { return h * (1.0 - length(p - c) / r); }
+fn high(p: vec2<f32>) -> f32 {
+    if (p.y < 74.0) { return 0.0; }
+    let q = p + 22.0 * (vec2<f32>(vnoise(p * 0.043), vnoise(p * 0.043 + 7.7)) - 0.5) + 7.0 * (vec2<f32>(vnoise(p * 0.13 + 3.1), vnoise(p * 0.13 + 9.7)) - 0.5);
+    var h = cone(q, vec2<f32>(8.0, 150.0), 47.0, 60.0);
+    h = max(h, cone(q, vec2<f32>(-58.0, 140.0), 46.0, 56.0));
+    h = max(h, cone(q, vec2<f32>(66.0, 138.0), 41.0, 50.0));
+    h = max(h, cone(q, vec2<f32>(-31.0, 185.0), 46.0, 60.0));
+    h = max(h, cone(q, vec2<f32>(46.0, 190.0), 34.0, 60.0));
+    h = max(h, cone(q, vec2<f32>(-3.0, 108.0), 13.0, 30.0));
+    h = max(h, 0.0);
+    return h * (0.62 + 0.72 * ridged(p * 0.052, 5)) * smoothstep(74.0, 100.0, p.y);
+}
+fn shore(p: vec2<f32>) -> f32 {
+    return length(vec2<f32>((p.x - 0.6) / 13.2, (p.y - 19.6) / 10.4)) - 1.0 + 0.17 * (vnoise(p * 0.17 + 3.0) - 0.5);
+}
+fn land(p: vec2<f32>) -> f32 {
+    let e = shore(p);
+    var h = 3.0 * e;
+    if (e > 0.0) {
+        h = 0.42 * (1.0 - exp(-e * 7.0)) + 1.15 * smoothstep(0.08, 1.2, e) * smoothstep(12.0, 28.0, p.y);
+        h += smoothstep(0.0, 0.3, e) * (0.75 * (vnoise(p * vec2<f32>(0.16, 0.22) + 5.0) - 0.42) + 0.20 * (vnoise(p * 0.55 + 11.0) - 0.5));
+        h += 0.75 * exp(-sq((p.x + 4.4) / 5.5) - sq((p.y - 38.0) / 5.0)) + 0.055 * max(p.y - 42.0, 0.0);
+    }
+    return h + high(p);
+}
+
+struct Tree { p: vec2<f32>, h: f32, s: f32 }
+const TREES: i32 = 46;
+fn tree(i: i32) -> Tree {
+    let r = f32(i);
+    let a = hash(vec2<f32>(r * 1.7 + 3.0, 8.3));
+    let b = hash(vec2<f32>(r * 2.3 + 1.0, 21.9));
+    let c = hash(vec2<f32>(r * 3.1 + 7.0, 40.7));
+    var t: Tree;
+    t.s = r;
+    // the wood behind, then the big ones at the shore that frame the hut
+    let sx = (r + 0.15 + 0.7 * a) / 38.0 * 560.0 - 40.0;
+    var z = mix(43.0, 68.0, b);
+    let hut = exp(-sq((sx - 192.0) / 34.0));
+    z = mix(z, 60.0, st(0.4, hut));
+    t.p = vec2<f32>((sx - 240.0) / FOC * z, z);
+    t.h = mix(4.4, 8.4, c) * (1.0 - 0.42 * exp(-sq((sx - 275.0) / 42.0)));
+    if (i == 38) { t.p = vec2<f32>(-15.1, 27.5); t.h = 7.4; }
+    if (i == 39) { t.p = vec2<f32>(-12.6, 33.5); t.h = 6.0; }
+    if (i == 40) { t.p = vec2<f32>(-10.4, 35.5); t.h = 6.9; }
+    if (i == 41) { t.p = vec2<f32>(15.2, 28.5); t.h = 7.8; }
+    if (i == 42) { t.p = vec2<f32>(11.9, 34.0); t.h = 6.2; }
+    if (i == 43) { t.p = vec2<f32>(8.6, 36.0); t.h = 5.2; }
+    if (i == 44) { t.p = vec2<f32>(13.2, 33.0); t.h = 4.0; }
+    if (i == 45) { t.p = vec2<f32>(5.9, 39.0); t.h = 4.6; }
+    return t;
+}
+// a spruce in its own plane (u across, v up, both in heights): x the tier's own height (0 top, 1 hem), y the angle
+// round the trunk, z the tier; w > 0 inside
+fn boughs(u: f32, v: f32, s: f32) -> vec4<f32> {
+    if (v < 0.0 || v > 1.0) { return vec4<f32>(0.0, 0.0, 0.0, -1.0); }
+    let up = 1.0 - v;
+    let full = 0.215 * pow(up, 0.82) + 0.006;
+    let side = select(-1.0, 1.0, u > 0.0);
+    let k = 8.0 + floor(hash(vec2<f32>(s, 5.5)) * 3.0);
+    let w = pow(up, 0.86) * k - 0.75 * abs(u) / full + 0.22 * side * (hash(vec2<f32>(s, 2.0)) - 0.5) + 0.4;
+    let j = floor(w);
+    let t = w - j;
+    let lean = hash(vec2<f32>(j * 3.7 + side, s)) ;
+    let r = full * (0.50 + 0.52 * t) * (0.80 + 0.36 * lean);
+    let a = asin(clamp(u / r, -1.0, 1.0));
+    let jag = 0.10 * (hash(vec2<f32>(floor(v * 95.0), s + 9.0 + side)) - 0.4);
+    return vec4<f32>(t, a, j, (r * (1.0 + jag) - abs(u)));
+}
+// how much moonlight the trees let through to a point
+fn wood_shade(p: vec3<f32>) -> f32 {
+    var l = 1.0;
+    if (p.z > 80.0) { return l; }
+    let dir = LM.xz / 0.876;
+    for (var i = 0; i < upto(TREES); i++) {
+        let t = tree(i);
+        let d = t.p - p.xz;
+        let s = dot(d, dir);
+        if (s > 0.0 && s < 16.0) {
+            let v = (p.y + s * 0.551 - land_low(t.p)) / t.h;
+            let w = 0.2 * t.h * (1.0 - v);
+            let o = abs(d.x * dir.y - d.y * dir.x);
+            if (v < 1.0) { l = min(l, max(smoothstep(-0.10 - 0.03 * s, 0.10 + 0.04 * s, o - w * (0.85 + 0.25 * sin(v * 40.0))), smoothstep(9.0, 16.0, s))); }
+        }
+    }
+    return l;
+}
+fn land_low(p: vec2<f32>) -> f32 { return 0.42 + 0.95 + 0.055 * max(p.y - 42.0, 0.0) + 0.3 * smoothstep(33.0, 42.0, p.y); }
+
+// the hut, in its own axes: x along the ridge, z out of the back wall
+fn to_hut(p: vec3<f32>) -> vec3<f32> {
+    let q = p - HUT;
+    return vec3<f32>(0.848 * q.x + 0.530 * q.z, q.y, -0.530 * q.x + 0.848 * q.z);
+}
+fn box3(p: vec3<f32>, h: vec3<f32>) -> f32 {
+    let d = abs(p) - h;
+    return length(max(d, vec3<f32>(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0);
+}
+fn hut(p: vec3<f32>) -> vec2<f32> {
+    let az = abs(p.z);
+    let roof = (p.y - 3.45 + az * 0.66) * 0.834;
+    let round_log = 0.055 * abs(sin(p.y * 10.5));
+    var d = smax(max(abs(p.x) - 2.5, az - 1.75), roof + 0.1, 0.03) - round_log;
+    // log ends crossing at the corners
+    d = min(d, max(box3(vec3<f32>(abs(p.x) - 2.35, p.y - 1.0, az - 1.75), vec3<f32>(0.10, 1.05, 0.30)), 0.0) + 0.05 - round_log);
+    var m = 1.0;
+    let timber = max(max(abs(roof + 0.02) - 0.07, abs(p.x) - 3.02), az - 2.42);
+    if (timber < d) { d = timber; m = 2.0; }
+    let sag = 0.07 * (vnoise(p.xz * 1.7 + 4.0) - 0.5) + 0.05 * sin(p.x * 2.3);
+    let snow = smax(smax(abs(roof - 0.26) - 0.20 - sag, abs(p.x) - 3.05, 0.22), az - 2.50 - sag, 0.22);
+    if (snow < d) { d = snow; m = 3.0; }
+    let ch = box3(p - vec3<f32>(1.15, 3.55, 0.45), vec3<f32>(0.27, 0.85, 0.27));
+    if (ch < d) { d = ch; m = 4.0; }
+    let cap = length((p - vec3<f32>(1.15, 4.45, 0.45)) * vec3<f32>(1.0, 1.7, 1.0)) - 0.37;
+    if (cap * 0.6 < d) { d = cap * 0.6; m = 3.0; }
+    // icicles along the eaves
+    let c = floor(p.x / 0.24);
+    let il = 0.12 + 0.42 * hash(vec2<f32>(c, 3.0)) * st(abs(p.x), 2.9);
+    let iy = 1.80 - p.y;
+    let ice = max(length(vec2<f32>(p.x - (c + 0.5) * 0.24, az - 2.40)) - 0.055 * (1.0 - iy / il), max(-iy, iy - il));
+    if (ice * 0.7 < d) { d = ice * 0.7; m = 5.0; }
+    return vec2<f32>(d, m);
+}
+// a lit window's own face: x, y from its middle, half its size
+fn pane_light(q: vec2<f32>, h: vec2<f32>) -> vec4<f32> {
+    let a = abs(q) - h;
+    let m = max(a.x, a.y);
+    if (m > 0.13) { return vec4<f32>(0.0); }
+    let bar = min(min(abs(q.x), abs(q.y + 0.10)), -m);
+    let frame = 1.0 - st(0.045, bar);
+    var g = mix(vec3<f32>(1.0, 0.40, 0.09), vec3<f32>(1.0, 0.72, 0.30), exp(-dot(q - vec2<f32>(0.08, -0.22), q - vec2<f32>(0.08, -0.22)) * 5.0)) * 2.5;
+    g *= 1.0 - 0.55 * smoothstep(0.25, 0.42, abs(q.x) + 0.35 * max(q.y, 0.0));     // curtains
+    if (m > 0.0) { return vec4<f32>(0.16, 0.10, 0.07, 0.4); }
+    return vec4<f32>(mix(g, vec3<f32>(0.20, 0.07, 0.02), frame), 1.0);
+}
+
+// the snow lanterns on the ice (a heap of snowballs with a candle in it): where, and how large
+fn lamp(i: i32) -> vec4<f32> {
+    if (i == 0) { return vec4<f32>(-9.35, 0.0, 17.0, 1.0); }
+    if (i == 1) { return vec4<f32>(-4.45, 0.0, 14.3, 1.0); }
+    if (i == 2) { return vec4<f32>(1.32, 0.0, 19.5, 1.0); }
+    if (i == 3) { return vec4<f32>(4.02, 0.0, 13.2, 1.0); }
+    if (i == 4) { return vec4<f32>(8.55, 0.0, 15.8, 1.0); }
+    return vec4<f32>(-1.10, 0.37, 6.8, 0.74);
+}
+// the warm light at a point with this normal: the hut's windows and the lanterns
+fn warm(p: vec3<f32>, n: vec3<f32>, r: f32) -> vec3<f32> {
+    var e = 0.0;
+    let a = HUT + vec3<f32>(0.35 + r * 1.4, 1.15, -2.75);
+    var d = a - p;
+    var q = dot(d, d);
+    e += 15.0 * max(dot(n, d) / sqrt(q) + 0.12, 0.0) * max(d.z / sqrt(q) * 0.85 - d.x / sqrt(q) * 0.35 + 0.12, 0.0) / (q + 0.8);
+    d = HUT + vec3<f32>(-3.4, 1.25, -1.4 + r * 0.5) - p;
+    q = dot(d, d);
+    e += 8.0 * max(dot(n, d) / sqrt(q) + 0.12, 0.0) * max(d.x / sqrt(q) + 0.35, 0.0) / (q + 0.6);
+    for (var i = 0; i < upto(6); i++) {
+        d = lamp(i).xyz + vec3<f32>(0.0, 0.30, 0.0) - p;
+        q = dot(d, d);
+        e += 0.34 * (0.25 + max(dot(n, d) / sqrt(q), 0.0)) / (q + 0.22);
+    }
+    return FIRE * e;
+}
+
+fn heaven(rd: vec3<f32>) -> vec3<f32> {
+    let y = max(rd.y, 0.0) / max(rd.z, 0.2);
+    let x = rd.x / max(rd.z, 0.2);
+    var c = mix(vec3<f32>(0.050, 0.095, 0.200), vec3<f32>(0.011, 0.020, 0.062), smoothstep(0.02, 0.42, y));
+    c = mix(c, vec3<f32>(0.005, 0.008, 0.028), smoothstep(0.35, 0.68, y));
+    // what is left of the day, low on the left
+    let day = exp(-sq((x + 0.24) / 0.30));
+    c += vec3<f32>(0.34, 0.105, 0.075) * day * exp(-y / 0.075) + vec3<f32>(0.085, 0.030, 0.080) * exp(-sq((x + 0.2) / 0.5)) * exp(-y / 0.16);
+    // the moon and the light around it
+    let m = vec2<f32>(x - (MOON.x - 240.0) / FOC, y - (HORIZ - MOON.y) / FOC) * FOC;
+    let d = length(m);
+    c += vec3<f32>(0.10, 0.17, 0.30) * (0.62 * exp(-d / 20.0) + 0.30 * exp(-d / 85.0));
+    c += vec3<f32>(0.040, 0.060, 0.095) * exp(-sq((d - 88.0) / 5.0)) * 0.55;
+    if (d < 13.5) {
+        let b = m / 13.5;
+        let z = sqrt(max(1.0 - dot(b, b), 0.0));
+        var g = 0.80 + 0.20 * z;
+        let sea = fbm(b * 1.25 + vec2<f32>(4.1, 1.7), 4);
+        g *= 1.0 - 0.50 * smoothstep(0.44, 0.60, sea) * smoothstep(1.0, 0.7, length(b + vec2<f32>(0.10, -0.08)));
+        g += 0.25 * exp(-dot(b - vec2<f32>(0.12, -0.62), b - vec2<f32>(0.12, -0.62)) * 40.0);
+        g *= 0.35 + 0.65 * smoothstep(-0.62, 0.05, b.x * 0.8 + b.y * 0.25 + z * 0.55);
+        c = mix(c, vec3<f32>(0.95, 0.93, 0.80) * g * 1.15, smoothstep(13.5, 12.9, d));
+    }
+    return c;
+}
+
+// one ray through the land; w: how much of it saw the sky. Each thing is asked for its shape in ONE place, in a loop
+// that marches, closes in and then feels for the slope: DirectX copies a function into every place that calls it.
+fn trace(ro0: vec3<f32>, rd0: vec3<f32>, rnd: vec4<f32>) -> vec4<f32> {
+    var ro = ro0;
+    var rd = rd0;
+    var thr = vec3<f32>(1.0);
+    var col = vec3<f32>(0.0);
+    var sky = 0.0;
+    for (var b = 0; b < upto(2); b++) {
+        // --- the ground: 0 marching, 1 closing in, 2 the slope, 3 is the moon hidden behind a ridge
+        var t = select(0.02, 3.5, b == 0);
+        var last = t;
+        var ph = 0;
+        var k = 0;
+        var hit = 0.0;                              // 1 snow or rock, 2 ice, 3 tree, 4 lantern, 5.. the hut's parts
+        var h3 = vec3<f32>(0.0);
+        var gp = vec3<f32>(0.0);
+        var moon = 1.0;
+        var s = 0.0;
+        var eps = 0.0;
+        for (var i = 0; i < upto(230); i++) {
+            var q = ro + rd * t;
+            if (ph == 1) { q = ro + rd * (0.5 * (last + t)); }
+            if (ph == 2) { q = gp + vec3<f32>(select(0.0, eps, k == 1), 0.0, select(0.0, eps, k == 2)); }
+            if (ph == 3) { q = gp + (LV + 0.03 * (rnd.xyz - 0.5)) * s; }
+            let g = land(q.xz);
+            if (ph == 0) {
+                let gap = q.y - max(g, 0.0);
+                if (gap < 0.0012 * t) { hit = 1.0; ph = 1; if (b == 1) { k = 3; } continue; }
+                last = t;
+                t += clamp(gap * 0.45, 0.010 * t + 0.01, 6.0);
+                if (t > 290.0 || q.y > 58.0) { break; }
+            } else if (ph == 1) {
+                if (q.y < max(g, 0.0)) { t = 0.5 * (last + t); } else { last = 0.5 * (last + t); }
+                k += 1;
+                if (k > 6) {
+                    ph = 2; k = 0;
+                    if (g < 0.0 && rd.y < 0.0) { t = -ro.y / rd.y; hit = 2.0; break; }
+                    gp = ro + rd * t;
+                    eps = 0.02 + 0.0035 * t;
+                }
+            } else if (ph == 2) {
+                if (k == 0) { h3.x = g; } else if (k == 1) { h3.y = g; } else { h3.z = g; ph = 3; s = 0.02 * t + 0.1; }
+                k += 1;
+            } else {
+                moon = min(moon, clamp(0.5 + 9.0 * (q.y - g) / s, 0.0, 1.0));
+                s *= 1.32;
+                if (moon < 0.01 || q.y > 58.0) { break; }
+            }
+        }
+        if (hit < 0.5) { t = 1e4; }
+        var n = normalize(vec3<f32>(h3.x - h3.y, eps + 0.00001, h3.x - h3.z));
+        // --- the hut: the same way, 0 marching, 1 the slope
+        let hc = HUT + vec3<f32>(0.0, 2.1, 0.0) - ro;
+        let near = dot(hc, rd);
+        if (dot(hc, hc) - near * near < 17.0 && near > 0.0) {
+            s = near - 4.3;
+            ph = 0;
+            var g = vec3<f32>(0.0);
+            var e = vec3<f32>(0.0);
+            for (var i = 0; i < upto(64); i++) {
+                let q = hut(to_hut(ro + rd * s) + e * 0.02);
+                if (ph == 0) {
+                    if (q.x < 0.006) {
+                        if (s > t) { break; }
+                        t = s; hit = 4.0 + q.y; ph = 1; moon = 1.0;
+                    } else {
+                        s += max(q.x * 0.8, 0.006);
+                        if (s > near + 4.3) { break; }
+                        continue;
+                    }
+                } else {
+                    g += e * q.x;
+                    ph += 1;
+                    if (ph > 4) { n = normalize(vec3<f32>(0.848 * g.x - 0.530 * g.z, g.y, 0.530 * g.x + 0.848 * g.z)); break; }
+                }
+                e = vec3<f32>(f32(((ph + 2) >> 1u) & 1), f32(((ph - 1) >> 1u) & 1), f32((ph - 1) & 1)) * 2.0 - 1.0;
+            }
+        }
+        // --- the trees, and the moonlight they take from what stands behind them
+        var tb = vec4<f32>(0.0);
+        var tw = Tree(vec2<f32>(0.0), 1.0, 0.0);
+        for (var i = 0; i < upto(TREES); i++) {
+            let kt = tree(i);
+            s = (kt.p.y - ro.z) / rd.z;
+            if (s > 0.0 && s < t) {
+                let p = ro + rd * s;
+                let u = (p.x - kt.p.x) / kt.h;
+                if (abs(u) < 0.27) {
+                    let g = boughs(u, (p.y - land_low(kt.p) + 0.25) / kt.h, kt.s);
+                    if (g.w > 0.0) { t = s; hit = 3.0; tb = vec4<f32>(g.xyz, u); tw = kt; moon = 1.0; }
+                }
+            }
+        }
+        var ln = vec3<f32>(0.0);
+        for (var i = 0; i < upto(6); i++) {
+            let kl = lamp(i);
+            s = (kl.z - ro.z) / rd.z;
+            if (s > 0.0 && s < t) {
+                let q = (ro + rd * s - kl.xyz).xy / (0.108 * kl.w);
+                let row = floor(q.y / 1.62);
+                if (abs(q.x) < 5.0 && row >= 0.0 && row < 4.0) {
+                    let m = 3.0 - row;                                      // balls in this row, less one
+                    let bx = 2.0 * clamp(round(q.x * 0.5 + m * 0.5), 0.0, m) - m;
+                    let o = vec2<f32>(q.x - bx, q.y - row * 1.62 - 0.85);
+                    let e = 1.0 - dot(o, o);
+                    if (e > 0.0) { t = s; hit = 4.0; ln = vec3<f32>(o.x, o.y, -sqrt(e)); tw.s = row; moon = 1.0; }
+                    else if (abs(q.x) < m + 0.3) { t = s; hit = 4.0; ln = vec3<f32>(0.0); moon = 1.0; }
+                }
+            }
+        }
+        // dry grass that stands out of the snow at the near shore, bent under what lies on it
+        var blade = vec2<f32>(0.0);
+        for (var i = 0; i < upto(26); i++) {
+            let r = f32(i);
+            let far = i < 13;
+            let h1 = hash(vec2<f32>(r, 71.0));
+            let gz = select(6.9, 11.3, far) + 0.3 * h1;
+            s = (gz - ro.z) / rd.z;
+            if (s > 0.0 && s < t && b == 0) {
+                let q = ro + rd * s;
+                let hh = (0.42 + 0.55 * hash(vec2<f32>(r, 5.0))) * select(1.0, 0.95, far);
+                let y = (q.y - select(0.12, 0.0, far)) / hh;
+                let bend = (hash(vec2<f32>(r, 33.0)) - 0.42) * 0.62 * hh;
+                let gx = select(1.72, -0.70, far) + select(0.34, 0.24, far) * (h1 - 0.5) + bend * (0.35 * y + y * y);
+                let thick = select(0.0055, 0.0075, far) * (1.25 - y) + select(0.0, select(0.020, 0.026, far) * smoothstep(0.62, 0.74, y) * smoothstep(1.02, 0.86, y), h1 > 0.35);
+                if (y > 0.0 && y < 1.0 && abs(q.x - gx) < thick) { t = s; hit = 3.8; blade = vec2<f32>(y, (q.x - gx) / thick); moon = 1.0; }
+            }
+        }
+        if (hit < 0.5) {
+            col += thr * heaven(rd);
+            if (b == 0) { sky = 1.0; }
             break;
         }
-        acc += amp * vnoise(q);
-        q = rot * q * 2.02 + vec2<f32>(17.3, 9.1);
-        amp *= 0.5;
-    }
-    return acc;
-}
-
-fn ridged_n(p: vec2<f32>, oct: i32) -> f32 {
-    var acc = 0.0;
-    var amp = 0.5;
-    var q = p;
-    let rot = mat2x2<f32>(0.8, -0.6, 0.6, 0.8);
-    for (var i = 0; i < 4; i++) {
-        if (i >= oct) {
-            break;
+        // --- what it is made of: the colour of its skin, its own light, how open it lies, how much fire reaches it
+        let p = ro + rd * t;
+        var skin = vec3<f32>(0.92);
+        var own = vec3<f32>(0.0);
+        var open = 1.0;
+        var fire = 1.0;
+        var mirror = 0.0;
+        var lift = vec3<f32>(0.0);
+        if (hit < 1.5) {
+            if (p.z > 76.0) {
+                let bare = smoothstep(0.58, 0.40, n.y + 0.18 * (vnoise(p.xz * 0.4) + 0.5 * vnoise(p.xz * 1.1) - 0.7));
+                skin = mix(vec3<f32>(0.95), vec3<f32>(0.17, 0.17, 0.20), bare);
+            }
+            // a hamlet far down the valley, its lights only
+            let vc = floor(p.xz / vec2<f32>(1.5, 3.0));
+            if (b == 0 && p.z > 58.0 && p.z < 84.0 && abs(p.x - 29.0) < 15.0 && hash(vc + 3.0) > 0.72) {
+                let vo = (p.xz / vec2<f32>(1.5, 3.0) - vc - 0.5) * vec2<f32>(1.5, 0.9);
+                own = vec3<f32>(1.0, 0.52, 0.16) * (1.6 * exp(-dot(vo, vo) / 0.035) + 0.16 * exp(-length(vo) / 0.35)) * (0.5 + hash(vc + 8.0));
+            }
+        } else if (hit < 2.5) {
+            // black ice: snow blown into streaks, cracks, the marks of skates; what stands above it, mirrored
+            let q = p.xz;
+            let n1 = vnoise(q * 0.36 + 31.0);
+            let n2 = vnoise(q * vec2<f32>(0.75, 1.3) + 9.0);
+            let blown = vec2<f32>(q.x * 0.17 + q.y * 0.05, q.y * 0.42) + 2.0;
+            let drift = smoothstep(0.52, 0.74, 0.6 * vnoise(blown) + 0.27 * vnoise(blown * 2.3 + 5.0) + 0.13 * n2);
+            let edge = smoothstep(-0.09, 0.0, shore(q) + 0.04 * (n2 - 0.3));
+            let wid = 0.0035 + 0.0006 * t;
+            let crack = max(exp(-sq((vnoise(q * 0.38 + 0.9 * n1) - 0.5) / wid)), 0.55 * exp(-sq((vnoise(q * 0.7 + 0.8 * n2 + 57.0) - 0.5) / wid / 1.3)));
+            let k1 = length((q - vec2<f32>(2.3, 16.6)) * vec2<f32>(0.75, 1.0));
+            let k2 = length((q - vec2<f32>(-3.6, 19.0)) * vec2<f32>(0.8, 1.0));
+            let ws = 0.012 + 0.0016 * t;
+            let skate = exp(-sq((k1 - 2.2) / ws)) + exp(-sq((k1 - 2.36 - 0.12 * sin(q.x)) / ws)) + exp(-sq((k2 - 2.9) / ws)) + 0.7 * exp(-sq((k2 - 1.7 + 0.1 * q.x) / ws));
+            let rime = clamp(max(drift * 0.80, edge) + 0.42 * crack + 0.30 * skate * smoothstep(0.35, 0.55, n1), 0.0, 1.0);
+            n = normalize(vec3<f32>(0.25 * (n1 - 0.5), 1.0, 0.25 * (n2 - 0.5)));
+            skin = vec3<f32>(mix(0.05, 0.66, rime));
+            own = vec3<f32>(0.004, 0.012, 0.022) * (1.0 - rime);
+            mirror = 1.0 - 0.90 * rime;
+        } else if (hit > 3.7 && hit < 3.9) {
+            n = normalize(vec3<f32>(blade.y, 0.35, -0.6));
+            skin = mix(vec3<f32>(0.42, 0.29, 0.15), vec3<f32>(0.9), smoothstep(0.60, 0.75, blade.x) * st(-0.2, blade.y));
+        } else if (hit < 3.5) {
+            // a snow-laden spruce: each tier a skirt of boughs, snow on their backs, dark under the hem
+            let bi = tb.y * 3.0 + 0.5 * hash(vec2<f32>(tb.z, tw.s));
+            let bough = fract(bi) - 0.5;
+            let id = hash(vec2<f32>(floor(bi) + 7.0 * tb.z, tw.s));
+            let load = smoothstep(0.92 - 0.34 * id, 0.64 - 0.34 * id, tb.x + 1.7 * bough * bough + 0.22 * (vnoise(p.xy * 4.0 + tw.s) - 0.5)) * smoothstep(0.02, 0.16, tb.x);
+            n = normalize(vec3<f32>(sin(tb.y) + 1.2 * bough, 0.50 + 0.4 * load - 0.5 * tb.x, -0.75 * cos(tb.y)));
+            open = mix(1.0, 0.25, smoothstep(0.60, 1.0, tb.x)) * (0.35 + 0.65 * smoothstep(0.0, 0.22, tb.x));
+            skin = mix(vec3<f32>(0.060, 0.115, 0.100), vec3<f32>(0.90), load);
+            lift = vec3<f32>(LM.x, 0.0, LM.z) * 0.24 * tw.h;
+        } else if (hit < 4.5) {
+            // snowballs; the candle shines out between them and a little through them
+            fire = 0.05;
+            if (dot(ln, ln) < 0.1) { own = vec3<f32>(1.0, 0.50, 0.13) * 2.2; skin = vec3<f32>(0.0); }
+            else { n = normalize(ln + 0.5 * (vec3<f32>(vnoise(p.xy * 26.0), vnoise(p.xy * 26.0 + 9.0), 0.5) - 0.5)); own = vec3<f32>(1.0, 0.34, 0.07) * (0.060 + 0.75 * pow(1.0 + ln.z, 2.6) + 0.10 * max(-ln.y, 0.0)) * (1.0 - 0.18 * tw.s); }
+        } else {
+            let q = to_hut(p);
+            lift = LM * 0.5;
+            if (hit < 5.5) {
+                let front = q.z < -1.6 && abs(q.x) < 2.45;
+                let grain = 0.7 + 0.5 * vnoise(vec2<f32>((q.x + q.z) * 1.5, floor(q.y * 3.34) * 5.0 + q.y * 2.0));
+                skin = vec3<f32>(0.34, 0.20, 0.12) * grain * (0.45 + 0.55 * abs(sin(q.y * 10.5)));
+                own = vec3<f32>(0.10, 0.035, 0.010) * smoothstep(0.3, 1.8, q.y) * select(0.4, 1.0, front) * grain;
+                // its windows: two in the long wall, one in the gable and a small one under the ridge
+                var wq = q.xy - vec2<f32>(select(-1.55, 1.42, q.x > 0.0), 1.12);
+                var wh = vec2<f32>(0.44, 0.44);
+                if (!front) { wq = q.zy - vec2<f32>(-0.05, select(1.12, 2.42, q.y > 1.9)); wh = select(vec2<f32>(0.50, 0.46), vec2<f32>(0.20, 0.22), q.y > 1.9); }
+                if (front || q.x < -2.3) {
+                    let w = pane_light(wq, wh);
+                    if (w.w > 0.9) { own = w.rgb; skin = vec3<f32>(0.0); } else if (w.w > 0.1) { skin = w.rgb * 3.0; }
+                    let dr = abs(q.xy - vec2<f32>(-0.10, 0.85)) - vec2<f32>(0.42, 0.88);
+                    if (front && max(dr.x, dr.y) < 0.0) { skin = vec3<f32>(0.30, 0.10, 0.06) * (0.7 + 0.3 * st(0.1, fract(q.x * 5.0))); }
+                }
+            } else if (hit < 6.5) { skin = vec3<f32>(0.22, 0.14, 0.09); own = vec3<f32>(0.05, 0.017, 0.004) * st(n.y, 0.0); }
+            else if (hit < 7.5) { skin = vec3<f32>(0.92); }
+            else if (hit < 8.5) { skin = vec3<f32>(0.20, 0.17, 0.16) * (0.6 + 0.5 * st(0.12, fract(q.y * 5.5))); }
+            else { skin = vec3<f32>(0.7); own = vec3<f32>(0.10, 0.06, 0.04); }
         }
-        let rn = 1.0 - abs(vnoise(q) * 2.0 - 1.0);
-        acc += amp * rn * rn;
-        q = rot * q * 2.03 + vec2<f32>(5.7, 13.9);
-        amp *= 0.5;
+        // --- the light: the moon past the trees, the evening sky, the day's last red from the left, the fire
+        moon *= wood_shade(p + lift);
+        let side = select(LM, LV, p.z > 76.0 || (hit > 3.7 && hit < 4.5));
+        var c = vec3<f32>(0.36, 0.60, 0.95) * select(0.46, 0.60, p.z > 76.0) * max(dot(n, side), 0.0) * moon;
+        c += vec3<f32>(0.018, 0.038, 0.105) * (0.55 + 0.45 * n.y);
+        c += vec3<f32>(0.056, 0.022, 0.036) * smoothstep(9.0, 16.0, p.z) * max(dot(n, vec3<f32>(-0.72, 0.32, -0.60)), 0.0);
+        if (hit > 3.9 && hit < 4.5) { c = c * 1.0 + vec3<f32>(0.02, 0.035, 0.08); }
+        c = (c + warm(p, n, rnd.x) * fire) * skin * open + own;
+        // the air: a cold haze in the valley, taking the day's last colour on the left
+        let x = rd.x / max(rd.z, 0.2);
+        let air = mix(vec3<f32>(0.018, 0.048, 0.120), vec3<f32>(0.100, 0.050, 0.085), exp(-sq((x + 0.24) / 0.28)));
+        c = mix(c, air, 1.0 - exp(-max(t - 30.0, 0.0) * (0.0016 + 0.0070 * exp(-max(p.y - 1.0, 0.0) / 6.0))));
+        col += thr * c;
+        if (mirror < 0.02 || b == 1) { break; }
+        thr *= (0.05 + 0.95 * pow(clamp(1.0 + rd.y, 0.0, 1.0), 5.0)) * mirror * vec3<f32>(0.90, 0.97, 1.0);
+        ro = vec3<f32>(p.x, 0.004, p.z);
+        rd = normalize(vec3<f32>(rd.x + 0.012 * (rnd.x - 0.5), max(-rd.y + 0.042 * (rnd.y + rnd.z - 1.0) + 0.004, 0.002), rd.z));
     }
-    return acc;
+    return vec4<f32>(col, sky);
 }
 
-// Fast single-cell jittered point field (no 3x3 loop; points safely inside [0.24..0.76])
-fn fast_dot(p: vec2<f32>, seed_v: vec2<f32>) -> vec2<f32> {
-    let gi = floor(p);
-    let gf = fract(p);
-    let ox = 0.24 + 0.52 * hash(gi + seed_v);
-    let oy = 0.24 + 0.52 * hash(gi + seed_v + vec2<f32>(31.7, 19.3));
-    let dd = length(gf - vec2<f32>(ox, oy));
-    let fid = hash(gi + seed_v + vec2<f32>(71.1, 13.9));
-    return vec2<f32>(dd, fid);
+@compute @workgroup_size(16, 16)
+fn step(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= f.size.x || id.y >= f.size.y) { return; }
+    let i = id.y * f.size.x + id.x;
+    let code = select(select(select(4.0, 3.0, f.down.y > 0.5), 2.0, f.down.x < -0.5), 1.0, f.down.x > 0.5);
+    let m = now[META];
+    var n = 0.0;
+    if (floor(m / 1000.0) == code) { n = m - code * 1000.0; }
+    if (i == META) { next[i] = code * 1000.0 + min(n + 1.0, BUILD); return; }
+    if (n >= BUILD) { next[i] = now[i]; return; }
+    let s = vec2<f32>(id.xy);
+    let r = vec4<f32>(hash(s + n * 17.31), hash(s.yx + n * 29.17 + 5.0), hash(s + n * 41.73 + 91.0), hash(s.yx + n * 7.77 + 33.0));
+    // the sample's place in the pixel, evenly over the frames
+    let j = fract(vec2<f32>(0.7548777, 0.5698403) * n + 0.5);
+    let w = world(s + j);
+    let rd = normalize(vec3<f32>((w.x - 240.0) / FOC, (HORIZ - w.y) / FOC, 1.0));
+    let c = trace(EYE, rd, r);
+    let d = pow(1.0 - exp(-c.rgb * 1.15), vec3<f32>(0.4545));
+    next[i] = pack_c(mix(unpack_c(now[i]).rgb, d, 1.0 / (n + 1.0)), mix(unpack_c(now[i]).w, c.w, 1.0 / (n + 1.0)), hash(s * 1.31 + n * 3.7));
 }
 
-// --- fast analytical alpine terrain & conifer forest ---
+// ------------------------------------------------------------------ the living part
 
-// Sweeping far alpine peaks with graceful glacial pass around x=260 (fast: 1 vnoise + sharp harmonics)
-fn far_peak_y(x: f32) -> f32 {
-    let nx = (x - 255.0) / 235.0;
-    let valley = 232.0 - 34.0 * nx * nx;
-    let crag_a = 19.0 * (1.0 - abs(sin(x * 0.0115 + 0.65)));
-    let crag_b = 10.5 * (1.0 - abs(cos(x * 0.024 - 0.35)));
-    let crag_c = 5.0 * sin(x * 0.043 + 1.2) + 8.0 * (vnoise(vec2<f32>(x * 0.022, 1.9)) - 0.5);
-    return valley - crag_a - crag_b + crag_c;
+fn t0() -> f32 { let s = f.time * select(1.0, f.speed, f.speed > 0.05); return s - 1200.0 * floor(s / 1200.0); }
+// a sine of about this period that is whole again when the clock is cut at 1200 s
+fn osc(t: f32, per: f32, ph: f32) -> f32 { return sin(TAU * (fract(t * round(1200.0 / per) / 1200.0) + ph)); }
+
+// the land at a point of the picture, between the pixels
+fn cell(p: vec2<f32>) -> vec4<f32> {
+    let q = vec2<u32>(clamp(p, vec2<f32>(0.0), vec2<f32>(479.0, 271.0)));
+    var i = q.y * 480u + q.x;
+    if (i == META) { i += 1u; }
+    return unpack_c(now[i]);
+}
+fn seen(v: vec2<f32>) -> vec4<f32> {
+    let p = from_view(v) - 0.5;
+    let a = floor(p);
+    let b = p - a;
+    return mix(mix(cell(a), cell(a + vec2<f32>(1.0, 0.0)), b.x), mix(cell(a + vec2<f32>(0.0, 1.0)), cell(a + vec2<f32>(1.0, 1.0)), b.x), b.y);
 }
 
-// Closer rolling snow-draped foothills (fast: 1 vnoise + smooth harmonics)
-fn near_ridge_y(x: f32) -> f32 {
-    let nx = (x - 245.0) / 240.0;
-    let bowl = 256.0 - 16.0 * nx * nx;
-    let swell = 10.0 * sin(x * 0.013 + 0.8) + 5.5 * cos(x * 0.029 - 0.5);
-    let soft_n = 11.0 * (vnoise(vec2<f32>(x * 0.016, 4.3)) - 0.5);
-    return bowl - swell - soft_n;
+// the flames, where the picture has them: x, y, strength
+fn flame(i: i32) -> vec3<f32> {
+    if (i == 0) { return vec3<f32>(170.0, 258.0, 1.0); }
+    if (i == 1) { return vec3<f32>(209.0, 258.0, 1.0); }
+    if (i == 2) { return vec3<f32>(9.0, 329.0, 0.6); }
+    if (i == 3) { return vec3<f32>(109.0, 342.0, 0.75); }
+    if (i == 4) { return vec3<f32>(268.0, 319.0, 0.6); }
+    if (i == 5) { return vec3<f32>(368.0, 349.0, 0.75); }
+    if (i == 6) { return vec3<f32>(467.0, 334.0, 0.65); }
+    return vec3<f32>(171.0, 414.0, 0.9);
 }
 
-// Snowbank shoreline with a gentle hillside knoll under the cabin around x=158
-fn snow_bank_y(x: f32) -> f32 {
-    let kn_d = (x - 158.0) / 48.0;
-    let knoll = 27.5 * exp(-kn_d * kn_d);
-    let undul = 6.0 * sin(x * 0.014 + 0.5) + 4.0 * (vnoise(vec2<f32>(x * 0.022, 1.5)) - 0.5);
-    return 296.0 - knoll + undul;
-}
-
-// Organic snow-laden Nordic spruce treeline with drooping boughs & cabin clearing
-// returns vec2(silhouette_cov, snow_dusting)
-fn spruce_layer(
-    w: vec2<f32>,
-    base_y: f32,
-    spacing: f32,
-    min_h: f32,
-    max_h: f32,
-    seed_off: f32,
-    t_sway: f32,
-    clear_cabin: f32
-) -> vec2<f32> {
-    let col_f = floor(w.x / spacing);
-    var sil = 0.0;
-    var snow = 0.0;
-
-    for (var di = -1; di <= 1; di++) {
-        let ci = col_f + f32(di);
-        let h1 = hash(vec2<f32>(ci * 1.17 + seed_off, seed_off * 2.3 + 4.1));
-        let h2 = hash(vec2<f32>(ci * 2.41 + seed_off, seed_off * 1.1 + 9.7));
-        let h3 = hash(vec2<f32>(ci * 3.83 + seed_off, seed_off * 0.7 + 15.3));
-
-        let tx = (ci + 0.16 + 0.68 * h1) * spacing;
-
-        // Keep a narrow snowy glade directly in front of the cabin so no tree pokes beneath it
-        if (clear_cabin > 0.5 && abs(tx - 162.0) < 15.0) {
-            continue;
-        }
-
-        // Gentle valley opening near center so peaks & moonlit mist breathe through
-        let ctr_d = (tx - 252.0) / 95.0;
-        let ctr_dip = exp(-ctr_d * ctr_d);
-        let th = mix(min_h, max_h, h2) * (1.0 - ctr_dip * 0.34);
-        let kn_lift = 16.0 * exp(-((tx - 158.0) / 56.0) * ((tx - 158.0) / 56.0));
-        let ty_base = base_y - kn_lift * clear_cabin + (h3 - 0.5) * 10.0;
-        let rel_y = (ty_base - w.y) / th;
-
-        if (rel_y < -0.04 || rel_y > 1.04) {
-            continue;
-        }
-
-        let sway = sin(t_sway * 0.55 + ci * 1.9) * 1.0 * max(rel_y, 0.0) * max(rel_y, 0.0);
-        let dx = w.x - tx - sway;
-        let adx = abs(dx);
-
-        // Drooping conifer boughs: tier phase bends downward as distance from trunk grows
-        let tiers = 5.5 + floor(h1 * 3.0);
-        let droop_coord = rel_y * tiers + adx * 0.085;
-        let tier_ph = fract(droop_coord);
-        let bough_wave = 0.62 + 0.44 * (1.0 - tier_ph);
-
-        let taper = pow(max(1.0 - rel_y, 0.0001), 0.85);
-        let max_rad = th * (0.24 + 0.07 * h3) * taper * bough_wave;
-
-        let needle_n = (vnoise(vec2<f32>(w.x * 0.32 + seed_off, w.y * 0.28 + ci * 3.1)) - 0.5) * 3.2;
-        let d_tree = adx - (max_rad + needle_n);
-        let t_cov = clamp(0.5 - d_tree * 0.72, 0.0, 1.0)
-                  * smoothstep(-0.02, 0.05, rel_y)
-                  * (1.0 - smoothstep(0.95, 1.02, rel_y));
-
-        // Delicate broken snow dusting along upper rim of drooping boughs (biased toward moon on right)
-        let bough_top = smoothstep(0.62, 0.90, tier_ph) * (1.0 - smoothstep(0.92, 1.0, tier_ph));
-        let edge_rim = smoothstep(max_rad * 0.35, max_rad * 0.95, adx) * 0.45;
-        let tip_snow = smoothstep(0.86, 0.98, rel_y) * 0.55;
-        let snow_break = smoothstep(0.32, 0.78, vnoise(vec2<f32>(w.x * 0.24, w.y * 0.24 + seed_off)));
-        let moon_side = smoothstep(-max_rad * 0.85, max_rad * 0.55, dx);
-        let cap_amt = t_cov * snow_break * clamp((bough_top + edge_rim * bough_top) * (0.42 + 0.58 * moon_side) + tip_snow, 0.0, 1.0);
-
-        sil = max(sil, t_cov);
-        snow = max(snow, cap_amt);
+// One frost fern, in a corner's own axes: a bowed stem and feathered plumes, each plume a blade with a rib and two
+// slopes. Out: x height 0..1, yz the way the slope leans, w the plume's number. `grown` 0..1: how far it has grown.
+fn fern(q: vec2<f32>, ang: f32, bow: f32, len: f32, wid: f32, grown: f32, s: f32) -> vec4<f32> {
+    let r = length(q);
+    let end = len * grown;
+    if (r > end + 1.0) { return vec4<f32>(0.0); }
+    let a = atan2(q.y, q.x) - ang - bow * r;
+    if (abs(a) > 1.45) { return vec4<f32>(0.0); }
+    let x = r * cos(a);
+    let v = r * sin(a);
+    let k = 1.0 - x / end;
+    if (k < 0.0) { return vec4<f32>(0.0); }
+    let th = ang + 1.8 * bow * r;
+    let along = vec2<f32>(cos(th), sin(th));
+    let sd = select(0.0, 1.0, v > 0.0);
+    let out = vec2<f32>(-along.y, along.x) * (2.0 * sd - 1.0);
+    let av = abs(v);
+    // plumes, close to each other, bowed towards the tip
+    let u = (x - av * (0.62 + 0.030 * av)) / 6.2 + sd * 0.45 + s;
+    let j = floor(u);
+    let id = hash(vec2<f32>(j + 31.0 * sd, s * 7.0));
+    let pb = (u - j - 0.5) * 5.2;
+    let l = av * 1.18;
+    let reach = wid * min(1.0, 2.3 * k) * (0.45 + 0.55 * smoothstep(1.0, 0.70, k)) * (0.62 + 0.50 * id) + 1.0;
+    let kl = 1.0 - l / reach;
+    var best = vec4<f32>(0.0);
+    if (kl > -0.05) {
+        let bd = along * 0.60 + out * 0.80;
+        let bo = along * 0.80 - out * 0.60;
+        let ap = abs(pb);
+        // the blade's edge is cut into barbs
+        let z = fract((l - ap * 0.9) / 2.6 + id * 3.0);
+        let hw = (0.75 + 2.15 * pow(clamp(kl, 0.0, 1.0), 0.7)) * (0.80 + 0.42 * abs(2.0 * z - 1.0));
+        let blade = smoothstep(hw + 0.55, hw - 0.55, ap);
+        let rib = smoothstep(1.25, 0.2, ap);
+        let lift = blade * (0.34 + 0.22 * (1.0 - ap / hw) + 0.44 * rib) * smoothstep(-0.05, 0.12, kl);
+        best = vec4<f32>(lift, bo * sign(pb) * smoothstep(0.0, 1.0, ap) + bd * 0.35 * (2.0 * z - 1.0), id);
     }
-
-    return vec2<f32>(sil, snow);
+    // the stem, thick at its root
+    let w0 = 0.8 + 1.0 * k;
+    let h0 = smoothstep(w0 + 0.5, w0 - 0.6, av) * smoothstep(0.0, 0.06, k);
+    if (h0 > best.x) { best = vec4<f32>(h0, out * smoothstep(0.1, w0, av) + 0.0 * along, 0.31); }
+    return best;
 }
 
-// Fast 1-cell falling snow layer (flake stays safely inside cell margin)
-fn snow_layer_fast(
-    w: vec2<f32>,
-    t: f32,
-    cell_sz: f32,
-    fall_spd: f32,
-    drift_x: f32,
-    flake_rad: f32,
-    density_cut: f32,
-    seed_z: f32
-) -> f32 {
-    let sway_x = sin(t * 0.38 + w.y * 0.014 + seed_z) * 12.0 + t * drift_x;
-    let p_move = vec2<f32>(w.x - sway_x, w.y - t * fall_spd);
-    let g_pos = p_move / cell_sz;
-    let g_idx = floor(g_pos);
-    let g_frc = fract(g_pos);
-
-    let rnd_keep = hash(g_idx + vec2<f32>(seed_z * 11.3, 3.7));
-    if (rnd_keep > density_cut) {
-        return 0.0;
+// the ferns of one corner of a pane: one climbs the side, one runs along the edge, a small one between; no two alike
+fn corner_ice(q: vec2<f32>, len: f32, grown: f32, seed: f32) -> vec4<f32> {
+    let r1 = hash(vec2<f32>(seed, 2.0));
+    let r2 = hash(vec2<f32>(seed, 3.0));
+    let r3 = hash(vec2<f32>(seed, 4.0));
+    var ice = fern(q + vec2<f32>(4.0 - 5.0 * r3, 8.0), 1.46 - 0.16 * r1, (r2 - 0.72) * 0.011, min(50.0 * len, 42.0), 9.5 + 4.0 * r2, grown, seed + 0.1);
+    var o = fern(q + vec2<f32>(10.0, 4.0 - 4.0 * r1), 0.06 + 0.16 * r2, (r3 - 0.35) * 0.012, min((28.0 + 13.0 * r3) * len, 44.0), 7.5 + 3.0 * r1, grown, seed + 0.4);
+    if (o.x > ice.x) { ice = o; }
+    if (r3 > 0.35) {
+        o = fern(q + vec2<f32>(4.0, 4.0), 0.62 + 0.40 * r2, 0.020 * (r1 - 0.5), (17.0 + 12.0 * r3) * len, 7.0, grown, seed + 0.7);
+        if (o.x > ice.x) { ice = o; }
     }
-
-    let rx = hash(g_idx + vec2<f32>(17.1, seed_z * 5.3));
-    let ry = hash(g_idx + vec2<f32>(seed_z * 9.1, 41.7));
-    let wig = vec2<f32>(
-        sin(t * (0.85 + rx * 0.65) + ry * 6.2831) * 0.08,
-        cos(t * (0.55 + ry * 0.45) + rx * 6.2831) * 0.04
-    );
-    let f_ctr = vec2<f32>(0.26 + 0.48 * rx, 0.26 + 0.48 * ry) + wig;
-    let dd = length((g_frc - f_ctr) * cell_sz);
-    let rad_v = flake_rad * (0.68 + 0.48 * hash(g_idx + vec2<f32>(53.2, seed_z)));
-    let f_alpha = 1.0 - smoothstep(rad_v * 0.18, rad_v, dd);
-    let twinkle = 0.72 + 0.28 * sin(t * 1.6 + rx * 19.0);
-    return f_alpha * twinkle;
+    return ice;
 }
 
-// Evaluate one press slot:
-// returns vec4(thaw_mask, melt_rim, warm_core, crisp_spark_and_wave)
-fn eval_press_slot(
-    a: vec4<f32>,
-    w: vec2<f32>,
-    n_macro: f32,
-    n_fern: f32,
-    t_raw: f32
-) -> vec4<f32> {
-    if (a.w < 0.5) {
-        return vec4<f32>(0.0);
-    }
-    let age = t_raw - a.z;
-    if (age < 0.0 || age > 4.2) {
-        return vec4<f32>(0.0);
-    }
-
-    let pc = world(a.xy);
-    let dp = w - pc;
-    let dist = length(dp);
-    if (dist > 210.0) {
-        return vec4<f32>(0.0);
-    }
-
-    // Organic wavy thaw front (warmth melts faster through thin frost than thick crystal veins)
-    let d_wavy = dist - (n_macro - 0.5) * 18.0 - (n_fern - 0.5) * 9.0;
-
-    // Fast warm melt across pressed pane & into neighbor corners, graceful re-crystallization
-    let expand = 1.0 - exp(-age * 5.0);
-    let refreeze = smoothstep(1.35, 4.0, age);
-    let r_melt = mix(22.0, 112.0, expand) * (1.0 - refreeze * 0.96);
-    let thaw_life = smoothstep(0.0, 0.04, age) * (1.0 - smoothstep(3.2, 4.2, age));
-
-    let thaw = (1.0 - smoothstep(r_melt - 15.0, r_melt + 13.0, d_wavy)) * thaw_life;
-
-    // Glistening golden-amber thaw rim peaks vividly during active melt (0.05..1.4s),
-    // then settles cleanly so resting frames stay serene
-    let rim_d = (d_wavy - r_melt) / 10.5;
-    let rim_env = smoothstep(0.0, 0.05, age) * exp(-age * 0.95) * (1.0 - smoothstep(1.85, 2.45, age));
-    let rim_glow = exp(-rim_d * rim_d) * rim_env;
-
-    // Crisp warmth wave sweeping across into neighboring panes across press-0..3
-    let wave_r = 26.0 + age * 118.0;
-    let wave_d = (dist - wave_r) / 14.0;
-    let wave_ring = exp(-wave_d * wave_d) * exp(-age * 1.05) * smoothstep(0.0, 0.04, age) * (1.0 - smoothstep(1.9, 2.5, age));
-
-    // Rich cozy hearth warmth inside the pressed pane (deep amber, fades smoothly)
-    let heat_env = smoothstep(0.0, 0.06, age) * exp(-max(age - 0.14, 0.0) * 1.05) * (1.0 - smoothstep(2.1, 2.8, age));
-    let warm_core = exp(-dist / 44.0) * heat_env;
-
-    // Clean pinpoint diamond sparkles drifting gently outward & upward (no radial stretching)
-    let dir_out = dp / max(dist, 0.001);
-    let drift_p = w - dir_out * (age * 24.0) + vec2<f32>(sin(age * 2.2 + w.y * 0.05) * 4.5, age * 14.0);
-    let sp_a = fast_dot(drift_p * 0.095, vec2<f32>(11.4, 27.2));
-    let sp_b = fast_dot(drift_p * 0.145 + vec2<f32>(4.2, -3.1), vec2<f32>(39.1, 8.7));
-    let pt_a = (1.0 - smoothstep(0.025, 0.12, sp_a.x)) * step(0.40, sp_a.y);
-    let pt_b = (1.0 - smoothstep(0.025, 0.11, sp_b.x)) * step(0.52, sp_b.y);
-    let sp_ring_d = (dist - (26.0 + age * 72.0)) / 32.0;
-    let sp_env = smoothstep(8.0, 22.0, dist) * exp(-sp_ring_d * sp_ring_d) * exp(-age * 0.85) * (1.0 - smoothstep(1.9, 2.5, age));
-    let spark_val = (pt_a + pt_b * 0.85) * sp_env + wave_ring * 0.72;
-
-    return vec4<f32>(thaw, rim_glow, warm_core, spark_val);
+fn seg(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, ra: f32, rb: f32) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - mix(ra, rb, h);
+}
+fn smin(a: f32, b: f32, k: f32) -> f32 { return -smax(-a, -b, k); }
+// a fox at a trot, to the left; p from the ground under it, y up, in pixels of a fox 17 long; x cover, y 1 on white fur, z 1 on dark legs
+fn fox(p: vec2<f32>, st0: f32) -> vec3<f32> {
+    let bob = 0.35 * abs(sin(st0 * TAU));
+    let q = p - vec2<f32>(0.0, bob);
+    var d = smin(seg(q, vec2<f32>(-4.2, 6.7), vec2<f32>(4.4, 6.5), 2.0, 1.75), seg(q, vec2<f32>(-4.5, 7.0), vec2<f32>(-7.4, 9.0), 1.7, 1.25), 1.2);
+    let head = smin(length((q - vec2<f32>(-8.2, 9.3)) * vec2<f32>(0.9, 1.0)) - 1.55, seg(q, vec2<f32>(-8.8, 9.1), vec2<f32>(-11.4, 8.3), 0.95, 0.28), 0.7);
+    let ears = min(seg(q, vec2<f32>(-7.6, 10.3), vec2<f32>(-7.1, 12.6), 0.75, 0.10), seg(q, vec2<f32>(-8.5, 10.4), vec2<f32>(-8.4, 12.5), 0.65, 0.10));
+    d = min(min(d, head), ears);
+    let sw = 0.9 * sin(st0 * TAU + 0.8);
+    let tail = smin(seg(q, vec2<f32>(5.2, 6.6), vec2<f32>(9.0, 5.6 + 0.4 * sw), 0.8, 1.7), seg(q, vec2<f32>(9.0, 5.6 + 0.4 * sw), vec2<f32>(13.2, 6.0 + sw), 1.7, 0.25), 0.6);
+    d = min(d, tail);
+    let a = sin(st0 * TAU);
+    let c = cos(st0 * TAU);
+    var l = min(seg(p, vec2<f32>(-4.4, 5.6), vec2<f32>(-4.9 - 2.1 * a, max(c, 0.0) * 1.3 + 0.4), 0.85, 0.42), seg(p, vec2<f32>(-3.6, 5.6), vec2<f32>(-4.1 + 2.1 * a, max(-c, 0.0) * 1.3 + 0.4), 0.85, 0.42));
+    l = min(l, min(seg(p, vec2<f32>(4.2, 5.8), vec2<f32>(4.4 + 2.1 * a, max(-c, 0.0) * 1.3 + 0.4), 1.05, 0.42), seg(p, vec2<f32>(3.6, 5.8), vec2<f32>(3.6 - 2.1 * a, max(c, 0.0) * 1.3 + 0.4), 1.05, 0.42)));
+    let fur = max(smoothstep(11.2, 12.2, q.x), smoothstep(0.5, 0.0, abs(q.y - 8.1 + 0.15 * q.x + 1.2) - 0.3) * st(q.x, -7.0));
+    return vec3<f32>(clamp(0.5 - min(d, l), 0.0, 1.0), fur, clamp(0.6 - l, 0.0, 1.0) * smoothstep(4.0, 2.0, p.y));
 }
 
-// Nearest key window metrics in panel coordinates:
-// returns vec4(norm_x, norm_y, signed_dist_px, key_index_f)
-fn nearest_pane(p_panel: vec2<f32>) -> vec4<f32> {
-    var best_d = 1e9;
-    var best_nx = 0.0;
-    var best_ny = 0.0;
-    var best_k = 0.0;
-
-    for (var k = 0; k < 15; k++) {
-        let rk = keys[k];
-        let half_s = max(rk.zw * 0.5, vec2<f32>(1.0));
-        let ctr = rk.xy + half_s;
-        let rel = p_panel - ctr;
-        let q_box = abs(rel) - half_s;
-        let d_box = length(max(q_box, vec2<f32>(0.0))) + min(max(q_box.x, q_box.y), 0.0);
-        if (d_box < best_d) {
-            best_d = d_box;
-            best_nx = rel.x / half_s.x;
-            best_ny = rel.y / half_s.y;
-            best_k = f32(k);
-        }
-    }
-    return vec4<f32>(best_nx, best_ny, best_d, best_k);
+fn flakes(w: vec2<f32>, t: f32, size: f32, fall: f32, drift: f32, rad: f32, keep: f32, soft: f32, s: f32) -> f32 {
+    // the rows go round after a whole number of cells, so the wrap of the clock is not seen
+    let rows = round(fall * 1200.0 / size);
+    let cols = round(drift * 1200.0 / size);
+    let y = w.y / size - fract(t / 1200.0) * rows;
+    let x = (w.x + 7.0 * osc(t, 11.0 + s, w.y * 0.004)) / size - fract(t / 1200.0) * cols;
+    let g = floor(vec2<f32>(x, y));
+    let i = vec2<f32>(g.x - floor(g.x / cols) * cols, g.y - floor(g.y / rows) * rows) + s * 17.0;
+    if (hash(i + 3.7) > keep) { return 0.0; }
+    let o = vec2<f32>(0.3 + 0.4 * hash(i + 17.1), 0.3 + 0.4 * hash(i + 41.7));
+    let d = length((vec2<f32>(x, y) - g - o) * size);
+    let r = rad * (0.65 + 0.6 * hash(i + 53.2));
+    return smoothstep(r, r * (1.0 - soft), d) * (0.6 + 0.4 * hash(i + 9.9));
 }
 
 @compute @workgroup_size(16, 16)
 fn under(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= f.size.x || id.y >= f.size.y) {
-        return;
+    if (id.x >= f.size.x || id.y >= f.size.y) { return; }
+    let pp = vec2<f32>(id.xy) + 0.5;
+    let v = to_view(pp);
+    let shift = (vec2<f32>(480.0) - view_size()) * 0.5;
+    let w = v + shift;
+    let t = t0();
+
+    // --- which pane, and where in it
+    let gx = clamp(floor((pp.x + 10.5) / 100.0), 0.0, 4.0);
+    let gy = clamp(floor((pp.y + 12.0) / 99.0), 0.0, 2.0);
+    let k = i32(gy) * 5 + i32(gx);
+    let vr = view_rect(keys[k]);
+    let hf = max(vr.zw * 0.5, vec2<f32>(10.0));
+    let rel = v - vr.xy - hf;
+    let sg = vec2<f32>(select(-1.0, 1.0, rel.x > 0.0), select(-1.0, 1.0, rel.y > 0.0));
+    let q = hf - abs(rel);                                 // from the pane's nearest corner, inward
+    let corner = v - rel + sg * hf + shift;
+    let seed = f32(k) * 3.0 + sg.x + 2.0 * sg.y + 5.0;
+
+    // --- what the fingers have melted
+    var melt = 0.0;
+    var grown = 1.0;
+    var gold = 0.0;
+    var hot = 0.0;
+    var lip = vec2<f32>(0.0);
+    let wob = 13.0 * (vnoise(w * 0.075 + 3.0) - 0.5) + 5.0 * (vnoise(w * 0.24 + 8.0) - 0.5);
+    for (var j = 0; j < upto(4); j++) {
+        let a = f.aux[j];
+        let age = f.time - a.z;
+        if (a.w < 0.5 || age < 0.0 || age > 4.6) { continue; }
+        let dv = v - to_view(a.xy);
+        let d = length(dv);
+        let rr = 68.0 * (1.0 - exp(-3.6 * age)) + 4.0;
+        let e = d + wob - rr;
+        let m = smoothstep(2.5, -2.5, e) * smoothstep(0.0, 0.06, age);
+        let back = smoothstep(1.5, 4.4, age + 0.5 * (vnoise(w * 0.05 + a.z) - 0.5));
+        melt = max(melt, m * (1.0 - smoothstep(0.35, 1.0, back)));
+        grown = min(grown, mix(1.0, back, m));
+        let life = smoothstep(0.0, 0.08, age) * exp(-age * 0.85) * (1.0 - smoothstep(2.4, 3.4, age));
+        let ring = exp(-sq(e / 3.2)) * life;
+        gold = max(gold, ring);
+        lip += dv / max(d, 1.0) * ring;
+        hot = max(hot, exp(-max(e + 24.0, 0.0) / 16.0) * (0.35 + 0.65 * smoothstep(50.0, 0.0, -e)) * life);
     }
 
-    let p_panel = vec2<f32>(f32(id.x) + 0.5, f32(id.y) + 0.5);
-    let w = world(p_panel);
-    let vs = view_size();
-    let vp = to_view(p_panel);
-    let vuv = vp / max(vs, vec2<f32>(1.0));
-
-    let spd = select(1.0, f.speed, f.speed > 0.05);
-    let t = f.time * spd;
-    let t_raw = f.time;
-
-    // --- 1. WINTER BLUE-HOUR TWILIGHT SKY ---
-    let sky_t = clamp(w.y / 278.0, 0.0, 1.0);
-    let c_zenith = hex_c(0x050b18);
-    let c_upper  = hex_c(0x09162b);
-    let c_mid    = hex_c(0x132b4a);
-    let c_horiz  = hex_c(0x284d70);
-    let c_dusk   = hex_c(0x664656);
-
-    var sky_col = mix(c_zenith, c_upper, smoothstep(0.0, 0.40, sky_t));
-    sky_col = mix(sky_col, c_mid, smoothstep(0.35, 0.76, sky_t));
-    sky_col = mix(sky_col, c_horiz, smoothstep(0.70, 0.98, sky_t));
-
-    // Delicate winter dusk rose-amber ribbon hugging the low valley horizon
-    let dusk_d = (w.y - 244.0) / 34.0;
-    let dusk_band = exp(-dusk_d * dusk_d);
-    let dusk_x = 0.62 + 0.38 * sin(w.x * 0.009 + 0.4);
-    sky_col = mix(sky_col, c_dusk, dusk_band * dusk_x * 0.42);
-
-    // Sweeping high winter ice-clouds / moonlit cirrus veil (2 octaves: clean & fast)
-    var cirrus_mask = 0.0;
-    if (w.y < 268.0) {
-        let cirrus_p = vec2<f32>(w.x * 0.0075 - t * 0.014, w.y * 0.024 + w.x * 0.004);
-        let cirrus_n = fbm_n(cirrus_p, 2);
-        cirrus_mask = smoothstep(0.45, 0.80, cirrus_n)
-                    * (1.0 - smoothstep(105.0, 265.0, w.y))
-                    * smoothstep(4.0, 62.0, w.y);
-        sky_col += hex_c(0x3f6b99) * cirrus_mask * 0.28;
+    // --- the frost: ferns out of the pane's corners
+    var len = mix(0.42, 1.22, hash(vec2<f32>(seed, 1.0)));
+    len *= 1.0 - 0.45 * exp(-dot(corner - vec2<f32>(190.0, 268.0), corner - vec2<f32>(190.0, 268.0)) / 900.0);
+    len *= 1.0 - 0.50 * exp(-dot(corner - MOON, corner - MOON) / 900.0);
+    for (var i = 2; i < upto(8); i++) {
+        let fm = corner - flame(i).xy;
+        len *= 1.0 - 0.60 * exp(-dot(fm, fm) / 1500.0);
     }
-
-    // Crisp winter constellations in upper twilight sky
-    if (w.y < 224.0) {
-        let star_vis = 1.0 - smoothstep(58.0, 222.0, w.y);
-        let st1 = fast_dot(w * 0.068, vec2<f32>(3.1, 7.9));
-        let st2 = fast_dot(w * 0.105, vec2<f32>(29.3, 14.1));
-        let sp1 = (1.0 - smoothstep(0.02, 0.095, st1.x)) * step(0.56, st1.y);
-        let sp2 = (1.0 - smoothstep(0.02, 0.085, st2.x)) * step(0.68, st2.y);
-        let twk1 = 0.58 + 0.42 * sin(t * 1.35 + st1.y * 41.0);
-        let twk2 = 0.62 + 0.38 * sin(t * 1.95 + st2.y * 53.0);
-        sky_col += hex_c(0xd4e8ff) * (sp1 * twk1 * 0.52 + sp2 * twk2 * 0.34) * star_vis;
-    }
-
-    // --- 2. VEILED WINTER MOON & 22-DEGREE ICE HALO ---
-    let moon_pos = vec2<f32>(362.0, 120.0);
-    let m_vec = w - moon_pos;
-    let m_dist = length(m_vec);
-
-    let m_glow_wide = exp(-m_dist / 132.0);
-    let m_glow_near = exp(-m_dist / 30.0);
-    sky_col += hex_c(0x4676a6) * m_glow_wide * 0.25;
-    sky_col += hex_c(0x9ec8eb) * m_glow_near * 0.30;
-
-    // Subtle 22-degree winter ice halo with moon dogs arching into neighboring windows
-    if (w.y < 258.0) {
-        let halo_r = 92.0;
-        let halo_d = (m_dist - halo_r) / 10.5;
-        let halo_ring = exp(-halo_d * halo_d);
-        let m_dir = m_vec / max(m_dist, 0.001);
-        let m_ax = abs(m_dir.x);
-        let moon_dog = 0.52 + 0.48 * m_ax * m_ax * m_ax;
-        let halo_above = 1.0 - smoothstep(195.0, 255.0, w.y);
-        sky_col += hex_c(0x88bae3) * halo_ring * moon_dog * halo_above * 0.14;
-    }
-
-    // Soft moon disc with subtle lunar maria
-    let m_rad = 10.0;
-    let m_disc = 1.0 - smoothstep(m_rad - 1.2, m_rad + 1.4, m_dist);
-    if (m_disc > 0.001) {
-        let maria = fbm_n(m_vec * 0.15 + vec2<f32>(3.2, 1.7), 2);
-        let moon_col = mix(hex_c(0xa8cbe8), hex_c(0xe2f2ff), 0.52 + 0.48 * maria) * (0.92 - cirrus_mask * 0.14);
-        sky_col = mix(sky_col, moon_col, m_disc * 0.90);
-    }
-
-    var scene_col = sky_col;
-
-    // --- 3. SWEEPING ALPINE SNOW PEAKS (fast analytical ridges + diagonal 2D arête shading) ---
-    if (w.y > 165.0 && w.y < 318.0) {
-        let pk1_y = far_peak_y(w.x);
-        let pk1_cov = smoothstep(pk1_y - 1.2, pk1_y + 1.5, w.y);
-        if (pk1_cov > 0.001) {
-            let pk1_dy = max(w.y - pk1_y, 0.0);
-            let gully_n = fbm_n(vec2<f32>(w.x * 0.022 - pk1_dy * 0.016, pk1_dy * 0.032 + 2.1), 2);
-            // Diagonal spur coordinate angles shadow/light faces naturally down-slope (no vertical pleats!)
-            let spur_x = w.x + pk1_dy * 0.68 + (gully_n - 0.5) * 16.0;
-            let pk1_grad = far_peak_y(spur_x + 4.0) - far_peak_y(spur_x - 4.0);
-            let face_lit = smoothstep(-5.2, 5.2, pk1_grad);
-            let snow_face = clamp(face_lit * 0.62 + smoothstep(0.40, 0.78, gully_n) * 0.40, 0.0, 1.0);
-            let crest_rim = exp(-pk1_dy / 5.5);
-            let depth_haze = smoothstep(0.0, 54.0, pk1_dy);
-
-            var pk1_col = mix(hex_c(0x11233c), hex_c(0x3a6188), snow_face * 0.68);
-            pk1_col += hex_c(0x6391bd) * crest_rim * (0.18 + 0.34 * face_lit);
-            pk1_col = mix(pk1_col, hex_c(0x1b3452), depth_haze * 0.58);
-            scene_col = mix(scene_col, pk1_col, pk1_cov);
+    let br = 1.0 + 0.05 * osc(t, 37.0, seed * 0.13);
+    var ice = vec4<f32>(0.0);
+    if (min(q.x, q.y) < 25.0 && min(q.x, q.y) > -10.0) {
+        // four looks inside the pixel: the barbs are finer than it
+        for (var i = 0; i < upto(4); i++) {
+            let o = vec2<f32>(f32(i & 1) - 0.5, f32(i >> 1u) - 0.5) * vec2<f32>(0.5, 0.5) + vec2<f32>(0.12, -0.12) * (f32(i >> 1u) * 2.0 - 1.0);
+            let e = corner_ice(q + o, len * br, grown, seed);
+            ice += vec4<f32>(e.x, e.yz * e.x, 0.0) * 0.25;
+            if (i == 0 || e.x > 0.5) { ice.w = e.w; }
         }
+    }
+    ice = vec4<f32>(ice.x, ice.yz * -sg / max(ice.x, 0.02), ice.w);
 
-        let pk2_y = near_ridge_y(w.x);
-        let pk2_cov = smoothstep(pk2_y - 1.2, pk2_y + 1.5, w.y);
-        if (pk2_cov > 0.001) {
-            let pk2_dy = max(w.y - pk2_y, 0.0);
-            let pk2_tex = fbm_n(vec2<f32>(w.x * 0.028 + pk2_dy * 0.015, pk2_dy * 0.042 + 5.7), 2);
-            let spur2_x = w.x + pk2_dy * 0.55 + (pk2_tex - 0.5) * 12.0;
-            let pk2_grad = near_ridge_y(spur2_x + 4.0) - near_ridge_y(spur2_x - 4.0);
-            let pk2_lit = smoothstep(-3.8, 3.8, pk2_grad);
-            let pk2_rim = exp(-pk2_dy / 6.5);
-            var pk2_col = mix(hex_c(0x0c1b30), hex_c(0x284769), clamp(pk2_lit * 0.52 + pk2_tex * 0.34, 0.0, 1.0));
-            pk2_col += hex_c(0x4c78a3) * pk2_rim * 0.24;
-            scene_col = mix(scene_col, pk2_col, pk2_cov);
+    // a skin of rime between them, thick at the pane's edge
+    let edge = min(q.x, q.y + 0.0);
+    let away = length(max(vec2<f32>(20.0) - q, vec2<f32>(0.0))) / 20.0;
+    let n1 = vnoise(w * 0.11 + 20.0);
+    let n2 = 0.62 * vnoise(vec2<f32>(0.8 * w.x + 0.6 * w.y, 0.8 * w.y - 0.6 * w.x) * 0.15 + 50.0) + 0.38 * vnoise(vec2<f32>(0.5 * w.x - 0.86 * w.y, 0.5 * w.y + 0.86 * w.x) * 0.29 + 80.0);
+    var rime = 0.8 * smoothstep(0.62, 1.55, away * 1.08 + 0.55 * (n1 - 0.5) + 0.12 * (n2 - 0.5));
+    rime = max(rime, 0.75 * smoothstep(4.0 + 3.0 * (n2 - 0.5), 0.0, edge) * smoothstep(0.36, 0.62, n1) * smoothstep(-11.0, -4.0, edge)) * (1.0 - melt);
+
+    // --- the land through the glass: bent by the ice, blurred by the rime, clear where a finger was
+    let bend = ice.yz * ice.x * 5.0 + lip * 7.0;
+    var c = seen(v + bend).rgb;
+    let sky = cell(pp - 0.5).w;
+    let well = filled(pp) * smoothstep(29.0, 10.0, length(vec2<f32>(max(abs(rel.x) - 6.0, 0.0), max(abs(rel.y + 2.0) - 6.0, 0.0))));
+    let blur = max(5.0 * rime, 1.35 * well);
+    if (blur > 0.12) {
+        let s = blur;
+        var m = c * 0.16;
+        for (var i = 0; i < upto(8); i++) {
+            let a = f32(i) * 2.4;
+            m += seen(v + bend + vec2<f32>(cos(a), sin(a)) * s * sqrt((f32(i) + 0.7) / 8.0)).rgb * 0.105;
         }
-
-        // Soft luminous valley mist separating mountains from forest
-        let vm_d = (w.y - 256.0) / 18.0;
-        let valley_mist = exp(-vm_d * vm_d) * (0.55 + 0.45 * vnoise(vec2<f32>(w.x * 0.015 + t * 0.010, 8.2)));
-        scene_col = mix(scene_col, hex_c(0x30557a), valley_mist * 0.34);
+        c = m;
     }
 
-    // --- 4. LUSH SNOW-LADEN SPRUCE FOREST ---
-    if (w.y > 198.0 && w.y < 328.0) {
-        let far_trees = spruce_layer(w, 282.0, 15.5, 24.0, 48.0, 3.1, t, 0.0);
-        let far_tree_col = mix(hex_c(0x0a1628), hex_c(0x487299), far_trees.y * 0.62);
-        scene_col = mix(scene_col, far_tree_col, far_trees.x * 0.90);
+    // --- light that breathes: everything the fire touches does, each place in its own time
+    let glowing = max(c.r - c.b * 1.05, 0.0);
+    let fl = 0.55 * osc(t, 2.9, w.x * 0.008) * osc(t, 7.3, w.x * 0.013) + 0.30 * osc(t, 1.3, w.x * 0.011) + 0.25 * osc(t, 0.71, w.x * 0.017 + 0.3) * osc(t, 5.1, 0.2);
+    c += glowing * vec3<f32>(0.42, 0.24, 0.06) * fl;
 
-        let mm_d = (w.y - 280.0) / 14.0;
-        let mid_mist = exp(-mm_d * mm_d);
-        scene_col = mix(scene_col, hex_c(0x234263), mid_mist * 0.20);
-
-        // Near spruce forest leaves a cozy snowy glade around the cabin at x=162
-        let near_trees = spruce_layer(w, 304.0, 21.0, 32.0, 60.0, 11.7, t, 1.0);
-        let near_tree_col = mix(hex_c(0x06101e), hex_c(0x5580a8), near_trees.y * 0.68);
-        scene_col = mix(scene_col, near_tree_col, near_trees.x);
-    }
-
-    // --- 5. SNOW-DRIFTED SHORE, CABIN KNOLL & FROZEN BLACK-ICE TARN ---
-    let bank_y = snow_bank_y(w.x);
-    if (w.y > bank_y - 3.0) {
-        let bank_cov = smoothstep(bank_y - 1.5, bank_y + 2.0, w.y);
-        let drift_n = fbm_n(vec2<f32>(w.x * 0.020, w.y * 0.052), 2);
-        let bank_depth = clamp((w.y - bank_y) / 120.0, 0.0, 1.0);
-        let bank_moon = smoothstep(60.0, 420.0, w.x) * 0.44 + 0.34;
-        var ground_col = mix(hex_c(0x112239), hex_c(0x3a5f85), clamp(drift_n * 0.60 + bank_moon * 0.44 - bank_depth * 0.36, 0.0, 1.0));
-        let bank_crest = exp(-max(w.y - bank_y, 0.0) / 6.5);
-        ground_col += hex_c(0x5b89b5) * bank_crest * 0.26;
-
-        // Warm golden window-light spilling onto the snow knoll right in front of the cabin
-        let spill_dx = (w.x - 162.0) / 20.0;
-        let spill_dy = (w.y - 274.0) / 11.0;
-        let snow_spill = exp(-(spill_dx * spill_dx + spill_dy * spill_dy));
-        ground_col += hex_c(0xd97d2b) * snow_spill * 0.32;
-
-        // Frozen woodland tarn (smooth glassy black ice + hairline cracks + spindrift snow)
-        let tarn_top = 324.0 + 8.5 * sin(w.x * 0.016 - 0.7) + 5.0 * (vnoise(vec2<f32>(w.x * 0.022, 6.1)) - 0.5);
-        let tarn_bot = 446.0 + 11.0 * cos(w.x * 0.014 + 0.4) + 6.5 * (vnoise(vec2<f32>(w.x * 0.019, 12.4)) - 0.5);
-        let tarn_mask = smoothstep(tarn_top - 2.0, tarn_top + 4.0, w.y) * (1.0 - smoothstep(tarn_bot - 4.0, tarn_bot + 5.0, w.y));
-
-        if (tarn_mask > 0.001) {
-            let ice_base = mix(hex_c(0x071324), hex_c(0x122944), 1.0 - smoothstep(324.0, 448.0, w.y));
-
-            // Smooth vertical specular moon sheen on dark black ice
-            let sheen_jit = (fbm_n(vec2<f32>(w.x * 0.032, w.y * 0.024), 2) - 0.5) * 16.0;
-            let moon_col_d = abs(w.x - moon_pos.x + sheen_jit);
-            let moon_sheen = exp(-moon_col_d / (28.0 + max(w.y - tarn_top, 0.0) * 0.22))
-                           * (1.0 - smoothstep(tarn_top + 10.0, tarn_bot, w.y));
-
-            // Crisp hairline pressure cracks & subtle diagonal wind-swept snow streaks
-            let crack_n = ridged_n(vec2<f32>(w.x * 0.026 + 1.3, w.y * 0.038 + 4.1), 2);
-            let ice_crack = smoothstep(0.72, 0.91, crack_n);
-            let spindrift = smoothstep(0.54, 0.83, fbm_n(vec2<f32>(w.x * 0.020 - w.y * 0.012, w.y * 0.072), 2)) * 0.36;
-
-            // Broad subtle twilight skylight reflection across the middle of the tarn (enriches portrait lower rows)
-            let sky_gl_d = (w.x - 245.0 + sheen_jit * 0.5) / 88.0;
-            let sky_glaze = exp(-sky_gl_d * sky_gl_d) * (1.0 - smoothstep(tarn_top + 12.0, tarn_bot, w.y));
-
-            var ice_col = ice_base;
-            ice_col += hex_c(0x3a648f) * sky_glaze * 0.18;
-            ice_col += hex_c(0x6da1cf) * moon_sheen * 0.30;
-            ice_col += hex_c(0x98ccf5) * ice_crack * (0.20 + 0.28 * moon_sheen + 0.16 * sky_glaze);
-            ice_col = mix(ice_col, hex_c(0x2e5076), spindrift);
-
-            // Subtle warm reflection from the distant woodland cabin across the black ice
-            let cab_rx = abs(w.x - 162.0 + sheen_jit * 0.35);
-            let cab_refl = exp(-cab_rx / 18.0) * exp(-max(w.y - tarn_top, 0.0) / 56.0);
-            ice_col += hex_c(0xd98034) * cab_refl * 0.20;
-
-            // Frosty shoreline lip
-            let shore_lip = exp(-abs(w.y - tarn_top) / 3.2) + exp(-abs(w.y - tarn_bot) / 4.2);
-            ice_col += hex_c(0x527ca6) * shore_lip * 0.24;
-
-            ground_col = mix(ground_col, ice_col, tarn_mask);
+    // --- the sky's own life
+    let md = length(w - MOON);
+    if (sky > 0.05) {
+        let way = TAU * fract(t / 1200.0);
+        let cq = vec2<f32>(w.x * 0.011 + w.y * 0.006, w.y * 0.034) + vec2<f32>(4.6 * cos(way), 4.6 * sin(way));
+        let veil = smoothstep(0.42, 0.78, 0.62 * vnoise(cq) + 0.38 * vnoise(cq * 2.3 + 7.0)) * sky * smoothstep(262.0, 190.0, w.y);
+        c = mix(c, vec3<f32>(0.24, 0.31, 0.47) * (0.42 + 1.25 * exp(-md / 38.0)), veil * 0.42);
+        let sc = floor(w / 19.0);
+        let sh = hash(sc + 4.0);
+        if (sh > 0.45) {
+            let so = w - (sc + 0.2 + 0.6 * vec2<f32>(hash(sc + 9.0), hash(sc + 14.0))) * 19.0;
+            let tw = 0.62 + 0.38 * osc(t, 2.2 + 5.0 * sh, sh * 7.0);
+            let sz = 0.55 + 0.75 * sq(sq(hash(sc + 21.0)));
+            c += vec3<f32>(0.78, 0.86, 1.0) * exp(-dot(so, so) / sq(sz)) * tw * sky * (1.0 - veil) * smoothstep(235.0, 150.0, w.y) * smoothstep(22.0, 60.0, md) * 0.85;
         }
-
-        scene_col = mix(scene_col, ground_col, bank_cov);
+    }
+    // a star falls, now and then, each time somewhere else
+    let nth = floor(t / 40.0);
+    let sa = t - nth * 40.0 - 6.0 - 20.0 * hash(vec2<f32>(nth, 7.0));
+    if (sa > 0.0 && sa < 1.1 && sky > 0.05) {
+        let from_x = shift.x + view_size().x * (0.12 + 0.62 * hash(vec2<f32>(nth, 19.0)));
+        let dir = vec2<f32>(0.905, 0.425) * vec2<f32>(select(-1.0, 1.0, hash(vec2<f32>(nth, 23.0)) > 0.5), 1.0);
+        let o = w - vec2<f32>(from_x, shift.y + 6.0 + 16.0 * hash(vec2<f32>(nth, 29.0))) - dir * sa * 105.0;
+        let back = -dot(o, dir);
+        let off = abs(o.x * dir.y - o.y * dir.x);
+        let streak = smoothstep(-1.5, 0.5, back) * exp(-max(back, 0.0) / 15.0) * smoothstep(1.3, 0.2, off) + 0.7 * exp(-dot(o, o) / 2.4);
+        c += vec3<f32>(0.86, 0.92, 1.0) * streak * smoothstep(0.0, 0.15, sa) * smoothstep(1.1, 0.6, sa) * sky;
+    }
+    // a fox crosses the ice, its picture under it
+    let fw = fract(t / 75.0 + 0.30) * 75.0;
+    let fx = vec2<f32>(w.x - 520.0 + fw * 17.0, 322.0 + 5.0 * sin(fw * 0.11) - w.y);
+    if (abs(fx.x) < 18.0 && abs(fx.y) < 16.0) {
+        let k0 = fox(vec2<f32>(fx.x, abs(fx.y)), fract(fw * 1.7));
+        let lit = 0.55 + 0.45 * smoothstep(3.0, 9.0, abs(fx.y));
+        var fc = mix(vec3<f32>(0.60, 0.27, 0.10), vec3<f32>(0.80, 0.78, 0.76), k0.y) * lit;
+        fc = mix(fc, vec3<f32>(0.09, 0.07, 0.08), k0.z * 0.8);
+        c = mix(c, fc, k0.x * select(0.26, 1.0, fx.y > 0.0));
+    }
+    // smoke from the chimney: warm at its foot, then the moon has it
+    let sy = 223.0 - w.y;
+    if (sy > 0.0 && sy < 118.0) {
+        let sx = w.x - 199.0 - 0.20 * sy - 0.0016 * sy * sy - (1.0 + 0.055 * sy) * osc(t, 6.1, -sy * 0.011) - 0.03 * sy * osc(t, 13.0, sy * 0.004);
+        let sw = 1.7 + 0.115 * sy;
+        let puff = 0.55 + 0.45 * vnoise(vec2<f32>(sx / sw * 1.4 + 9.0, sy * 0.075 - fract(t / 1200.0) * 0.0) + 3.0 * vec2<f32>(osc(t, 41.0, 0.0), osc(t, 41.0, 0.25)));
+        let sm = exp(-sq(sx / sw)) * puff * smoothstep(0.0, 4.0, sy) * smoothstep(118.0, 25.0, sy);
+        c = mix(c, mix(vec3<f32>(0.30, 0.34, 0.47), vec3<f32>(0.52, 0.36, 0.28), exp(-sy / 9.0)) + 0.12 * clamp(sx / sw, -1.0, 1.0), 0.62 * sm);
     }
 
-    // --- 6. COZY DISTANT WOODLAND CABIN (seated solidly on the snowy knoll at (162, 266)) ---
-    let cab_pos = vec2<f32>(162.0, 266.0);
-    let cab_d = length(w - cab_pos);
-    if (cab_d < 64.0) {
-        let cab_flk = 0.90 + 0.10 * sin(t * 2.0) * cos(t * 1.31);
-        let cab_halo = exp(-cab_d / 24.0) * cab_flk;
-
-        let cdx = w.x - cab_pos.x;
-        let cdy = w.y - cab_pos.y;
-        let body_m = (1.0 - smoothstep(4.4, 5.4, abs(cdx))) * smoothstep(-2.0, -1.0, cdy) * (1.0 - smoothstep(3.2, 4.2, cdy));
-        let roof_y = -5.8 + abs(cdx) * 0.66;
-        let roof_m = (1.0 - smoothstep(5.8, 6.8, abs(cdx))) * smoothstep(roof_y - 0.8, roof_y + 0.6, cdy) * (1.0 - smoothstep(-1.6, -0.8, cdy));
-        let roof_snow = roof_m * (1.0 - smoothstep(roof_y + 0.6, roof_y + 2.1, cdy));
-
-        // Twin glowing amber windowpanes
-        let win_l = 1.0 - smoothstep(0.8, 1.6, max(abs(cdx + 1.7), abs(cdy - 0.6)));
-        let win_r = 1.0 - smoothstep(0.8, 1.6, max(abs(cdx - 1.7), abs(cdy - 0.6)));
-        let cab_win = max(win_l, win_r);
-
-        // Soft drifting wisp of chimney smoke rising into the blue twilight
-        let smk_dy = -(cdy + 5.2);
-        if (smk_dy > 0.0 && smk_dy < 32.0) {
-            let smk_x = cdx - 2.2 - smk_dy * 0.22 - sin(smk_dy * 0.18 - t * 1.1) * 1.7;
-            let smk_w = 1.3 + smk_dy * 0.16;
-            let smk_m = exp(-(smk_x * smk_x) / (smk_w * smk_w)) * smoothstep(0.0, 4.0, smk_dy) * (1.0 - smoothstep(14.0, 32.0, smk_dy));
-            scene_col = mix(scene_col, hex_c(0x4d6b8a), smk_m * 0.22);
-        }
-
-        scene_col = mix(scene_col, hex_c(0x0b1220), max(body_m, roof_m) * 0.92);
-        scene_col = mix(scene_col, hex_c(0x78a3c9), roof_snow * 0.78);
-        scene_col += hex_c(0xe68432) * cab_halo * 0.28;
-        scene_col = mix(scene_col, hex_c(0xffcf82) * cab_flk, cab_win * 0.94);
+    // --- the fire's reach on the glass, for ice and flakes
+    var fire = vec2<f32>(0.0);
+    var near = 0.0;
+    for (var i = 0; i < upto(8); i++) {
+        let fm = flame(i);
+        let d = fm.xy - w;
+        let l = length(d) + 1.0;
+        let a = fm.z * (exp(-l / 26.0) + 0.16 * exp(-l / 80.0)) * (1.0 + 0.14 * osc(t, 1.9 + 0.23 * f32(i), f32(i) * 0.37) + 0.10 * osc(t, 0.83, f32(i) * 0.61));
+        fire += d / l * a;
+        near += a;
     }
 
-    // --- 7. LAYERED FALLING SNOW (3 fast single-cell parallax depths) ---
-    let snow_far  = snow_layer_fast(w, t, 20.0, 12.0,  3.2, 1.05, 0.56, 1.3);
-    let snow_mid  = snow_layer_fast(w, t, 31.0, 21.0,  6.2, 1.75, 0.48, 5.7);
-    let snow_near = snow_layer_fast(w, t, 54.0, 33.0, 10.5, 3.00, 0.28, 12.1);
+    // --- snow, three depths
+    let warmth = min(near, 1.0);
+    let cold = vec3<f32>(0.62, 0.74, 0.96) * (0.55 + 0.45 * exp(-md / 160.0));
+    let tint = mix(cold, vec3<f32>(1.0, 0.70, 0.40), 0.75 * smoothstep(0.15, 0.9, warmth));
+    let s1 = flakes(w, t, 15.0, 11.0, 2.5, 0.95, 0.60, 0.8, 1.0);
+    let s2 = flakes(w, t, 27.0, 19.0, 5.0, 1.65, 0.55, 0.7, 4.0);
+    let s3 = flakes(w, t, 61.0, 34.0, 11.0, 4.6, 0.36, 0.9, 9.0);
+    let open = 1.0 - 0.75 * rime;
+    c += tint * (0.38 * s1 + 0.62 * s2 + 0.22 * s3) * open * (1.0 - 0.45 * well);
 
-    let snow_tint = mix(hex_c(0xa4c8e8), hex_c(0xdcedff), 0.45 + 0.55 * m_glow_wide);
-    scene_col += snow_tint * snow_far * 0.22;
-    scene_col += snow_tint * snow_mid * 0.32;
-    scene_col += snow_tint * snow_near * 0.18;
-
-    // --- 8. PANE-AWARE FEATHERY FROST FERNS (crisp in visible corners, calm in gaps) ---
-    let pane = nearest_pane(p_panel);
-    let n_rel = pane.xy;
-    let d_box = pane.z; // negative inside key window, positive in hidden grille gap
-
-    // Orientation-aware bottom-center relief so white labels read crisply in both orientations
-    let v_right = vec2<f32>(f.down.y, -f.down.x);
-    let pane_vx = dot(n_rel, v_right);
-    let pane_vy = dot(n_rel, f.down);
-    let lbl_relief = (1.0 - smoothstep(0.0, 0.64, abs(pane_vx))) * smoothstep(0.36, 0.92, pane_vy);
-    let r_ell = length(vec2<f32>(pane_vx, pane_vy * 0.94));
-
-    let inside_ramp = smoothstep(0.66, 1.32, min(r_ell, 1.38)) * (1.0 - lbl_relief * 0.48);
-    let edge_v = max(abs(vuv.x * 2.0 - 1.0), abs(vuv.y * 2.0 - 1.0));
-    let deck_cold = smoothstep(0.62, 1.02, edge_v) * 0.30;
-
-    let any_press = f.aux[0].w > 0.5 || f.aux[1].w > 0.5 || f.aux[2].w > 0.5 || f.aux[3].w > 0.5;
-    // Softly pre-gate gap region before computing full crystal octaves
-    let gap_rough = 1.0 - smoothstep(-2.0, 12.0, d_box);
-    let frost_reach = (inside_ramp * 0.95 + deck_cold) * (0.08 + 0.92 * gap_rough);
-
-    // Only compute expensive crystal noise where frost or an active press can appear
-    var n_macro = 0.5;
-    var n_fern = 0.5;
-    var n_fine = 0.5;
-    var gap_calm = gap_rough;
-    var frost_raw = 0.0;
-
-    if (frost_reach > 0.02 || any_press) {
-        n_macro = fbm_n(w * 0.032 + vec2<f32>(4.7, 2.3), 2);
-        // Organic feathered gap transition eliminates straight rectangular frost cuts in bare-* views
-        let d_gap_soft = d_box + (n_macro - 0.5) * 6.5;
-        gap_calm = 1.0 - smoothstep(-1.0, 9.5, d_gap_soft);
-
-        let dir_in = normalize(n_rel + vec2<f32>(0.0001, 0.0001));
-        let fern_uv = w * 0.088 + dir_in * (n_macro * 2.8);
-        n_fern = ridged_n(fern_uv, 3);
-        n_fine = ridged_n(w * 0.21 + vec2<f32>(n_fern * 1.5, -n_macro * 1.3), 2);
-
-        let frost_drive = (inside_ramp * 0.96 + deck_cold) * (0.50 + 0.82 * n_macro)
-                        + n_fern * inside_ramp * 0.42 - 0.34;
-        frost_raw = clamp(frost_drive, 0.0, 1.0) * (0.08 + 0.92 * gap_calm);
+    // --- frost over it, in two lights: the moon's from its own side, the fire's from the nearest flame
+    let to_moon = (MOON - w) / max(md, 1.0);
+    // thin cloud before the moon: its light wanders over the panes in broad, slow waves
+    let wave = 0.62 * osc(t, 3.3, w.x * 0.0052 + w.y * 0.0031) + 0.38 * osc(t, 5.3, w.x * -0.0037 + w.y * 0.0060);
+    let moonly = (0.42 + 0.58 * exp(-md / 190.0)) * (1.0 + 0.42 * wave);
+    let skin = vec3<f32>(0.20, 0.27, 0.40) * moonly + vec3<f32>(0.62, 0.27, 0.08) * min(near, 1.2) * 0.62;
+    c = mix(c, c * 0.55 + skin * (0.72 + 0.5 * n2), rime * 0.72);
+    let fh = ice.x;
+    if (fh > 0.01) {
+        let m1 = dot(ice.yz, to_moon);
+        let f1 = dot(ice.yz, fire);
+        let body = smoothstep(0.0, 0.35, fh);
+        var g = c * 0.62 + vec3<f32>(0.10, 0.145, 0.23) * moonly * (0.6 + 0.7 * fh);
+        g += vec3<f32>(0.42, 0.55, 0.80) * moonly * max(m1, 0.0) * 0.62;
+        g *= 1.0 - 0.45 * max(-m1, 0.0) * (1.0 - warmth);
+        g += vec3<f32>(1.05, 0.52, 0.17) * (max(f1, 0.0) * 1.05 + 0.24 * near * fh);
+        // a facet flashes when the light, always a little on its way, finds it
+        c = mix(c, g, body * 0.94);
+    }
+    // a facet flashes when the light, always a little on its way, finds it
+    let gc = floor(w / 6.0);
+    let on = hash(gc + 77.0);
+    if (on > 0.45 && fh > 0.15) {
+        let go = w - (gc + 0.2 + 0.6 * vec2<f32>(hash(gc + 5.0), hash(gc + 61.0))) * 6.0;
+        let fl2 = pow(max(osc(t, 4.0 + 9.0 * fract(on * 13.0), on * 9.0), 0.0), 9.0);
+        let star = exp(-dot(go, go) / 0.7) + 0.30 * exp(-abs(go.x) / 1.1 - abs(go.y) / 0.3) + 0.30 * exp(-abs(go.y) / 1.1 - abs(go.x) / 0.3);
+        c += (vec3<f32>(0.80, 0.92, 1.0) * moonly + vec3<f32>(0.9, 0.45, 0.12) * near) * fl2 * star * 1.1;
     }
 
-    // --- 9. PRESS INTERACTION: WARM TOUCH MELTS THE FROST ---
-    var thaw_tot = 0.0;
-    var rim_tot = 0.0;
-    var warm_tot = 0.0;
-    var spark_tot = 0.0;
-
-    if (any_press) {
-        let pr0 = eval_press_slot(f.aux[0], w, n_macro, n_fern, t_raw);
-        let pr1 = eval_press_slot(f.aux[1], w, n_macro, n_fern, t_raw);
-        let pr2 = eval_press_slot(f.aux[2], w, n_macro, n_fern, t_raw);
-        let pr3 = eval_press_slot(f.aux[3], w, n_macro, n_fern, t_raw);
-
-        thaw_tot  = clamp(max(max(pr0.x, pr1.x), max(pr2.x, pr3.x)), 0.0, 1.0);
-        rim_tot   = clamp(pr0.y + pr1.y + pr2.y + pr3.y, 0.0, 1.25);
-        warm_tot  = clamp(pr0.z + pr1.z + pr2.z + pr3.z, 0.0, 1.0);
-        spark_tot = clamp(pr0.w + pr1.w + pr2.w + pr3.w, 0.0, 1.3);
+    // --- the thaw: a golden lip of water runs outwards, the pane behind it stands wet and clear
+    if (hot + gold > 0.003) {
+        c = c * (1.0 + hot * vec3<f32>(0.75, 0.30, -0.12)) + vec3<f32>(0.200, 0.075, 0.012) * hot;
+        let wet = 0.45 + 0.75 * smoothstep(0.35, 0.8, n2) ;
+        c += (vec3<f32>(1.0, 0.60, 0.20) * wet + vec3<f32>(0.25, 0.22, 0.16) * smoothstep(0.6, 1.0, gold)) * gold * 0.72;
     }
 
-    var col = scene_col;
-
-    // Composite crisp feathery frost ferns where present
-    let frost_alive = frost_raw * (1.0 - thaw_tot * 0.96);
-    if (frost_alive > 0.02) {
-        let fern_sharp = n_fern * n_fern;
-        let frost_ice = smoothstep(0.08, 0.56, frost_alive * (0.52 + 0.82 * n_fern)) * (0.20 + 0.80 * gap_calm);
-        let frost_vein = smoothstep(0.32, 0.78, fern_sharp * 0.72 + n_fine * 0.54)
-                       * smoothstep(0.02, 0.24, frost_alive)
-                       * (0.15 + 0.85 * gap_calm);
-
-        let sc_luma = luma_c(scene_col);
-        col = mix(scene_col, vec3<f32>(sc_luma) * hex_c(0x96c2e8), frost_ice * 0.40);
-
-        let frost_cool = mix(hex_c(0x6b9ac4), hex_c(0xa2cef2), m_glow_wide * 0.55 + 0.25);
-        col = mix(col, frost_cool, frost_ice * 0.28);
-        col += hex_c(0xdaf0ff) * frost_vein * 0.36;
-
-        // Subtle warm indoor hearth-amber kissing the inner crystal needles
-        let inner_rim = frost_vein * (1.0 - frost_ice * 0.52);
-        col += hex_c(0xe69f58) * inner_rim * 0.14;
-
-        // Guarded pinpoint crystal facet glints
-        if (frost_vein > 0.06) {
-            let facet = fast_dot(w * 0.34, vec2<f32>(5.3, 19.7));
-            let g_base = max(1.0 - facet.x * 4.2, 0.0);
-            let g_sq = g_base * g_base;
-            let g_sin = max(sin(t * 0.92 + facet.y * 37.0), 0.0);
-            let glint_twk = 0.30 + 0.70 * g_sin * g_sin * g_sin;
-            col += hex_c(0xf0f8ff) * g_sq * g_sq * glint_twk * frost_vein * 0.46;
+    // what has melted gathers and runs down beside the icon, in fits and starts; each drop holds the land upside down
+    let da = f.aux[0];
+    let dage = f.time - da.z;
+    if (da.w > 0.5 && dage > 0.25 && dage < 4.2) {
+        let dc = v - to_view(da.xy);
+        if (abs(dc.x) < 44.0 && abs(dc.y) < 46.0) {
+            for (var i = 0; i < upto(7); i++) {
+                let h1 = hash(vec2<f32>(f32(i) + 2.0, da.x + 1.3 * da.y));
+                let h2 = hash(vec2<f32>(f32(i) + 31.0, da.y + 0.7 * da.x));
+                let a = max(dage - 0.35 - 0.7 * h1, 0.0);
+                let fall = (13.0 + 12.0 * h2) * (a + 0.16 * sin(a * (5.0 + 3.0 * h1)));
+                let y0 = -34.0 + 36.0 * h2;
+                let at = vec2<f32>((21.0 + 14.0 * h1) * select(-1.0, 1.0, (i & 1) == 1) + 0.8 * sin((y0 + fall) * 0.21 + h1 * 9.0), y0 + fall);
+                let r = (1.7 + 1.1 * h1) * smoothstep(0.0, 0.5, dage - 0.25 - 0.5 * h1) * smoothstep(4.2, 3.4, dage);
+                let o = (dc - at) * vec2<f32>(1.0, select(0.58, 1.0, dc.y > at.y));
+                let l = length(o);
+                let tr = smoothstep(1.0, 0.2, abs(dc.x - (21.0 + 14.0 * h1) * select(-1.0, 1.0, (i & 1) == 1) - 0.8 * sin(dc.y * 0.21 + h1 * 9.0))) * st(y0, dc.y) * st(dc.y, at.y) * smoothstep(26.0, 0.0, at.y - dc.y) * smoothstep(0.3, 1.0, r);
+                c = c * (1.0 + 0.22 * tr) + vec3<f32>(0.10, 0.09, 0.08) * tr;
+                if (r > 0.3 && l < r + 0.7) {
+                    let e = o / r;
+                    var g = mix(c, seen(v - o * 3.0).rgb, 0.7) * (0.80 + 0.42 * smoothstep(-0.6, 0.8, e.y));
+                    g += vec3<f32>(0.62, 0.68, 0.76) * exp(-dot(e - vec2<f32>(0.30, -0.40), e - vec2<f32>(0.30, -0.40)) * 14.0);
+                    g += vec3<f32>(0.42, 0.24, 0.10) * smoothstep(0.45, 1.0, length(e)) * smoothstep(0.0, 0.8, e.y) * (0.35 + near);
+                    c = mix(c, g, clamp(r - l + 0.5, 0.0, 1.0));
+                }
+            }
         }
     }
 
-    // Apply rich amber warm-touch press effects (deep amber warmth keeps labels razor-sharp)
-    if (any_press) {
-        // 1) Translucent rich amber glow on cleared wet glass (keeps white text razor-crisp)
-        col = mix(col, col * vec3<f32>(1.24, 0.92, 0.58) + hex_c(0x3b1702), warm_tot * 0.56);
-        col += hex_c(0xd9701c) * warm_tot * 0.08;
-        // 2) Crisp glistening golden-amber thaw rim along melting crystal frontier
-        let wet_bead = 0.55 + 0.45 * n_fine;
-        let melt_strength = 0.36 + 0.64 * smoothstep(0.02, 0.30, frost_raw);
-        col += mix(hex_c(0xe88022), hex_c(0xffcf78), wet_bead) * rim_tot * melt_strength * 0.48;
-        // 3) Crisp warm-lit frost sparkles & warmth wave spilling into adjacent panes
-        col += mix(hex_c(0xc2e6ff), hex_c(0xffc66e), 0.60) * spark_tot * 0.42;
-    }
-
-    // Soft luminance ceiling so icons & labels stay razor-legible everywhere
-    col = soft_knee_c(col, 0.56, 0.32);
-
-    // Respect user keys with their own lighter custom backgrounds
+    // --- behind an icon the pane is clear and the evening deeper
+    let label = filled(pp) * smoothstep(37.0, 27.0, abs(rel.x)) * smoothstep(14.0, 23.0, rel.y) * smoothstep(48.0, 38.0, rel.y);
+    c *= 1.05 - 0.36 * max(well * (1.0 - 0.35 * melt), label);
+    c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.55) * vec3<f32>(0.98, 1.0, 1.05);
+    let l = luma(c);
+    c *= min(1.0, (0.50 + (max(l, 0.50) - 0.50) * 0.62) / max(l, 0.50));
     let base = px(i32(id.x), i32(id.y)).rgb;
-    let out_col = mix(col, base, keep_bg(base));
-    put(id.xy, out_col);
-}
-
-// Lightweight top pass: fast early-out when idle; adds subtle glassy press shimmer
-// strongly attenuated over opaque icon/label pixels via cover().
-@compute @workgroup_size(16, 16)
-fn over(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= f.size.x || id.y >= f.size.y) {
-        return;
-    }
-
-    let ix = i32(id.x);
-    let iy = i32(id.y);
-    let cur = px(ix, iy).rgb;
-
-    if (f.aux[0].w < 0.5 && f.aux[1].w < 0.5 && f.aux[2].w < 0.5 && f.aux[3].w < 0.5) {
-        put(id.xy, cur);
-        return;
-    }
-
-    let cov = cover(ix, iy);
-    let safe_alpha = 1.0 - cov * 0.94;
-    let p_panel = vec2<f32>(f32(id.x) + 0.5, f32(id.y) + 0.5);
-    let w = world(p_panel);
-    let t_raw = f.time;
-
-    let n_m = vnoise(w * 0.036);
-    let n_f = vnoise(w * 0.12);
-    let p0 = eval_press_slot(f.aux[0], w, n_m, n_f, t_raw);
-    let p1 = eval_press_slot(f.aux[1], w, n_m, n_f, t_raw);
-    let p2 = eval_press_slot(f.aux[2], w, n_m, n_f, t_raw);
-    let p3 = eval_press_slot(f.aux[3], w, n_m, n_f, t_raw);
-
-    let rim_s   = clamp(p0.y + p1.y + p2.y + p3.y, 0.0, 1.0);
-    let spark_s = clamp(p0.w + p1.w + p2.w + p3.w, 0.0, 1.0);
-
-    var final_c = cur;
-    final_c += hex_c(0xffc068) * rim_s * 0.07 * safe_alpha;
-    final_c += hex_c(0xe2f3ff) * spark_s * 0.11 * safe_alpha;
-
-    put(id.xy, final_c);
+    put(id.xy, mix(max(c, vec3<f32>(0.0)), base, keep_bg(base)));
 }

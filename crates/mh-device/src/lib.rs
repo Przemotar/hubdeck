@@ -17,6 +17,8 @@
 
 mod events;
 mod hub;
+#[cfg(windows)]
+mod listed;
 pub mod location;
 mod module;
 mod notify;

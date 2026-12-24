@@ -16,6 +16,28 @@ function loadGameIcons() {
   return gameIcons;
 }
 
+/** The icons as the deck draws them (enamel, glass, clay), a page at a time: the lines stand until theirs is here. */
+function useDeckIcons(names: string[]) {
+  const [made, setMade] = useState<Record<string, string>>({});
+  const wanted = names.join(" ");
+  useEffect(() => {
+    let gone = false;
+    void (async () => {
+      const list = wanted ? wanted.split(" ") : [];
+      for (let i = 0; i < list.length && !gone; i += 24) {
+        const some = await api.iconPictures(list.slice(i, i + 24)).catch(() => []);
+        // plain lines on the deck: nothing to ask for
+        if (!Array.isArray(some) || some.length === 0) return;
+        if (!gone) setMade((all) => ({ ...all, ...Object.fromEntries(some) }));
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [wanted]);
+  return made;
+}
+
 type Category = "recent" | "interface" | "emoji" | "games" | `pack:${string}`;
 
 /** Elgato's icon packs (Stream Deck's Marketplace); a pack downloaded there opens in HubDeck. */
@@ -104,6 +126,8 @@ export function IconPicker({ value, onChange, onPicture, view }: { value?: strin
   const shownEmoji = category === "emoji" || q ? EMOJI.filter(([, name]) => matches(name)) : [];
   // pack icons that match a search, from every pack (at most 60 shown)
   const foundInPacks = q ? packs.flatMap((p) => (packIcons[p.id] ?? []).filter((i) => matches(i.name, i.tags)).map((i) => ({ pack: p.id, icon: i }))).slice(0, 60) : [];
+  const deckIcons = useDeckIcons(category === "recent" && !q ? recent.filter((n) => !n.startsWith("emoji:")) : shownIcons.map((i) => i.name));
+  const drawn = (name: string, svg: string) => (deckIcons[name] ? <img src={deckIcons[name]} alt="" /> : <span dangerouslySetInnerHTML={{ __html: svg }} />);
   const svgOf = (name: string) => view.icons.find((i) => i.name === name)?.svg ?? games?.find((g) => g.name === name)?.svg;
 
   const tabs: [Category, string][] = [
@@ -140,7 +164,7 @@ export function IconPicker({ value, onChange, onPicture, view }: { value?: strin
               </button>
             ) : svgOf(name) ? (
               <button key={name} className={`icon-cell${name.startsWith("game:") ? " game" : ""}${value === name ? " is-active" : ""}`} onClick={() => pick(name)} title={name.replace(/^game:/, "")} aria-label={name.replace(/^game:/, "")}>
-                <span dangerouslySetInnerHTML={{ __html: svgOf(name)! }} />
+                {drawn(name, svgOf(name)!)}
               </button>
             ) : null,
           )}
@@ -174,7 +198,7 @@ export function IconPicker({ value, onChange, onPicture, view }: { value?: strin
             ))}
           {shownIcons.map((i) => (
             <button key={i.name} className={`icon-cell${i.name.startsWith("game:") ? " game" : ""}${value === i.name ? " is-active" : ""}`} onClick={() => pick(i.name)} title={i.name.replace(/^game:/, "")} aria-label={i.name.replace(/^game:/, "")}>
-              <span dangerouslySetInnerHTML={{ __html: i.svg }} />
+              {drawn(i.name, i.svg)}
             </button>
           ))}
           {(category === "games" || q) && !games && <span className="help">{t("icons.loading")}</span>}

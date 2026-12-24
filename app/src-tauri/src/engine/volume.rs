@@ -46,6 +46,19 @@ pub fn playing() -> Vec<String> {
     Vec::new()
 }
 
+/// The programs with sound open now, with their volumes, for the knobs that catch them ([`super::catch`]).
+#[cfg(windows)]
+pub fn heard() -> Vec<super::catch::Sound> {
+    platform::heard()
+}
+
+/// A Mac's level is not asked for: that would ask the user to allow the recording of sound before they turned anything.
+/// Linux does not say yet (`docs/ROADMAP.md`).
+#[cfg(not(windows))]
+pub fn heard() -> Vec<super::catch::Sound> {
+    playing().into_iter().map(|path| super::catch::Sound { path, loud: true, level: None, muted: false }).collect()
+}
+
 /// Call once on the thread that will use this module (COM on Windows).
 /// HubDeck quits: macOS apps whose volume it set (process taps) play straight again.
 #[cfg(target_os = "macos")]
@@ -170,7 +183,7 @@ mod platform {
     }
 
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
     use windows::Win32::Media::Audio::{
         AudioSessionStateActive, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture,
         eConsole, eRender,
@@ -221,6 +234,42 @@ mod platform {
             }
             out
         }
+    }
+
+    /// Every output's programs, one line for each program.
+    pub fn heard() -> Vec<super::super::catch::Sound> {
+        use super::super::catch::Sound;
+        let mut out: Vec<Sound> = Vec::new();
+        // SAFETY: COM calls on an initialised thread; every result is checked.
+        unsafe {
+            let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return out };
+            let Ok(endpoints) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return out };
+            for device in (0..endpoints.GetCount().unwrap_or(0)).filter_map(|i| endpoints.Item(i).ok()) {
+                let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+                let Ok(list) = manager.GetSessionEnumerator() else { continue };
+                for control in (0..list.GetCount().unwrap_or(0)).filter_map(|i| list.GetSession(i).ok()) {
+                    if control.GetState().ok() != Some(AudioSessionStateActive) {
+                        continue;
+                    }
+                    let Some(path) = control.cast::<IAudioSessionControl2>().ok().and_then(|c| c.GetProcessId().ok()).filter(|pid| *pid != 0).and_then(super::super::apps::path_of_pid) else {
+                        continue;
+                    };
+                    let Ok(simple) = control.cast::<ISimpleAudioVolume>() else { continue };
+                    let (level, muted) = (simple.GetMasterVolume().ok(), simple.GetMute().is_ok_and(|m| m.as_bool()));
+                    // a game's menu or a paused page keeps its sound open and says nothing
+                    let loud = control.cast::<IAudioMeterInformation>().and_then(|m| m.GetPeakValue()).map_or(true, |peak| peak > 0.001);
+                    match out.iter_mut().find(|s| s.path.eq_ignore_ascii_case(&path)) {
+                        Some(s) => {
+                            s.loud |= loud;
+                            s.muted &= muted;
+                            s.level = Some(s.level.unwrap_or(0.0).max(level.unwrap_or(0.0)));
+                        }
+                        None => out.push(Sound { path, loud, level, muted }),
+                    }
+                }
+            }
+        }
+        out
     }
 
     thread_local! {
@@ -606,18 +655,32 @@ mod platform {
     }
 
     fn mic_level() -> Result<f32, String> {
+        if let Some(v) = coreaudio::input_volume() {
+            return Ok(v);
+        }
         let v: f32 = osascript("input volume of (get volume settings)")?.parse().map_err(|_| "unexpected input volume".to_string())?;
         Ok(v / 100.0)
     }
 
     /// Microphone input volume before we muted it, to restore on unmute.
-    static MIC_BEFORE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    static MIC_BEFORE: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
+
+    fn set_mic(level: f32) -> Result<(), String> {
+        if coreaudio::set_input_volume(level) {
+            return Ok(());
+        }
+        osascript(&format!("set volume input volume {}", (level * 100.0).round() as i32)).map(|_| ())
+    }
 
     pub fn is_muted(target: &Target) -> Result<bool, String> {
         match target {
-            Target::Mic => Ok(osascript("input volume of (get volume settings)")? == "0"),
+            // as AppleScript's whole percents: under half of one is 0
+            Target::Mic => Ok(mic_level()? < 0.005),
             Target::App(_) | Target::Others(_) => Ok(appvol::get(target) <= 0.001),
-            Target::System => Ok(osascript("output muted of (get volume settings)")? == "true"),
+            Target::System => match coreaudio::output_muted() {
+                Some(muted) => Ok(muted),
+                None => Ok(osascript("output muted of (get volume settings)")? == "true"),
+            },
         }
     }
 
@@ -637,7 +700,7 @@ mod platform {
     pub fn set(target: &Target, level: f32) -> Result<(), String> {
         match target {
             Target::App(_) | Target::Others(_) => return appvol::set(target, level),
-            Target::Mic => return osascript(&format!("set volume input volume {}", (level.clamp(0.0, 1.0) * 100.0).round() as i32)).map(|_| ()),
+            Target::Mic => return set_mic(level.clamp(0.0, 1.0)),
             Target::System => {}
         }
         if coreaudio::set_volume(level.clamp(0.0, 1.0)) {
@@ -668,60 +731,65 @@ mod platform {
         const RUNNING_SOMEWHERE: u32 = code(b"gone");
         const SCOPE_GLOBAL: u32 = code(b"glob");
         const SCOPE_OUTPUT: u32 = code(b"outp");
+        const SCOPE_INPUT: u32 = code(b"inpt");
+        const MUTE: u32 = code(b"mute");
         const VIRTUAL_MAIN_VOLUME: u32 = code(b"vmvc");
 
         #[link(name = "CoreAudio", kind = "framework")]
         unsafe extern "C" {
             fn AudioObjectGetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
-        }
-        #[link(name = "AudioToolbox", kind = "framework")]
-        unsafe extern "C" {
-            fn AudioHardwareServiceGetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
-            fn AudioHardwareServiceSetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: u32, data: *const c_void) -> i32;
+            fn AudioObjectSetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: u32, data: *const c_void) -> i32;
         }
 
-        fn output_device() -> Option<u32> {
-            let address = Address { selector: DEFAULT_OUTPUT, scope: SCOPE_GLOBAL, element: 0 };
-            let mut device = 0u32;
-            let mut size = std::mem::size_of::<u32>() as u32;
-            // SAFETY: a plain property read into a u32 we own, with its size.
-            let status = unsafe { AudioObjectGetPropertyData(SYSTEM_OBJECT, &address, 0, std::ptr::null(), &mut size, (&mut device as *mut u32).cast()) };
-            (status == 0 && device != 0).then_some(device)
+        /// A plain value (u32, f32) of an audio object; None when it has none.
+        fn read<T: Copy + Default>(object: u32, selector: u32, scope: u32) -> Option<T> {
+            let address = Address { selector, scope, element: 0 };
+            let mut value = T::default();
+            let mut size = std::mem::size_of::<T>() as u32;
+            // SAFETY: a property read into a value we own, with its size.
+            let status = unsafe { AudioObjectGetPropertyData(object, &address, 0, std::ptr::null(), &mut size, (&mut value as *mut T).cast()) };
+            (status == 0).then_some(value)
+        }
+
+        fn write<T: Copy>(object: u32, selector: u32, scope: u32, value: T) -> bool {
+            let address = Address { selector, scope, element: 0 };
+            // SAFETY: a property written from a value we own, with its size.
+            unsafe { AudioObjectSetPropertyData(object, &address, 0, std::ptr::null(), std::mem::size_of::<T>() as u32, (&value as *const T).cast()) == 0 }
+        }
+
+        fn device(which: u32) -> Option<u32> {
+            read::<u32>(SYSTEM_OBJECT, which, SCOPE_GLOBAL).filter(|d| *d != 0)
         }
 
         /// Some program records the default microphone now.
         pub fn input_in_use() -> bool {
-            let address = Address { selector: DEFAULT_INPUT, scope: SCOPE_GLOBAL, element: 0 };
-            let mut device = 0u32;
-            let mut size = std::mem::size_of::<u32>() as u32;
-            // SAFETY: plain property reads into u32s we own, with their sizes.
-            let status = unsafe { AudioObjectGetPropertyData(SYSTEM_OBJECT, &address, 0, std::ptr::null(), &mut size, (&mut device as *mut u32).cast()) };
-            if status != 0 || device == 0 {
-                return false;
-            }
-            let address = Address { selector: RUNNING_SOMEWHERE, scope: SCOPE_GLOBAL, element: 0 };
-            let mut running = 0u32;
-            let mut size = std::mem::size_of::<u32>() as u32;
-            let status = unsafe { AudioObjectGetPropertyData(device, &address, 0, std::ptr::null(), &mut size, (&mut running as *mut u32).cast()) };
-            status == 0 && running != 0
+            device(DEFAULT_INPUT).and_then(|d| read::<u32>(d, RUNNING_SOMEWHERE, SCOPE_GLOBAL)).is_some_and(|r| r != 0)
+        }
+
+        // The microphone's level and the output's mute the same way (2026-12-24): AppleScript, a program
+        // started for each look, was asked for them every second. Its whole percents are these values.
+        pub fn input_volume() -> Option<f32> {
+            read(device(DEFAULT_INPUT)?, VIRTUAL_MAIN_VOLUME, SCOPE_INPUT)
+        }
+
+        pub fn set_input_volume(level: f32) -> bool {
+            device(DEFAULT_INPUT).is_some_and(|d| write(d, VIRTUAL_MAIN_VOLUME, SCOPE_INPUT, level))
+        }
+
+        pub fn output_muted() -> Option<bool> {
+            read::<u32>(device(DEFAULT_OUTPUT)?, MUTE, SCOPE_OUTPUT).map(|m| m != 0)
+        }
+
+        pub fn set_output_muted(muted: bool) -> bool {
+            device(DEFAULT_OUTPUT).is_some_and(|d| write(d, MUTE, SCOPE_OUTPUT, u32::from(muted)))
         }
 
         pub fn volume() -> Option<f32> {
-            let device = output_device()?;
-            let address = Address { selector: VIRTUAL_MAIN_VOLUME, scope: SCOPE_OUTPUT, element: 0 };
-            let mut v = 0f32;
-            let mut size = std::mem::size_of::<f32>() as u32;
-            // SAFETY: as above, into an f32.
-            let status = unsafe { AudioHardwareServiceGetPropertyData(device, &address, 0, std::ptr::null(), &mut size, (&mut v as *mut f32).cast()) };
-            (status == 0).then_some(v)
+            read(device(DEFAULT_OUTPUT)?, VIRTUAL_MAIN_VOLUME, SCOPE_OUTPUT)
         }
 
         pub fn set_volume(level: f32) -> bool {
-            let Some(device) = output_device() else { return false };
-            let address = Address { selector: VIRTUAL_MAIN_VOLUME, scope: SCOPE_OUTPUT, element: 0 };
-            // SAFETY: writes an f32 we own, with its size.
-            let status = unsafe { AudioHardwareServiceSetPropertyData(device, &address, 0, std::ptr::null(), std::mem::size_of::<f32>() as u32, (&level as *const f32).cast()) };
-            status == 0
+            device(DEFAULT_OUTPUT).is_some_and(|d| write(d, VIRTUAL_MAIN_VOLUME, SCOPE_OUTPUT, level))
         }
 
         #[cfg(test)]
@@ -732,7 +800,7 @@ mod platform {
             fn reads_the_output_volume() {
                 let v = super::volume().expect("a default output with a main volume");
                 assert!((0.0..=1.0).contains(&v));
-                println!("output volume {v}");
+                println!("output volume {v}, muted {:?}, microphone {:?}, in use {}", super::output_muted(), super::input_volume(), super::input_in_use());
             }
         }
     }
@@ -740,20 +808,23 @@ mod platform {
     pub fn toggle_mute(target: &Target) -> Result<bool, String> {
         if *target == Target::Mic {
             // macOS has no input mute: set the input volume to 0 and back
-            let now = osascript("input volume of (get volume settings)")?;
+            let now = mic_level()?;
             let mut before = MIC_BEFORE.lock().unwrap_or_else(|e| e.into_inner());
-            if now != "0" {
+            if now >= 0.005 {
                 *before = Some(now);
-                osascript("set volume input volume 0")?;
+                set_mic(0.0)?;
                 return Ok(true);
             }
-            osascript(&format!("set volume input volume {}", before.take().unwrap_or_else(|| "75".into())))?;
+            set_mic(before.take().unwrap_or(0.75))?;
             return Ok(false);
         }
         if matches!(target, Target::App(_) | Target::Others(_)) {
             return appvol::toggle_mute(target);
         }
-        let muted = osascript("output muted of (get volume settings)")? != "true";
+        let muted = !is_muted(target)?;
+        if coreaudio::set_output_muted(muted) {
+            return Ok(muted);
+        }
         osascript(&format!("set volume output muted {muted}"))?;
         Ok(muted)
     }

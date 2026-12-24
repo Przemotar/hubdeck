@@ -176,6 +176,8 @@ pub fn handle(app: &AppHandle, method: &str, path: &str, body: &str) -> Option<(
         ("POST", ["apps", "announce"]) => engine().and_then(|e| body_json(body).and_then(|b| e.announce_app(b["url"].as_str().unwrap_or_default()).map_err(bad))),
         ("POST", ["apps", id, "remove"]) => engine().and_then(|e| e.remove_app(id).map(|_| json!({"ok": true})).map_err(not_found)),
         ("POST", ["assistant", "idea"]) => body_json(body).and_then(|b| super::assistant::api_idea(app, &b).map_err(bad)),
+        ("POST", ["assistant", "change"]) => body_json(body).and_then(|b| super::assistant::api_change(app, &b).map_err(bad)),
+        ("GET", ["assistant", "deck", id]) => super::assistant::api_deck(app, id).map_err(not_found),
         ("POST", ["assistant", "choices"]) => body_json(body).and_then(|b| super::assistant::api_choices(app, &b).map_err(bad)),
         ("POST", ["assistant", "tour"]) => body_json(body).and_then(|b| super::assistant::api_tour(app, &b).map_err(bad)),
         ("POST", ["assistant", "permission"]) => body_json(body).and_then(|b| super::assistant::api_permission(app, &b).map_err(bad)),
@@ -183,6 +185,11 @@ pub fn handle(app: &AppHandle, method: &str, path: &str, body: &str) -> Option<(
         ("POST", ["assistant", "remember"]) => body_json(body).and_then(|b| super::assistant::api_remember(app, &b).map_err(bad)),
         // the living deck's reaction as at a press of key 0..15 (apps' events, films, walks)
         // the key panel's last picture (made while a window is open): what the deck shows
+        ("GET", ["deck", "dial"]) => super::dial_shown().ok_or_else(|| bad("no dial picture yet (it is made while a window is open)")),
+        ("GET", ["test", "moment"]) if crate::automation::get().is_some() => Ok(super::moments_deck::shown_now()),
+        ("GET", ["test", "held"]) if crate::automation::get().is_some() => Ok(
+            json!({"held": super::grip_deck::seen(), "break": super::hush::ON.load(std::sync::atomic::Ordering::Relaxed), "placed": *super::arrange::LAST.lock().unwrap_or_else(|e| e.into_inner()), "desks": super::desks::Desks::say(&super::desks::NOW.lock().unwrap_or_else(|e| e.into_inner()))}),
+        ),
         ("GET", ["deck", "keys"]) => super::keys_shown().ok_or_else(|| bad("no key picture yet (it is made while a window is open)")),
         ("POST", ["effects", "press"]) => engine().and_then(|e| {
             let b = body_json(body)?;
@@ -207,6 +214,26 @@ pub fn handle(app: &AppHandle, method: &str, path: &str, body: &str) -> Option<(
             let _ = app.get_webview_window("main").map(|w| w.close());
             Ok(json!({"ok": true}))
         }
+        // a player's song, for a walk: a test copy hears no player of its own
+        ("POST", ["test", "song"]) if crate::automation::get().is_some() => engine().and_then(|e| {
+            let b = body_json(body)?;
+            let (title, text) = (b["title"].as_str().ok_or_else(|| bad("title is missing"))?, |k: &str| b[k].as_str().unwrap_or("").to_string());
+            let cover = base64::engine::general_purpose::STANDARD.decode(text("cover")).ok().filter(|c| !c.is_empty()).map(|c| ("image/png".to_string(), c));
+            e.test_song(title, &text("artist"), cover, &text("uri"), b["liked"].as_bool());
+            Ok(json!({"ok": true}))
+        }),
+        // the programs that play, for a walk
+        ("POST", ["test", "sounds"]) if crate::automation::get().is_some() => engine().and_then(|e| {
+            let b = body_json(body)?;
+            let of = |s: &Value| super::catch::Sound {
+                path: s["path"].as_str().unwrap_or("").into(),
+                loud: s["loud"].as_bool().unwrap_or(true),
+                level: s["level"].as_f64().map(|v| v as f32),
+                muted: s["muted"].as_bool().unwrap_or(false),
+            };
+            e.test_sounds(b["sounds"].as_array().ok_or_else(|| bad("sounds is missing"))?.iter().map(of).collect());
+            Ok(json!({"ok": true}))
+        }),
         ("POST", ["test", "foreground"]) if crate::automation::get().is_some() => engine().and_then(|e| {
             let b = body_json(body)?;
             let exe = b["exe"].as_str().ok_or_else(|| bad("exe is missing"))?.to_string();
@@ -238,7 +265,7 @@ pub fn numbered_up_to(_kind: &str, count: usize) -> usize {
 pub const KEY_STYLES: [&str; 4] = ["flat", "gradient", "glass", "outline"];
 
 fn catalog() -> Value {
-    let actions: Vec<_> = super::actions::all().into_iter().filter(|a| super::games::GAMES_ENABLED || a.id != super::actions::GAMES).collect();
+    let actions: Vec<_> = super::actions::all().into_iter().filter(|a| super::actions::offered(a.id)).collect();
     json!({
         "actions": actions,
         "specialKeys": super::hotkey::SPECIAL_KEYS,

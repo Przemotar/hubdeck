@@ -4,6 +4,8 @@
 //! key's (a later one wins), and `{cpu}`, `{song}` and the like in a label become their values.
 //! Drawn by the engine at its live pace (four times a second), only when what is shown changes.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::monitor::{Metric, Sample};
@@ -31,6 +33,50 @@ pub enum Condition {
     AppFront { app: String },
     /// The clock is between two times, `HH:MM` (over midnight when `from` is later than `to`).
     Time { from: String, to: String },
+    /// A Home Assistant entity's state (jhuang0 on Discord, 2026-12-17: an icon by what Home Assistant sends).
+    HomeAssistant { entity: String, op: Compare, value: String },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Compare {
+    Is,
+    IsNot,
+    Above,
+    Below,
+}
+
+/// A number as a person or Home Assistant writes it (`21.5`, `21,5`).
+fn number(text: &str) -> Option<f64> {
+    text.trim().replace(',', ".").parse().ok().filter(|n: &f64| n.is_finite())
+}
+
+impl Compare {
+    /// Whether an entity's `state` fits. One that is not known (Home Assistant is away, the entity is gone) fits
+    /// only a rule that asks for just that, so a key does not say "not locked" when nobody knows.
+    fn fits(self, state: Option<&str>, value: &str) -> bool {
+        let Some(state) = state else { return false };
+        let same = state.trim().eq_ignore_ascii_case(value.trim());
+        match self {
+            Compare::Is => same,
+            Compare::IsNot => !same && !matches!(state, "unavailable" | "unknown"),
+            Compare::Above => number(state).zip(number(value)).is_some_and(|(s, v)| s > v),
+            Compare::Below => number(state).zip(number(value)).is_some_and(|(s, v)| s < v),
+        }
+    }
+}
+
+/// Under which name the engine keeps an entity's state (`Msg::IntegrationValue`).
+pub fn ha_key(entity: &str) -> String {
+    format!("ha:{}", entity.trim())
+}
+
+/// The Home Assistant entities a look's rules wait for.
+pub fn entities(look: &Look) -> impl Iterator<Item = String> + '_ {
+    look.rules.iter().filter_map(|r| match &r.when {
+        Condition::HomeAssistant { entity, .. } => Some(entity.trim().to_string()),
+        _ => None,
+    })
 }
 
 /// What the rules and labels read, taken once per drawing.
@@ -40,6 +86,8 @@ pub struct Now<'a> {
     pub mic_muted: bool,
     pub foreground: &'a str,
     pub clock: chrono::NaiveDateTime,
+    /// What integrations told, by name ([`ha_key`]).
+    pub values: &'a HashMap<String, String>,
 }
 
 fn metric(name: &str) -> Option<Metric> {
@@ -80,6 +128,7 @@ impl Condition {
                 }
                 _ => false,
             },
+            Condition::HomeAssistant { entity, op, value } => op.fits(now.values.get(&ha_key(entity)).map(String::as_str), value),
         }
     }
 
@@ -88,6 +137,8 @@ impl Condition {
         match self {
             Condition::Metric { metric: m, .. } if metric(m).is_none() => Some(format!("metric {m:?} is not one of cpu, ram, gpu, cpuTemp, gpuTemp")),
             Condition::Time { from, to } if minutes(from).is_none() || minutes(to).is_none() => Some("time is HH:MM".into()),
+            Condition::HomeAssistant { entity, .. } if !entity.contains('.') => Some("entity is a Home Assistant entity id, e.g. binary_sensor.front_door".into()),
+            Condition::HomeAssistant { op: Compare::Above | Compare::Below, value, .. } if number(value).is_none() => Some("above and below take a number".into()),
             _ => None,
         }
     }
@@ -119,6 +170,10 @@ pub fn apply(look: Look, now: &Now) -> (Look, String) {
 /// `base` with the fields `top` sets (a rule's look never brings rules of its own).
 fn overlay(base: Look, top: &Look) -> Look {
     let (Ok(serde_json::Value::Object(mut b)), Ok(serde_json::Value::Object(t))) = (serde_json::to_value(&base), serde_json::to_value(top)) else { return base };
+    // an icon in the place of the key's picture, as when one is picked for the key itself
+    if t.contains_key("icon") && !t.contains_key("image") {
+        b.remove("image");
+    }
     for (k, v) in t {
         if k != "rules" {
             b.insert(k, v);
@@ -174,9 +229,42 @@ fn value(name: &str, now: &Now) -> Option<String> {
 mod tests {
     use super::*;
 
+    static NONE: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
+
+    #[test]
+    fn a_home_assistant_state_changes_the_icon_and_the_label() {
+        let door = |op, value: &str| Condition::HomeAssistant { entity: "binary_sensor.front_door".into(), op, value: value.into() };
+        let states = |s: &str| HashMap::from([("ha:binary_sensor.front_door".to_string(), s.to_string())]);
+        let at = |values: &HashMap<String, String>, c: &Condition| c.holds(&Now { values, ..now(None, "", 12, 0) });
+        assert!(at(&states("on"), &door(Compare::Is, " On ")) && !at(&states("off"), &door(Compare::Is, "on")));
+        assert!(at(&states("off"), &door(Compare::IsNot, "on")));
+        // nobody knows: no rule holds but the one that asks for it
+        assert!(!at(&HashMap::new(), &door(Compare::IsNot, "on")) && !at(&states("unavailable"), &door(Compare::IsNot, "on")));
+        assert!(at(&states("unavailable"), &door(Compare::Is, "unavailable")));
+        assert!(at(&states("25.5"), &door(Compare::Above, "25,4")) && !at(&states("25.5"), &door(Compare::Below, "25")));
+        assert!(!at(&states("warm"), &door(Compare::Above, "20")));
+        assert!(door(Compare::Above, "warm").problem().is_some() && door(Compare::Is, "").problem().is_none());
+
+        let key = Look {
+            icon: Some("lock".into()),
+            image: Some("door.png".into()),
+            label: Some("Door".into()),
+            rules: vec![LookRule { when: door(Compare::Is, "on"), look: Look { icon: Some("bell".into()), label: Some("Open!".into()), ..Look::default() } }],
+            ..Look::default()
+        };
+        assert_eq!(entities(&key).collect::<Vec<_>>(), ["binary_sensor.front_door"]);
+        let open = apply(key.clone(), &Now { values: &states("on"), ..now(None, "", 12, 0) }).0;
+        assert_eq!((open.icon.as_deref(), open.image, open.label.as_deref()), (Some("bell"), None, Some("Open!")));
+        let shut = apply(key.clone(), &Now { values: &states("off"), ..now(None, "", 12, 0) }).0;
+        assert_eq!((shut.icon.as_deref(), shut.image.as_deref(), shut.label.as_deref()), (Some("lock"), Some("door.png"), Some("Door")));
+        // as a profile keeps it
+        let kept = serde_json::to_value(&key.rules[0].when).unwrap();
+        assert_eq!(kept, serde_json::json!({"kind": "homeAssistant", "entity": "binary_sensor.front_door", "op": "is", "value": "on"}));
+    }
+
     fn now<'a>(sample: Option<&'a Sample>, foreground: &'a str, hh: u32, mm: u32) -> Now<'a> {
         let clock = chrono::NaiveDate::from_ymd_opt(2026, 10, 25).unwrap().and_hms_opt(hh, mm, 0).unwrap();
-        Now { sample, track: Some(("Tear", "RHCP", true)), mic_muted: false, foreground, clock }
+        Now { sample, track: Some(("Tear", "RHCP", true)), mic_muted: false, foreground, clock, values: NONE.get_or_init(HashMap::new) }
     }
 
     #[test]

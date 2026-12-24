@@ -135,12 +135,28 @@ pub struct Look {
     /// other decks press again when nothing shows, `docs/PAIN-POINTS.md` RD2). Never saved.
     #[serde(skip)]
     pub pressed: bool,
+    /// Right after `pressed`: the icon springs back. Never saved.
+    #[serde(skip)]
+    pub sprung: bool,
+    /// The key's action has a state and shows it by HubDeck's own look: lit, or a lamp that is out. Never saved.
+    #[serde(skip)]
+    pub lit: Option<bool>,
     /// A red corner: the last press of this key failed; the window says why. Never saved.
     #[serde(skip)]
     pub failed: bool,
     /// Seconds on the engine's clock while drawing a key with `motion` (0 = at rest). Never saved.
     #[serde(skip)]
     pub t: f32,
+    /// Not set up yet: its edge is dashed and its icon out, no badge (one counts something). Never saved.
+    #[serde(skip)]
+    pub unset: bool,
+    /// Drawn in place of the icon, in a box of 48: what the icon cannot say (a joystick button's number, where an axis
+    /// stands). Never saved.
+    #[serde(skip)]
+    pub art: Option<String>,
+    /// A share of a whole under a clock's or timer's number: the time that is left (0..=1). Never saved.
+    #[serde(skip)]
+    pub share: Option<f32>,
     /// How far in from the key's edges a skin keeps the label, px (neon's tube). Never saved.
     #[serde(skip)]
     pub inset: f32,
@@ -204,8 +220,22 @@ impl Binding {
         if !super::actions::known(&self.action) {
             return Look { icon: Some("x".into()), bg: Some("#3a3a40".into()), fg: Some("#b8b8c0".into()), image: None, ..self.look.clone() };
         }
+        // a live scene, a device in use or a light is good news: green or amber, and out while it is off; a mute or a
+        // recording: red, and an ordinary key while it is off
+        let (bg, hue, lamp) = match self.action.as_str() {
+            "obs.scene" | "obs.source" | "obs.sceneCollection" | "obs.profile" | "obs.filter" | "obs.studioMode" | "streamlabs.scene" | "streamlabs.source" | "streamlabs.studioMode" => {
+                ("#133c1d", 138.0, true)
+            }
+            "obs.virtualCam" | "obs.replayBuffer" | "streamlabs.replayBuffer" | "core.audioDevice" | super::actions::DAY_MODE => ("#133c1d", 138.0, true),
+            "ha.toggle" => ("#4a380a", 44.0, true),
+            "spotify.like" => ("#133c1d", 138.0, true),
+            // a full red body looked as if it recorded already (2026-12-23): dark with its line until it does
+            "obs.record" | "obs.stream" | "streamlabs.record" | "streamlabs.stream" => ("#7a1f24", 354.0, true),
+            _ => ("#7a1f24", 354.0, false),
+        };
         if state != Some(true) {
-            return self.look.clone();
+            let lit = (state == Some(false) && lamp && self.look_on.is_none()).then_some(false);
+            return Look { lit, ..self.look.clone() };
         }
         self.look_on.clone().unwrap_or_else(|| {
             let icon = match (self.action.as_str(), self.look.icon.as_deref()) {
@@ -214,14 +244,7 @@ impl Binding {
                 (_, Some("volume-2")) => Some("volume-x".to_string()),
                 (_, other) => other.map(str::to_string),
             };
-            // a live scene or a shown source is good news: green; a mute or a recording: red
-            let bg = match self.action.as_str() {
-                "obs.scene" | "obs.source" | "obs.sceneCollection" | "obs.profile" | "obs.filter" | "obs.studioMode" | "streamlabs.scene" | "streamlabs.source" | "streamlabs.studioMode" => "#1f5a2c",
-                "ha.toggle" => "#6b5413",
-                "spotify.like" => "#1d6b3a",
-                _ => "#7a1f24",
-            };
-            Look { bg: Some(bg.into()), icon, ..self.look.clone() }
+            Look { bg: Some(bg.into()), icon, icon_color: Some(super::house::lit_color(hue)), lit: Some(true), ..self.look.clone() }
         })
     }
 }
@@ -266,6 +289,9 @@ pub struct Profile {
     /// The profile's color for the "profile color" light style; None = one picked from its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Made of a Stream Deck plugin's own layout (`<plugin>|<its name>`): that plugin may turn its pages (`sdprofiles.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sd_layout: Option<String>,
     /// Shown as a tab in the top bar; None = the default ([`Profile::shows_in_bar`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_bar: Option<bool>,
@@ -332,6 +358,10 @@ pub struct Effects {
     /// with its own colour keeps it (the more particular setting wins; owner's "2 a", 2026-10-30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lights_to: Option<Vec<String>>,
+    /// The preset's own scene behind what the dial shows (`dialscene.rs`); None = yes, where the preset has one
+    /// (a switch in Look; owner, 2026-12-21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial: Option<bool>,
     /// The theme these layers came from (`halloween`, `christmas`, `japan`, `poland`), shown as
     /// picked in the window; the layers are the truth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -452,6 +482,7 @@ impl Profile {
             color: None,
             panel: None,
             effects: None,
+            sd_layout: None,
             in_bar: None,
             assistant: false,
             version_of: None,
@@ -780,6 +811,13 @@ pub struct Settings {
     /// name under it), `fill` (the whole key, no name), `fillLabel` (the whole key with the name).
     #[serde(default = "icon_mode")]
     pub app_icons: String,
+    /// What HubDeck's own icons are made of (`solid.rs`): `enamel`, `glass`, `clay`, or `line` (the plain
+    /// drawing, as before 0.3.0).
+    #[serde(default = "icon_material")]
+    pub icon_material: String,
+    /// The dial's face for a level and for one of several: `steel` (`steel.rs`) or `plain` (`faces.rs`).
+    #[serde(default = "dial_face")]
+    pub dial_face: String,
     /// The font for text on the deck, a family on this computer (None = HubDeck's own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck_font: Option<String>,
@@ -789,6 +827,9 @@ pub struct Settings {
     pub date_order: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_hours: Option<String>,
+    /// What moves across the deck: a change of page, a new song (Look > Motion).
+    #[serde(default)]
+    pub motion: super::motion::Settings,
     /// macOS: no icon in the Dock, HubDeck stays in the menu bar (#32).
     #[serde(default, skip_serializing_if = "is_false")]
     pub hide_dock: bool,
@@ -808,8 +849,18 @@ fn english() -> String {
     "en".into()
 }
 
+/// A new user's app icons stand over their name (owner, 2026-12-21: on the whole key the name was lost on the
+/// icon); who has a settings file keeps what it says.
 fn icon_mode() -> String {
-    "fillLabel".into()
+    "icon".into()
+}
+
+fn dial_face() -> String {
+    "steel".into()
+}
+
+fn icon_material() -> String {
+    "enamel".into()
 }
 
 /// The folder the profiles are read from and written to (settings' choice or the default).
@@ -895,9 +946,12 @@ impl Default for Settings {
             apps: Vec::new(),
             count_presses: false,
             app_icons: icon_mode(),
+            icon_material: icon_material(),
+            dial_face: dial_face(),
             deck_font: None,
             date_order: None,
             clock_hours: None,
+            motion: Default::default(),
             hide_dock: false,
             language: english(),
             call_switch: true,
@@ -931,6 +985,13 @@ impl Store {
         let dir = profiles_dir(data_dir, &settings);
         let profiles = Self::read_profiles(&dir);
         Self { dir, settings_path, profiles, settings }
+    }
+
+    /// The looks of the home profile's controls, then of the others' (to draw their icons ahead).
+    pub fn looks(&self) -> Vec<Look> {
+        let home = self.settings.fallback.as_deref().and_then(|id| self.profiles.get(id));
+        let rest = self.profiles.values().filter(|p| home.is_none_or(|h| h.id != p.id));
+        home.into_iter().chain(rest).flat_map(|p| p.controls.values()).map(|b| b.look.clone()).collect()
     }
 
     /// The folder profiles are in.
@@ -1098,6 +1159,11 @@ mod tests {
         assert_eq!(on.icon.as_deref(), Some("mic-off"));
         assert_eq!(on.label.as_deref(), Some("Mic"));
         assert_ne!(on.bg, b.look.bg);
+        assert_eq!((on.lit, b.look_for(Some(false)).lit), (Some(true), None), "a microphone that is not muted is an ordinary key");
+        let lamp = Binding { action: "ha.toggle".into(), look: Look { icon: Some("lightbulb".into()), ..Look::default() }, ..b.clone() };
+        assert_eq!((lamp.look_for(Some(true)).lit, lamp.look_for(Some(false)).lit, lamp.look_for(None).lit), (Some(true), Some(false), None));
+        let own = Binding { look_on: Some(Look::default()), ..lamp };
+        assert_eq!((own.look_for(Some(true)).lit, own.look_for(Some(false)).lit), (None, None), "the user's own look for on stays as it is");
         let custom = Binding { look_on: Some(Look { label: Some("MUTED".into()), ..Look::default() }), ..b };
         assert_eq!(custom.look_for(Some(true)).label.as_deref(), Some("MUTED"));
     }

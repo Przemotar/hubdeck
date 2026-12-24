@@ -4,7 +4,7 @@
 //! own "now playing" is private there); the first time macOS asks the user to let HubDeck control
 //! them. Elsewhere: not wired up yet, so nothing is reported.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 
@@ -50,20 +50,65 @@ fn preferred() -> String {
 #[cfg_attr(not(windows), allow(dead_code))]
 const MUSIC_APPS: [&str; 9] = ["spotify", "zunemusic", "applemusic", "tidal", "deezer", "musicbee", "foobar2000", "itunes", "amazon music"];
 
+/// Between two songs a browser's player stops or is gone for a second or two, and another app's paused song would be
+/// shown for that long (owner's log, 2026-12-22: a paused Spotify song between every two songs of another player).
+const GAP: Duration = Duration::from_millis(2500);
+
+/// A song's cover is asked for again for so long.
+const COVER_COMES: Duration = Duration::from_secs(8);
+
+/// When the user last pressed play or pause on the deck: what stops then has not stopped between two songs.
+static PRESSED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+fn pressed() {
+    if let Ok(mut p) = PRESSED.lock() {
+        *p = Some(Instant::now());
+    }
+}
+
+/// True while what was `last` heard playing at `heard` is still shown, though the players now name `found` (title,
+/// artist, playing) or nothing.
+fn between_songs(last: Option<&(String, String, bool)>, found: Option<(&str, &str, bool)>, heard: Option<Instant>, pressed: Option<Instant>, now: Instant) -> bool {
+    let recent = |t: Option<Instant>| t.is_some_and(|t| now.duration_since(t) < GAP);
+    let same = last.zip(found).is_some_and(|(l, f)| l.0 == f.0 && l.1 == f.1);
+    last.is_some_and(|l| l.2) && !same && !found.is_some_and(|f| f.2) && recent(heard) && !recent(pressed)
+}
+
 /// Report the current track to the engine whenever it changes. Runs on its own thread forever.
 pub fn watch(tx: Sender<Msg>) {
     platform::init();
     let mut last: Option<(String, String, bool)> = None;
     let mut sent_nothing = false;
+    let mut heard: Option<Instant> = None;
+    // a player may give the cover some seconds after the title: since when it is missing
+    let mut bare: Option<Instant> = None;
     loop {
-        match platform::current(last.as_ref().map(|(t, a, _)| (t.as_str(), a.as_str()))) {
+        bare = bare.filter(|at| at.elapsed() < COVER_COMES);
+        let found = platform::current(last.as_ref().filter(|_| bare.is_none()).map(|(t, a, _)| (t.as_str(), a.as_str())));
+        let now = Instant::now();
+        let pressed = PRESSED.lock().map(|p| *p).unwrap_or_default();
+        if between_songs(last.as_ref(), found.as_ref().map(|t| (t.title.as_str(), t.artist.as_str(), t.playing)), heard, pressed, now) {
+            std::thread::sleep(POLL);
+            continue;
+        }
+        if found.as_ref().is_some_and(|t| t.playing) {
+            heard = Some(now);
+        }
+        match found {
             Some(track) => {
                 // where in the song, every poll (the dial's ring follows it)
                 if tx.send(Msg::Progress(track.position.map(|(at, of)| (at, of, track.playing)))).is_err() {
                     return;
                 }
                 let key = (track.title.clone(), track.artist.clone(), track.playing);
-                if last.as_ref() != Some(&key) {
+                let same_song = last.as_ref().is_some_and(|l| (&l.0, &l.1) == (&key.0, &key.1));
+                let came = bare.is_some() && track.cover.is_some();
+                if track.cover.is_some() {
+                    bare = None;
+                } else if !same_song {
+                    bare = Some(now);
+                }
+                if last.as_ref() != Some(&key) || came {
                     last = Some(key);
                     sent_nothing = false;
                     if tx.send(Msg::NowPlaying(Some(track))).is_err() {
@@ -195,6 +240,20 @@ mod platform {
         }
     }
 
+    pub fn playing_players() -> Vec<String> {
+        manager().map(|m| sessions(&m).iter().filter(|s| is_playing(s)).map(app_id).filter(|id| !id.is_empty()).collect()).unwrap_or_default()
+    }
+
+    pub fn set_playing(player: &str, play: bool) {
+        let Some(manager) = manager() else { return };
+        for s in sessions(&manager).into_iter().filter(|s| app_id(s) == player && is_playing(s) != play) {
+            let asked = if play { s.TryPlayAsync() } else { s.TryPauseAsync() };
+            if let Err(e) = asked.and_then(|op| op.join()) {
+                log::info!("{player}: {}: {e}", if play { "play" } else { "pause" });
+            }
+        }
+    }
+
     fn open_and_play(player: String) -> Result<(), String> {
         // Spotify opens by its own link; other players by name, as the Run box would
         let target = if player == "spotify" { "spotify:".to_string() } else { player.clone() };
@@ -267,7 +326,21 @@ pub enum Command {
 /// 2026-10-14), so the player is told
 /// directly. None: no such player here (the caller presses the media key).
 pub fn command(command: Command) -> Option<Result<(), String>> {
+    if command == Command::PlayPause {
+        pressed();
+    }
     platform::command(command)
+}
+
+/// The players that play now, by the system's name for each: what "Someone's here" pauses, and only those play again.
+pub fn playing_players() -> Vec<String> {
+    platform::playing_players()
+}
+
+/// Play or pause one of [`playing_players`]; one that is gone, or is so already, is left alone.
+pub fn set_playing(player: &str, play: bool) {
+    pressed();
+    platform::set_playing(player, play);
 }
 
 #[cfg(target_os = "macos")]
@@ -276,40 +349,93 @@ mod platform {
 
     pub fn init() {}
 
-    /// The players asked, in order; a player that is not running is not started by the question.
-    const PLAYERS: [&str; 2] = ["Spotify", "Music"];
+    use std::ffi::{CStr, c_char};
 
-    fn osascript(script: &str) -> Option<String> {
-        let out = std::process::Command::new("/usr/bin/osascript").args(["-e", script]).output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    // src/macos/players.m
+    unsafe extern "C" {
+        fn mh_player_running(bundle: *const c_char) -> i32;
+        fn mh_player_state(bundle: *const c_char) -> i32;
+        fn mh_player_song(bundle: *const c_char, art: i32) -> *mut c_char;
+        fn mh_player_command(bundle: *const c_char, class: u32, id: u32) -> i32;
+        fn mh_player_seek(bundle: *const c_char, seconds: f64, by: i32) -> i32;
+        fn mh_free(p: *mut c_char);
     }
 
-    fn running(app: &str) -> bool {
-        // a quick look at the process list first: AppleScript is slower and the poll is every second
-        std::process::Command::new("/usr/bin/pgrep").args(["-xq", app]).status().is_ok_and(|s| s.success())
+    /// A player asked by Apple events: its name, its bundle id and the class of its commands' events.
+    struct Player(&'static str, &'static CStr, &'static [u8; 4]);
+
+    /// The players asked, in order; a player that is not running is not started by the question.
+    const PLAYERS: [Player; 2] = [Player("Spotify", c"com.spotify.client", b"spfy"), Player("Music", c"com.apple.Music", b"hook")];
+
+    impl Player {
+        // SAFETY (all of them): plain C functions taking a NUL-terminated name that lives forever.
+        fn running(&self) -> bool {
+            unsafe { mh_player_running(self.1.as_ptr()) != 0 }
+        }
+
+        /// Some(true) plays, Some(false) paused, None: no song, or not open.
+        fn plays(&self) -> Option<bool> {
+            match unsafe { mh_player_state(self.1.as_ptr()) } {
+                1 => Some(true),
+                0 => Some(false),
+                _ => None,
+            }
+        }
+
+        fn song(&self) -> Option<String> {
+            // SAFETY: an owned string or NULL; copied, then freed by the side that made it.
+            unsafe {
+                let said = mh_player_song(self.1.as_ptr(), i32::from(self.0 == "Spotify"));
+                if said.is_null() {
+                    return None;
+                }
+                let text = CStr::from_ptr(said).to_string_lossy().into_owned();
+                mh_free(said);
+                Some(text)
+            }
+        }
+
+        fn command(&self, id: &[u8; 4]) -> bool {
+            unsafe { mh_player_command(self.1.as_ptr(), u32::from_be_bytes(*self.2), u32::from_be_bytes(*id)) != 0 }
+        }
+
+        fn go(&self, seconds: f64, by: bool) -> Result<(), String> {
+            let taken = unsafe { mh_player_seek(self.1.as_ptr(), seconds, i32::from(by)) != 0 };
+            taken.then_some(()).ok_or_else(|| self.refused("seek"))
+        }
+
+        fn refused(&self, what: &str) -> String {
+            let app = self.0;
+            format!("{app} did not {what} (System Settings > Privacy & Security > Automation: allow HubDeck to control {app})")
+        }
     }
 
     pub fn current(same: Option<(&str, &str)>) -> Option<Track> {
-        for app in PLAYERS.into_iter().filter(|a| running(a)) {
-            // tab-separated: state, title, artist, artwork address (Spotify only), position, length
-            let art = if app == "Spotify" { "artwork url of current track" } else { "\"\"" };
-            let script = format!(
-                r#"if application "{app}" is running then tell application "{app}" to if player state is not stopped then return (player state as string) & tab & (name of current track) & tab & (artist of current track) & tab & ({art}) & tab & (player position as string) & tab & (duration of current track as string)"#
-            );
-            let Some(line) = osascript(&script).filter(|l| !l.is_empty()) else { continue };
-            let mut parts = line.split('\t');
+        for player in PLAYERS {
+            let Some(said) = player.song() else { continue };
+            let mut parts = said.split('\n');
             let (state, title, artist, art) = (parts.next()?, parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-            // numbers may come with a decimal comma; Spotify gives the length in milliseconds
-            let num = |s: Option<&str>| s.and_then(|v| v.trim().replace(',', ".").parse::<f32>().ok());
-            let (at, of) = (num(parts.next()), num(parts.next()).map(|d| if app == "Spotify" { d / 1000.0 } else { d }));
+            let num = |s: Option<&str>| s.and_then(|v| v.parse::<f32>().ok());
+            // Spotify gives the length in milliseconds
+            let (at, of) = (num(parts.next()), num(parts.next()).map(|d| if player.0 == "Spotify" { d / 1000.0 } else { d }));
             let position = at.zip(of).filter(|(_, of)| *of > 0.0);
             if title.is_empty() && artist.is_empty() {
                 continue;
             }
             let cover = if same == Some((title, artist)) || !art.starts_with("https://") { None } else { download(art) };
-            return Some(Track { title: title.to_string(), artist: artist.to_string(), playing: state == "playing", cover, position });
+            return Some(Track { title: title.to_string(), artist: artist.to_string(), playing: state == "1", cover, position });
         }
         None
+    }
+
+    pub fn playing_players() -> Vec<String> {
+        PLAYERS.iter().filter(|p| p.plays() == Some(true)).map(|p| p.0.to_string()).collect()
+    }
+
+    pub fn set_playing(player: &str, play: bool) {
+        if let Some(p) = PLAYERS.iter().find(|p| p.0 == player && p.running()) {
+            p.command(if play { b"Play" } else { b"Paus" });
+        }
     }
 
     fn download(url: &str) -> Option<(String, Vec<u8>)> {
@@ -320,39 +446,39 @@ mod platform {
     }
 
     /// The player whose song shows: the first running one with a song (as `current` picks it).
-    fn shown() -> Option<&'static str> {
-        PLAYERS
-            .into_iter()
-            .filter(|a| running(a))
-            .find(|app| osascript(&format!(r#"if application "{app}" is running then tell application "{app}" to if player state is not stopped then return "yes""#)).is_some_and(|l| l == "yes"))
+    fn shown() -> Option<Player> {
+        PLAYERS.into_iter().find(|p| p.plays().is_some())
     }
 
     pub fn command(command: super::Command) -> Option<Result<(), String>> {
-        let app = shown()?;
-        let verb = match command {
-            super::Command::PlayPause => "playpause",
-            super::Command::Next => "next track",
-            super::Command::Previous => "previous track",
+        let player = shown()?;
+        let id = match command {
+            super::Command::PlayPause => b"PlPs",
+            super::Command::Next => b"Next",
+            super::Command::Previous => b"Prev",
         };
-        Some(
-            osascript(&format!(r#"tell application "{app}" to {verb}"#))
-                .map(|_| ())
-                .ok_or_else(|| format!("{app} did not answer (System Settings > Privacy & Security > Automation: allow HubDeck to control {app})")),
-        )
+        Some(player.command(id).then_some(()).ok_or_else(|| player.refused("answer")))
     }
 
     pub fn seek(seconds: f64) -> Result<(), String> {
-        let app = shown().ok_or("neither Spotify nor Music plays a song")?;
-        osascript(&format!(r#"tell application "{app}" to set player position to (player position + ({seconds}))"#))
-            .map(|_| ())
-            .ok_or_else(|| format!("{app} did not seek (System Settings > Privacy & Security > Automation: allow HubDeck to control {app})"))
+        shown().ok_or("neither Spotify nor Music plays a song")?.go(seconds, true)
     }
 
     pub fn seek_to(seconds: f64) -> Result<(), String> {
-        let app = shown().ok_or("neither Spotify nor Music plays a song")?;
-        osascript(&format!(r#"tell application "{app}" to set player position to {seconds:.1}"#))
-            .map(|_| ())
-            .ok_or_else(|| format!("{app} did not seek (System Settings > Privacy & Security > Automation: allow HubDeck to control {app})"))
+        shown().ok_or("neither Spotify nor Music plays a song")?.go(seconds, false)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        /// Reads only; by hand on a Mac with Spotify or Music open: `cargo test -p hubdeck asks_the_players -- --ignored --nocapture`.
+        #[test]
+        #[ignore]
+        fn asks_the_players() {
+            for p in super::PLAYERS {
+                let at = std::time::Instant::now();
+                println!("{}: running {}, plays {:?}, song {:?}, {:?}", p.0, p.running(), p.plays(), p.song(), at.elapsed());
+            }
+        }
     }
 }
 
@@ -536,6 +662,16 @@ mod platform {
         if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
     }
 
+    pub fn playing_players() -> Vec<String> {
+        players().into_iter().filter(|p| get(p, "PlaybackStatus").ok().and_then(|s| string_property(&s)).as_deref() == Some("Playing")).collect()
+    }
+
+    pub fn set_playing(player: &str, play: bool) {
+        if players().iter().any(|p| p == player) {
+            let _ = call(player, if play { "Play" } else { "Pause" }, &[]);
+        }
+    }
+
     pub fn command(command: super::Command) -> Option<Result<(), String>> {
         let player = choose()?;
         let method = match command {
@@ -576,7 +712,34 @@ mod platform {
         None
     }
 
+    pub fn playing_players() -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn set_playing(_player: &str, _play: bool) {}
+
     pub fn seek_to(_seconds: f64) -> Result<(), String> {
         Err("seeking is not wired up on this system yet".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_paused_song_is_not_shown_between_two_songs() {
+        let t = Instant::now();
+        let ago = |ms: u64| t.checked_sub(Duration::from_millis(ms));
+        let film = ("Film".to_string(), "Kanal".to_string(), true);
+        let other = Some(("Oranzada", "Zespol", false));
+        assert!(between_songs(Some(&film), other, ago(1000), None, t), "the browser is between two films");
+        assert!(between_songs(Some(&film), None, ago(1000), None, t), "nothing plays for a moment");
+        assert!(!between_songs(Some(&film), other, ago(3000), None, t), "it stopped for good");
+        assert!(!between_songs(Some(&film), other, ago(1000), ago(500), t), "paused from the deck");
+        assert!(!between_songs(Some(&film), Some(("Drugi", "Kanal", true)), ago(1000), None, t), "the next one plays");
+        assert!(!between_songs(Some(&film), Some(("Film", "Kanal", false)), ago(1000), None, t), "the same one paused is shown at once");
+        let paused = ("Film".to_string(), "Kanal".to_string(), false);
+        assert!(!between_songs(Some(&paused), other, ago(1000), None, t), "nothing played before");
     }
 }

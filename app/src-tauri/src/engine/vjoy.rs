@@ -32,6 +32,50 @@ pub const AXES: [(&str, &str, u32); 8] =
 pub const HAT_DIRECTIONS: [(&str, &str); 8] =
     [("up", "Up"), ("upRight", "Up-right"), ("right", "Right"), ("downRight", "Down-right"), ("down", "Down"), ("downLeft", "Down-left"), ("left", "Left"), ("upLeft", "Up-left")];
 
+/// What a joystick key or dial shows in place of one gamepad for all of them: the button with its number, the axis with its
+/// name and where it stands (`level`, 0..=1), the hat with its direction lit. In a box of 48, in the key's colour.
+pub fn drawing(action: &str, p: &Value, tone: &str, level: Option<f32>) -> Option<String> {
+    use super::render::{mix, text};
+    let (dark, deep, light) = (mix(tone, "#000000", 0.45), mix(tone, "#08070c", 0.8), mix(tone, "#ffffff", 0.35));
+    Some(match action {
+        "vjoy.button" => {
+            let n = (param_f64(p, "button", 1.0).round().clamp(1.0, 128.0) as u32).to_string();
+            let size = [26.0, 22.0, 17.0][n.len() - 1];
+            format!(
+                r##"<defs><radialGradient id="jb{id}" cx="0.5" cy="0.28" r="0.75"><stop offset="0" stop-color="{light}"/><stop offset="0.55" stop-color="{tone}"/><stop offset="1" stop-color="{dark}"/></radialGradient></defs><circle cx="24" cy="25.5" r="21.5" fill="#000" fill-opacity="0.45"/><circle cx="24" cy="24" r="21.5" fill="{deep}" stroke="{dark}" stroke-width="1.4"/><circle cx="24" cy="23.4" r="16.8" fill="url(#jb{id})"/><path d="M11.5 18.5a13.6 13.6 0 0 1 25 0" fill="none" stroke="#fff" stroke-opacity="0.5" stroke-width="1.6" stroke-linecap="round"/>{}"##,
+                text(24.0, 23.6 + size * 0.36, size, "#0d0b12", &n),
+                id = &tone[1..],
+            )
+        }
+        "vjoy.axis" => {
+            let name = AXES.iter().find(|a| a.0 == param_str(p, "axis")).map_or("X", |a| a.1);
+            let at = 5.0 + 38.0 * level.unwrap_or(0.5).clamp(0.0, 1.0);
+            let (from, long) = (at.min(24.0), (at - 24.0).abs());
+            format!(
+                r##"{}<rect x="3" y="34" width="42" height="7" rx="3.5" fill="{deep}" stroke="{dark}" stroke-width="1"/><rect x="{from:.1}" y="35.6" width="{long:.1}" height="3.8" fill="{tone}"/><rect x="23.4" y="31" width="1.2" height="13" fill="{light}" fill-opacity="0.55"/><rect x="{:.1}" y="30" width="7" height="15" rx="2.6" fill="#f4f2fa" stroke="#000" stroke-opacity="0.45"/>"##,
+                text(24.0, 25.0, if name.len() > 2 { 17.0 } else { 27.0 }, &light, name),
+                at - 3.5,
+            )
+        }
+        "vjoy.hat" => {
+            let dir = HAT_DIRECTIONS.iter().position(|d| d.0 == param_str(p, "direction")).unwrap_or(0);
+            // the arms an eighth of a turn away light together for a diagonal
+            let arms: String = (0..4usize)
+                .map(|k| {
+                    let on = [dir, (dir + 1) % 8, (dir + 7) % 8].contains(&(k * 2)) && (dir % 2 == 1 || dir == k * 2);
+                    let (fill, arrow) = if on { (tone, "#0d0b12") } else { (deep.as_str(), dark.as_str()) };
+                    format!(
+                        r##"<g transform="rotate({} 24 24)"><path d="M17.5 17.5V6a3.5 3.5 0 0 1 3.5 -3.5H27a3.5 3.5 0 0 1 3.5 3.5V17.5L24 24Z" fill="{fill}" stroke="{dark}" stroke-width="1.2" stroke-linejoin="round"/><path d="M24 7.2l4 5.6h-8z" fill="{arrow}"/></g>"##,
+                        k * 90
+                    )
+                })
+                .collect();
+            format!(r##"{arms}<circle cx="24" cy="24" r="4.2" fill="{dark}"/>"##)
+        }
+        _ => return None,
+    })
+}
+
 /// The vJoy calls the joystick logic needs; [`VJoy`] on Windows, a fake in tests.
 pub trait Driver {
     /// Take device `dev` (1..=16) for HubDeck, with every control reset.

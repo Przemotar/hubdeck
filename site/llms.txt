@@ -24,7 +24,7 @@ Page: https://przemotar.github.io/hubdeck/masterhub-software/
 
 - Quit the official app. Two apps cannot drive the deck at once; you do not have to uninstall it.
 - Download HubDeck (https://github.com/Przemotar/hubdeck/releases/latest) and install it.
-- Click Show me on my deck: it builds a deck for your modules and your apps and walks you through it.
+- Click Yes, make my deck: it is made at once from the programs you use, and you say what stays.
 To go back, quit HubDeck and start the official app. Your modules are unchanged: HubDeck never writes firmware. Profiles exported from the official app (.mhz) can be imported (beta).
 
 ### What it does not do
@@ -87,7 +87,7 @@ The Linux port is the work of deck owners: zamber ported the app, and CatJak and
 
 ## Stream Deck plugins on the MasterHUB
 
-Yes, plugins made for Elgato's Stream Deck can run on the Cooler Master MasterHUB, through HubDeck, a free, open-source app. The Plugins tab lists about 300 that install with one click, among them Discord, Spotify, OBS, Home Assistant, Philips Hue and VS Code.
+Yes, plugins made for Elgato's Stream Deck can run on the Cooler Master MasterHUB, through HubDeck, a free, open-source app. Its plugin catalog lists about 300 that install with one click, among them Discord, Spotify, OBS, Home Assistant, Philips Hue and VS Code.
 
 Page: https://przemotar.github.io/hubdeck/stream-deck-plugins-masterhub/
 

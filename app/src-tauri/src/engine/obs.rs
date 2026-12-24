@@ -409,7 +409,7 @@ impl Worker {
         }
         let mut identify = json!({"rpcVersion": 1, "eventSubscriptions": EVENTS});
         if let Some(auth) = hello["d"].get("authentication") {
-            let password = self.password.as_deref().ok_or_else(|| super::secrets::missing("obs", "OBS asks for a password; set it in the profile panel under OBS"))?;
+            let password = self.password.as_deref().ok_or_else(|| super::secrets::missing("obs", "OBS asks for a password; set it under Services, plugins > OBS"))?;
             identify["authentication"] = json!(auth_string(password, auth["salt"].as_str().unwrap_or(""), auth["challenge"].as_str().unwrap_or("")));
         }
         socket.send(Message::text(json!({"op": 1, "d": identify}).to_string())).map_err(|e| e.to_string())?;

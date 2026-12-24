@@ -49,6 +49,12 @@ pub async fn living_left_out() -> Vec<&'static str> {
     tauri::async_runtime::spawn_blocking(|| super::canvas::left_out().to_vec()).await.unwrap_or_default()
 }
 
+/// Somebody opened a place where scenes are picked: the ones nobody wears are made ready now (`canvas::warm_rest`).
+#[tauri::command]
+pub fn living_picking() {
+    super::canvas::warm_rest();
+}
+
 /// The looks being tried (`x-<name>.wgsl`, A/B branches) the shader folder holds, as (kind, name):
 /// the Deck look view lists one test preset for each, so a new one needs no build (owner,
 /// 2026-10-29). None in a release.
@@ -376,6 +382,7 @@ pub fn look_templates_set(engine: State<'_, Engine>, templates: Vec<super::profi
 /// Set (or with `None`, clear) what one control does in a profile.
 #[tauri::command]
 pub fn binding_set(engine: State<'_, Engine>, profile: String, control: String, binding: Option<Binding>) -> Res<()> {
+    super::insights::note_by_hand();
     if let Some(b) = &binding {
         actions::find(&b.action).ok_or_else(|| format!("unknown action {}", b.action))?;
     }
@@ -397,6 +404,7 @@ pub fn binding_set(engine: State<'_, Engine>, profile: String, control: String, 
 /// window may not have heard of yet, is kept (8bitcanvascode, Discussions #3, 2026-10-19).
 #[tauri::command]
 pub fn bindings_set(engine: State<'_, Engine>, profile: String, bindings: std::collections::BTreeMap<String, Option<Binding>>) -> Res<()> {
+    super::insights::note_by_hand();
     for b in bindings.values().flatten() {
         actions::find(&b.action).ok_or_else(|| format!("unknown action {}", b.action))?;
     }
@@ -463,6 +471,12 @@ pub struct Screens {
     /// How app icons show on keys (Settings > Screens).
     #[serde(default)]
     app_icons: String,
+    /// What HubDeck's own icons are made of (Deck look); empty = leave it (a window that does not know it).
+    #[serde(default)]
+    icon_material: String,
+    /// The dial's face for a level (`steel`, `plain`); empty = leave it.
+    #[serde(default)]
+    dial_face: String,
     /// The font for text on the deck (empty = HubDeck's own).
     #[serde(default)]
     deck_font: String,
@@ -513,6 +527,45 @@ fn the_official_app_is_known_by_its_name() {
     assert!(!is_official("hubdeck.exe") && !is_official("MasterHUB-Setup_1.0.0.113.exe"));
 }
 
+/// A few icons in each material, as pictures (the choice in Deck look).
+#[tauri::command]
+pub async fn icon_materials() -> Vec<(&'static str, Vec<String>)> {
+    super::render::material_samples()
+}
+
+/// The dial's faces for a level, as pictures (the choice in Deck look).
+#[tauri::command]
+pub async fn dial_styles() -> Vec<(&'static str, String)> {
+    tauri::async_runtime::spawn_blocking(super::render::dial_face_samples).await.unwrap_or_default()
+}
+
+/// Icons as the deck draws them, by name (the icon picker); none when they are plain lines there.
+#[tauri::command]
+pub async fn icon_pictures(names: Vec<String>) -> Vec<(String, String)> {
+    let some = names.into_iter().take(64).collect::<Vec<_>>();
+    tauri::async_runtime::spawn_blocking(move || super::render::icon_pictures(&some)).await.unwrap_or_default()
+}
+
+/// Look > Motion: what moves across the deck.
+#[tauri::command]
+pub fn motion_get(engine: State<'_, Engine>) -> super::motion::Settings {
+    engine.lock().store.settings.motion.clone()
+}
+
+/// The next change of page and the next song go by it.
+#[tauri::command]
+pub fn motion_set(engine: State<'_, Engine>, motion: super::motion::Settings) -> Res<()> {
+    {
+        let mut s = engine.lock();
+        let motion = motion.checked();
+        super::tips::switched(&s.store.settings.motion, &motion);
+        s.store.settings.motion = motion;
+        s.store.save_settings().map_err(io)?;
+    }
+    engine.changed();
+    Ok(())
+}
+
 #[tauri::command]
 pub fn screens_get(engine: State<'_, Engine>) -> Screens {
     let s = &engine.lock().store.settings;
@@ -521,6 +574,8 @@ pub fn screens_get(engine: State<'_, Engine>) -> Screens {
         blank_after_minutes: s.blank_after_minutes,
         blank_when_locked: s.blank_when_locked,
         app_icons: s.app_icons.clone(),
+        icon_material: s.icon_material.clone(),
+        dial_face: s.dial_face.clone(),
         deck_font: s.deck_font.clone().unwrap_or_default(),
         date_order: Some(s.date_order.clone().unwrap_or_default()),
         clock_hours: Some(s.clock_hours.clone().unwrap_or_default()),
@@ -555,6 +610,16 @@ pub fn screens_set(engine: State<'_, Engine>, screens: Screens) -> Res<()> {
         if changed {
             s.store.settings.app_icons = screens.app_icons.clone();
             super::render::set_app_icons(&screens.app_icons);
+        }
+        if ["enamel", "glass", "clay", "line"].contains(&screens.icon_material.as_str()) && screens.icon_material != s.store.settings.icon_material {
+            s.store.settings.icon_material = screens.icon_material.clone();
+            super::render::set_icon_material(&screens.icon_material);
+            super::render::warm_icons(s.store.looks());
+            changed = true;
+        }
+        if ["steel", "plain"].contains(&screens.dial_face.as_str()) && screens.dial_face != s.store.settings.dial_face {
+            s.store.settings.dial_face = screens.dial_face.clone();
+            changed = true;
         }
         let font = Some(screens.deck_font.trim().to_string()).filter(|f| !f.is_empty());
         if font != s.store.settings.deck_font {
@@ -766,6 +831,30 @@ pub async fn sd_install(app: tauri::AppHandle, path: String) -> Res<String> {
     Ok(id)
 }
 
+/// A profile of the ready layout a Stream Deck plugin brings, on the deck at once. The plugin starts anew: it is told of the
+/// Stream Deck the layout is for.
+#[tauri::command]
+pub async fn sd_layout_make(app: tauri::AppHandle, plugin: String) -> Res<String> {
+    use tauri::Manager as _;
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = app.state::<Engine>();
+        let made = super::sdprofiles::make(&plugin)?;
+        let id = made.id.clone();
+        {
+            let mut s = engine.lock();
+            s.store.save_profile(made).map_err(io)?;
+            super::sdprofiles::known(s.store.profiles.values());
+        }
+        engine.changed();
+        super::plugins::stop_one(&plugin)?;
+        super::plugins::start_one(&plugin)?;
+        engine.activate(&id)?;
+        Ok(id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The address of a Stream Deck action's settings page for a control (None: it has none).
 #[tauri::command]
 pub fn sd_inspector(control: String, action: String, settings: serde_json::Value) -> Option<String> {
@@ -819,6 +908,8 @@ pub async fn midi_ports() -> Vec<String> {
 pub struct Integrations {
     obs_url: String,
     obs_password_set: bool,
+    /// OBS answers right now (it is asked only while a profile uses it).
+    obs_connected: bool,
     ha_url: String,
     ha_token_set: bool,
     streamlabs_url: String,
@@ -832,6 +923,7 @@ pub fn integrations_get(engine: State<'_, Engine>) -> Integrations {
     Integrations {
         obs_url: settings.obs_url.clone().unwrap_or_else(|| super::obs::DEFAULT_URL.into()),
         obs_password_set: super::secrets::get("obs").is_some(),
+        obs_connected: super::obs::names().is_some(),
         ha_url: settings.ha_url.clone().unwrap_or_default(),
         ha_token_set: super::secrets::get("homeassistant").is_some(),
         streamlabs_url: settings.streamlabs_url.clone().unwrap_or_else(|| super::streamlabs::DEFAULT_URL.into()),
@@ -982,6 +1074,7 @@ pub fn onboarding_done(engine: State<'_, Engine>) -> Res<()> {
     {
         let mut s = engine.lock();
         s.store.settings.onboarded = true;
+        super::insights::set_up();
         s.store.save_settings().map_err(io)?;
     }
     engine.changed();
@@ -1037,7 +1130,20 @@ pub fn window_log(error: bool, message: String) {
         log::error!("window: {message}");
     } else {
         log::info!("window: {message}");
+        super::slowlog::window(&message);
     }
+}
+
+/// Forgets what the clipboard's action remembers (`clips.rs`).
+#[tauri::command]
+pub fn clips_forget() {
+    super::clips::forget();
+}
+
+/// Forgets what was learnt of the keys pressed next (`next.rs`).
+#[tauri::command]
+pub fn next_forget(engine: State<'_, Engine>) {
+    let _ = engine.sender().send(super::Msg::ForgetNext);
 }
 
 /// The icon of a program as a picture for a key; returns the image name.
@@ -1205,6 +1311,8 @@ pub fn page_delete(engine: State<'_, Engine>, profile: String, page: String) -> 
 pub struct Catalog {
     actions: Vec<ActionDef>,
     special_keys: Vec<&'static str>,
+    /// The icon's colour of a key with this action, by its group (`house.rs`).
+    colors: std::collections::BTreeMap<&'static str, String>,
     /// Pictures of plugin groups in the library, by group name.
     group_icons: std::collections::BTreeMap<String, String>,
 }
@@ -1225,7 +1333,8 @@ pub fn actions_list() -> Catalog {
         let all = std::iter::once(("all".to_string(), "All monitors".to_string()));
         param.kind = actions::ParamKind::Select { options: all.chain(monitors.into_iter().enumerate().map(|(i, name)| ((i + 1).to_string(), name))).collect() };
     }
-    Catalog { actions, special_keys: hotkey::SPECIAL_KEYS.to_vec(), group_icons: super::sdplugins::group_icons() }
+    let colors = actions.iter().filter_map(|a| Some((a.id, super::house::icon_color(super::house::hue_for_action(a.id, &serde_json::Value::Null)?)))).collect();
+    Catalog { actions, colors, special_keys: hotkey::SPECIAL_KEYS.to_vec(), group_icons: super::sdplugins::group_icons() }
 }
 
 #[derive(Serialize)]

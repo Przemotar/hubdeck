@@ -4,6 +4,7 @@ two seconds, and the deck stands still meanwhile (Midnight over the River, 2026-
 
     python -I scripts/scene-compile.py <scene.wgsl> [--limit 30]
 
+The second number is what the compiler itself worked: on a busy PC the first one doubles, compare the second.
 Each way runs in a process of its own and is stopped after `--limit` seconds. Exit code 1 when one is over the
 limit or fails. Needs the `wgpu` package (docs/SETUP.md). The driver keeps what it compiled: a second run of the
 same file is quicker, so the first number after a change counts."""
@@ -33,12 +34,12 @@ def one(scene: str, backend: str) -> None:
     buffers = [{"type": "uniform"}, ro, rw, ro, ro, ro, ro, rw]
     layout = device.create_bind_group_layout(entries=[{"binding": i, "visibility": wgpu.ShaderStage.COMPUTE, "buffer": b} for i, b in enumerate(buffers)])
     layout = device.create_pipeline_layout(bind_group_layouts=[layout])
-    started = time.time()
+    started, worked = time.time(), time.process_time()
     module = device.create_shader_module(code=prelude + "\n" + body)
     for entry in ("step", "under", "over"):
         if f"fn {entry}(" in body:
             device.create_compute_pipeline(layout=layout, compute={"module": module, "entry_point": entry})
-    print(f"{time.time() - started:.1f} s")
+    print(f"{time.time() - started:.1f} s, {time.process_time() - worked:.1f} s of the processor")
 
 
 def main() -> None:

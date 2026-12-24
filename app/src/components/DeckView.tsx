@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type R
 import "../deck.css";
 import { controlKey, type ControlRef, type LiveState, type ModuleInfo, type ModuleKind } from "../deck";
 import { FADER_COLORS, KNOB_COLORS } from "../identify";
-import { api, themeTitle, controlId, FX_TINT, fxName, layersOf, WEBKIT_WINDOW, SAVER_SCENES, SAVER_FROM_LOOK, saverPicture, saverPreset, saverOf, useLightSettings, useScreens, useDialFrame, useKeysFrame, useLeds, useLiveLooks, usePreview, useSaverShown, type Binding, type LedsShown, type LedView, type Look, type Profile } from "../engine";
+import { api, controlId, WEBKIT_WINDOW, useDialFrame, useKeysFrame, useLeds, useLiveLooks, usePreview, useSaverShown, type Binding, type LedsShown, type LedView, type Look, type Profile } from "../engine";
 import { localizeError, t, useLanguage, type Key } from "../i18n";
 import { clampToGrid, detachedKinds, detachedModule, FOOTPRINT, GRID_COLS, GRID_ROWS, keysOfKind, MODULE_KINDS, ownedKey, placeModules, placementKey, rotatedSize, type Placed, type Placement, type Rotation } from "../layout";
 
@@ -23,23 +23,14 @@ const CX = GW / 2;
 const CY = GH / 2;
 
 // key windows keep the hardware's 79 x 75 aspect
-// proportions from photos of the module (owner, 2026-10-11): the keys span about 3/4 of the
-// module width with narrow gaps; the grey panel around them leaves a wide black frame
-const KW = 54.5;
-const KH = Math.round(((KW * 75) / 79) * 10) / 10;
-const KGX = 7.6;
-const KGY = 7.6;
-const KX0 = (400 - (5 * KW + 4 * KGX)) / 2;
-/** The matte recessed panel around the keys and the plate, an even margin on every side. */
-const PANEL_M = 20;
-const PLATE_H = 18;
-const PANEL_H = PANEL_M + 3 * KH + 2 * KGY + 12 + PLATE_H + PANEL_M;
-const PANEL_Y = (300 - PANEL_H) / 2;
-const KY0 = PANEL_Y + PANEL_M;
-/** Top of the blank plate, right under the key rows. */
-const PLATE_Y = KY0 + 3 * KH + 2 * KGY + 12;
-const GRID_W = 5 * KW + 4 * KGX;
-
+// sizes measured on the owner's own deck, from straight above (2026-12-21; scripts/device/measure.py,
+// the same numbers as the renders in scripts/device/render.py)
+const KW = 53;
+const KH = 53;
+const KGX = 8.5;
+const KGY = 9;
+const KX0 = 50.5;
+const KY0 = 53.5;
 
 const RAINBOW = ["#ff3b3b", "#ffb21a", "#46e06b", "#22d3ee", "#5b7cff", "#c05bff", "#ff3bb4"];
 
@@ -132,15 +123,6 @@ function startKeyDrag(e: React.PointerEvent, ctx: Ctx, c: ControlRef) {
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const polar = (cx: number, cy: number, r: number, deg: number): [number, number] => {
-  const a = (deg * Math.PI) / 180;
-  return [r2(cx + r * Math.cos(a)), r2(cy + r * Math.sin(a))];
-};
-const arcPath = (cx: number, cy: number, r: number, a0: number, a1: number) => {
-  const [x0, y0] = polar(cx, cy, r, a0);
-  const [x1, y1] = polar(cx, cy, r, a1);
-  return `M${x0} ${y0}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`;
-};
 
 /** A lit LED in the drawing: its color and the effect it runs (`static`, `breathing`, ...). */
 export interface Lit {
@@ -200,20 +182,17 @@ function inlineSvg(svg: string, prefix: string) {
   return { viewBox, inner };
 }
 
-function Screen({ svg, prefix, x, y, w, h, clip }: { svg: string; prefix: string; x: number; y: number; w: number; h: number; clip?: string }) {
+function Screen({ svg, prefix, x, y, w, h }: { svg: string; prefix: string; x: number; y: number; w: number; h: number }) {
   // parsed once per picture: a key with a GIF carries the whole file
   const parsed = useMemo(() => inlineSvg(svg, prefix), [svg, prefix]);
   if (!parsed) return null;
-  return (
-    <g clipPath={clip}>
-      <svg x={x} y={y} width={w} height={h} viewBox={parsed.viewBox} preserveAspectRatio="none" dangerouslySetInnerHTML={{ __html: parsed.inner }} />
-    </g>
-  );
+  return <svg x={x} y={y} width={w} height={h} viewBox={parsed.viewBox} preserveAspectRatio="none" dangerouslySetInnerHTML={{ __html: parsed.inner }} />;
 }
 
 /** One control: click and keyboard select it, library actions drop on it; rings show hover and selection. */
-function Ctl(props: { ctx: Ctx; index: number; kind: ModuleKind; label: string; ring: (cls: string) => ReactNode; children: ReactNode; badge?: [number, number] }) {
-  const { ctx, index, kind, label, ring, children, badge } = props;
+function Ctl(props: { ctx: Ctx; index: number; kind: ModuleKind; label: string; ring: (cls: string) => ReactNode; children: ReactNode; over?: ReactNode; badge?: [number, number] }) {
+  // `over`: drawn above the rings of hover and selection (a knob's caption was cut by them)
+  const { ctx, index, kind, label, ring, children, over, badge } = props;
   const issue = ctx.issues?.[controlId(kind, index, kind === "keys" ? (ctx.page ?? null) : null)];
   const c: ControlRef = { module: ctx.m.id, kind, index };
   const k = controlKey(c.module, index);
@@ -277,6 +256,7 @@ function Ctl(props: { ctx: Ctx; index: number; kind: ModuleKind; label: string; 
       {ring("dk-hov")}
       {ring("dk-sel-glow")}
       {ring("dk-sel")}
+      {over && ctx.muted ? <g filter={`url(#${ctx.id("desat")})`}>{over}</g> : over}
       {issue && badge && (
         <g className="dk-check" transform={`rotate(${ctx.upright} ${badge[0]} ${badge[1]})`}>
           <title>{issue}</title>
@@ -346,34 +326,43 @@ function caption(b: Binding | undefined): string | undefined {
 
 const nameOf = (kind: ModuleKind, i: number, look?: Look) => `${t(`control.${kind}`)}${kind === "dial" && i === 0 ? "" : ` ${i + 1}`}${look?.label ? ` · ${look.label}` : ""}`;
 
-/** A module housing: glossy black, rounded, a lit bevel around its top face and a light-grey accent on one short side. */
-function ModuleBody({ ctx, w, h }: { ctx: Ctx; w: number; h: number }) {
-  const { id } = ctx;
+/** How a module lies on the screen, clockwise, in quarter turns: its picture was lit for that. */
+const turnOf = (ctx: Ctx) => ((((Math.round(-ctx.upright / 90) % 4) + 4) % 4) * 90) as 0 | 90 | 180 | 270;
+
+/**
+ * A module as it was rendered (`scripts/device/render.py`, Blender; owner, 2026-12-21: the device drawn better): the case, the
+ * glass and what they reflect, see-through where a screen lies under glass, so the live pictures are drawn below it. One
+ * picture for each quarter turn, as the light stays at the upper left of the window.
+ */
+function Body({ ctx, kind, w, h, x = 0, y = 0 }: { ctx: Ctx; kind: string; w: number; h: number; x?: number; y?: number }) {
+  return <image href={`/device/${kind}-${turnOf(ctx)}.webp`} x={x} y={y} width={w} height={h} preserveAspectRatio="none" pointerEvents="none" />;
+}
+
+/** The light of one LED and its spill on the case, in its colour (`mask`: the id of the rendered light). */
+function Glow({ mask, led, x, y, w, h, level = 1 }: { mask: string; led: Lit; x: number; y: number; w: number; h: number; level?: number }) {
   return (
-    <>
-      <rect x="3" y="3" width={w - 6} height={h - 6} rx="17" fill={`url(#${id("bevel")})`} />
-      <rect x="3.5" y="3.5" width={w - 7} height={h - 7} rx="16.5" fill="none" stroke="#000" strokeOpacity=".7" />
-      {/* the light-grey accent on the right short side */}
-      <path d={`M${w - 5.5} 20V${h - 20}`} stroke={`url(#${id("accent")})`} strokeWidth="3" strokeLinecap="round" />
-      <rect x="8" y="8" width={w - 16} height={h - 16} rx="12" fill={`url(#${id("mod")})`} />
-      <rect x="8.5" y="8.5" width={w - 17} height={h - 17} rx="11.5" fill="none" stroke={`url(#${id("hl")})`} />
-      <rect x="8" y="8" width={w - 16} height={h - 16} rx="12" fill={`url(#${id("gloss")})`} pointerEvents="none" />
-    </>
+    <g className={`dk-fx-${led.effect}`} opacity={level} pointerEvents="none">
+      <g transform={`translate(${x} ${y})`} mask={`url(#${mask})`}>
+        <rect width={w} height={h} style={{ fill: led.color }} />
+      </g>
+    </g>
   );
 }
 
-/** A shallow recess in a module's top: darker, shadowed along its upper edge, lit along the lower. */
-function Recess({ ctx, x, y, w, h, rx, fill = "#0c0c0f" }: { ctx: Ctx; x: number; y: number; w: number; h: number; rx: number; fill?: string }) {
-  return (
-    <>
-      <rect x={x} y={y} width={w} height={h} rx={rx} fill={fill} />
-      <rect x={x + 0.5} y={y + 0.5} width={w - 1} height={h - 1} rx={rx - 0.5} fill="none" stroke={`url(#${ctx.id("recess")})`} strokeWidth="1.2" />
-    </>
-  );
-}
-
-// the picture fills the clear cap almost to its edge
-const KP = 0.8;
+// the picture fills the clear cap to its glass edge
+const KP = 1;
+const KPH = 1.75;
+/** What is under a key's screen, and the four corners outside its rounded window in that colour, laid over the picture. A `clip-path`
+ * did the same, and the graphics card compiled it for half a second at the first Look after an install (2026-12-24: 610 ms, 195
+ * without). The dial needs neither: its case covers all but the round screen. */
+const BEHIND = "#050506";
+const CORNERS = (() => {
+  // one unit past the window's edges, so nothing of the picture's own soft edge is left there
+  const [l, t, r, b, q] = [KP, KPH, KW - KP, KH - KPH, 8];
+  const at = (x: number, y: number, sx: number, sy: number) =>
+    `M${x - sx} ${y - sy}H${x + sx * q}V${y}A${q} ${q} 0 0 ${sx === sy ? 0 : 1} ${x} ${y + sy * q}H${x - sx}z`;
+  return at(l, t, 1, 1) + at(r, t, -1, 1) + at(r, b, -1, -1) + at(l, b, 1, -1);
+})();
 
 /** `mirror.src` is the `#id` of the panel picture, held once in the keys' defs. */
 /** A GIF on a key plays in the window itself, as in Stream Deck's window, not as a stream of the
@@ -384,20 +373,21 @@ const playsItself = (look?: Look) => GIFS_IN_WINDOW && !!look?.image && /\.gif$/
 function KeyFace({ ctx, i, look, mirror }: { ctx: Ctx; i: number; look?: Look; mirror?: { src: string; rect: [number, number, number, number]; saver?: boolean; frame?: string } | null }) {
   const own = playsItself(look) && !mirror?.saver;
   const svg = usePreview("key", own && look ? { ...look, image: `${look.image}#anim` } : look);
-  const [pw, ph] = [KW - 2 * KP, KH - 2 * KP];
+  const [pw, ph] = [KW - 2 * KP, KH - 2 * KPH];
   if (mirror && !own) {
     // this key's window cut out of the picture the hardware got (live values, covers, clocks);
     // the whole picture is there, only cut by the clip, so it takes no clicks: the key's own cap
     // does (its box spans the whole panel; a key drag looks up the key under the pointer)
     const [rx, ry, rw, rh] = mirror.rect;
     return (
-      <g clipPath={`url(#${ctx.id("kclip")})`} pointerEvents="none">
-        <svg x={KP} y={KP} width={pw} height={ph} viewBox={`${rx} ${ry} ${rw} ${rh}`} preserveAspectRatio="none">
+      <g pointerEvents="none">
+        <svg x={KP} y={KPH} width={pw} height={ph} viewBox={`${rx} ${ry} ${rw} ${rh}`} preserveAspectRatio="none">
           {/* a new <use> for each frame: WebKit (the macOS window) does not repaint a <use> whose
               image changed its address, the old action stayed on the key until another profile
               and back (issue #9, 2026-10-23) */}
           <use key={WEBKIT_WINDOW ? mirror.frame : undefined} href={mirror.src} />
         </svg>
+        <path d={CORNERS} fill={BEHIND} />
       </g>
     );
   }
@@ -409,11 +399,12 @@ function KeyFace({ ctx, i, look, mirror }: { ctx: Ctx; i: number; look?: Look; m
     const side = Math.min(pw, ph);
     const bg = look?.style === "outline" ? "#0c0b10" : look?.bg ?? "#1f1d26";
     return (
-      <g clipPath={`url(#${ctx.id("kclip")})`}>
-        <rect x={KP} y={KP} width={pw} height={ph} fill={bg} />
+      <g>
+        <rect x={KP} y={KPH} width={pw} height={ph} fill={bg} />
         <g transform={`rotate(${ctx.upright} ${KW / 2} ${KH / 2})`}>
           <Screen svg={svg} prefix={`${ctx.id("k")}${i}-`} x={(KW - side) / 2} y={(KH - side) / 2} w={side} h={side} />
         </g>
+        <path d={CORNERS} fill={BEHIND} />
       </g>
     );
   }
@@ -433,9 +424,15 @@ function Keys({ ctx }: { ctx: Ctx }) {
   // what the hardware shows right now, while this profile and page are on the deck
   const frame = useKeysFrame(profile?.id, page, m.id);
   const shown = useSaverShown();
+  const at = (i: number): [number, number] => [KX0 + (i % 5) * (KW + KGX), KY0 + Math.floor(i / 5) * (KH + KGY)];
+  // a second keys module shows Key 16-30 (owner, 2026-11-02)
+  const first = m.first ?? 0;
+  const lookAt = (i: number) => {
+    const cid = controlId("keys", first + i, page ?? null);
+    return ctx.liveLooks[cid] ?? profile?.controls[cid]?.look;
+  };
   return (
     <>
-      <ModuleBody ctx={ctx} w={400} h={300} />
       {/* the panel picture the hardware got, once: each key shows its window of it (fifteen
           copies of each frame made WebKit decode and repaint it fifteen times) */}
       {frame && (
@@ -443,33 +440,18 @@ function Keys({ ctx }: { ctx: Ctx }) {
           <image id={id("kpanel")} href={frame.src} x="0" y="0" width="480" height="272" />
         </defs>
       )}
-      {/* the slightly recessed top panel that holds the keys and the plate */}
-      <Recess ctx={ctx} x={KX0 - PANEL_M} y={PANEL_Y} w={GRID_W + 2 * PANEL_M} h={PANEL_H} rx={8} fill="#0c0c0e" />
-      {/* matte black, only a faint flat sheen */}
-      <rect x={KX0 - PANEL_M + 1} y={PANEL_Y + 1} width={GRID_W + 2 * PANEL_M - 2} height={PANEL_H - 2} rx="7" fill={`url(#${id("matte")})`} pointerEvents="none" />
-      {/* the blank plate right under the keys, sunk a little deeper */}
-      <rect x={KX0} y={PLATE_Y} width={GRID_W} height={PLATE_H} rx="3" fill="#0e0e11" stroke="#000" strokeOpacity=".85" />
-      <rect x={KX0 + 1} y={PLATE_Y + PLATE_H - 5} width={GRID_W - 2} height="4" rx="2" fill="#fff" opacity=".035" />
-      {range(15).map((i) => {
-        const x = KX0 + (i % 5) * (KW + KGX);
-        const y = KY0 + Math.floor(i / 5) * (KH + KGY);
-        // a second keys module shows Key 16-30 (owner, 2026-11-02)
-        const n = (m.first ?? 0) + i;
-        const cid = controlId("keys", n, page ?? null);
-        const look = ctx.liveLooks[cid] ?? profile?.controls[cid]?.look;
-        const pressed = live.pressedKeys[controlKey(m.id, n)];
-        return (
-          <Ctl key={i} ctx={ctx} index={n} kind="keys" label={nameOf("keys", n, look)} badge={[x + KW - 3, y + 3]} ring={(cls) => <rect className={cls} x={x - 4} y={y - 4} width={KW + 8} height={KH + 8} rx="13" />}>
-            <g transform={`translate(${x} ${y + (pressed ? 1.2 : 0)})`}>
-              {/* a small glass cube: its shadow, then its dark sides showing below and to the right */}
-              {!pressed && <rect x="0.5" y="3.5" width={KW + 2} height={KH + 2} rx="9" fill="#000" opacity=".55" filter={`url(#${id("soft")})`} />}
-              {!pressed && <rect x="1.4" y="2.6" width={KW} height={KH} rx="8" fill={`url(#${id("capside")})`} />}
-              <rect width={KW} height={KH} rx="8" fill="#060607" />
-              <rect x={KP} y={KP} width={KW - 2 * KP} height={KH - 2 * KP} rx="7.4" fill="#121216" />
+      {/* the screens first, under the module's glass */}
+      <g pointerEvents="none">
+        {range(15).map((i) => {
+          const n = first + i;
+          const [x, y] = at(i);
+          return (
+            <g key={i} className={ctx.keyDrag === controlKey(m.id, n) ? "dk-face is-lifted" : "dk-face"} transform={`translate(${x} ${y})`}>
+              <rect width={KW} height={KH} rx="12" fill={BEHIND} />
               {arranging ? (
                 <>
-                  <rect x={KP} y={KP} width={KW - 2 * KP} height={KH - 2 * KP} rx="9" fill="#2a2733" />
-                  <rect x={KW / 2 - 8} y={KP} width="16" height="5" fill="#c4b5fd" />
+                  <rect x={KP} y={KPH} width={KW - 2 * KP} height={KH - 2 * KPH} fill="#2a2733" />
+                  <rect x={KW / 2 - 8} y={KPH} width="16" height="5" fill="#c4b5fd" />
                   <text className="dk-face-num is-big" x={KW / 2} y={KH / 2 + 9} textAnchor="middle" transform={`rotate(${ctx.upright} ${KW / 2} ${KH / 2})`}>
                     {n + 1}
                   </text>
@@ -478,7 +460,7 @@ function Keys({ ctx }: { ctx: Ctx }) {
                 <KeyFace
                   ctx={ctx}
                   i={n}
-                  look={look}
+                  look={lookAt(i)}
                   mirror={
                     // while the deck shows its screensaver, the window shows what the keys do
                     // (owner's pick 1a, 2026-10-18), not the screensaver's frames; a preview he
@@ -487,14 +469,18 @@ function Keys({ ctx }: { ctx: Ctx }) {
                   }
                 />
               )}
-              {/* glossy glass top: a thin bright rim, a sheen over the upper part, a hard highlight on the top edge */}
-              <rect width={KW} height={KH} rx="8" fill={`url(#${id("vign")})`} pointerEvents="none" />
-              <rect width={KW} height={KH} rx="8" fill={`url(#${id("dome")})`} pointerEvents="none" />
-              <rect x=".5" y=".5" width={KW - 1} height={KH - 1} rx="7.5" fill="none" stroke="#fff" strokeOpacity=".28" />
-              <path d={`M7 1.1H${KW - 7}`} fill="none" stroke="#fff" strokeOpacity=".8" strokeWidth="1.1" strokeLinecap="round" />
-              <path d={`M1.1 7V${KH * 0.45}`} fill="none" stroke="#fff" strokeOpacity=".35" strokeWidth=".8" strokeLinecap="round" />
-              {pressed && <rect className="dk-pressed" width={KW} height={KH} rx="8" />}
             </g>
+          );
+        })}
+      </g>
+      <Body ctx={ctx} kind="keys" w={400} h={300} />
+      {range(15).map((i) => {
+        const n = first + i;
+        const [x, y] = at(i);
+        return (
+          <Ctl key={i} ctx={ctx} index={n} kind="keys" label={nameOf("keys", n, lookAt(i))} badge={[x + KW - 3, y + 3]} ring={(cls) => <rect className={cls} x={x - 4} y={y - 4} width={KW + 8} height={KH + 8} rx="14" />}>
+            <rect x={x} y={y} width={KW} height={KH} rx="10" fill="transparent" />
+            {live.pressedKeys[controlKey(m.id, n)] && <rect className="dk-pressed" x={x} y={y} width={KW} height={KH} rx="10" />}
           </Ctl>
         );
       })}
@@ -502,42 +488,22 @@ function Keys({ ctx }: { ctx: Ctx }) {
   );
 }
 
-/** A knob: a tall knurled cylinder with a brushed-metal top, its LED glowing as a ring at the base. */
+/** What moves on a knob: its light, its mark, a press. */
 function Knob({ ctx, x, y, led, angle, pressed, number }: { ctx: Ctx; x: number; y: number; led: Lit | null; angle: number; pressed: boolean; number?: number }) {
-  const { id } = ctx;
-  const color = led?.color;
   return (
     <>
-      {/* the well and the LED ring at the base */}
-      <circle cx={x} cy={y} r="33" fill="#08080a" />
-      <circle cx={x} cy={y} r="29.5" fill="none" stroke="#1c1c21" strokeWidth="2.2" />
-      {color && (
-        <g className={`dk-fx-${led.effect}`}>
-          <circle cx={x} cy={y} r="42" style={{ fill: color }} opacity=".18" filter={`url(#${id("halo")})`} />
-          <circle cx={x} cy={y} r="29.5" fill="none" style={{ stroke: color }} strokeWidth="5" opacity=".8" filter={`url(#${id("soft")})`} />
-          <circle cx={x} cy={y} r="29.5" fill="none" style={{ stroke: color }} strokeWidth="2.2" />
-          <circle cx={x} cy={y} r="29.5" fill="none" stroke="#fff" strokeOpacity=".5" strokeWidth=".6" />
-        </g>
+      <circle cx={x} cy={y} r="33" fill="transparent" />
+      {led && <Glow mask={ctx.id("knobled")} led={led} x={x - 50} y={y - 50} w={100} h={100} />}
+      {/* the ring's brightest line: an LED behind its diffuser, not a flat band of colour */}
+      {led && <circle cx={x} cy={y} r="26.2" fill="none" stroke="#fff" strokeOpacity=".42" strokeWidth="2" filter={`url(#${ctx.id("led")})`} pointerEvents="none" />}
+      {number ? (
+        <text className="dk-face-num is-big" x={x} y={y + 7} textAnchor="middle" transform={`rotate(${ctx.upright} ${x} ${y})`}>
+          {number}
+        </text>
+      ) : (
+        <line x1={x} y1={y - 9} x2={x} y2={y - 16} stroke="#fff" strokeOpacity=".9" strokeWidth="1.8" strokeLinecap="round" transform={`rotate(${angle} ${x} ${y})`} />
       )}
-      <circle cx={x} cy={y + 2.5} r="26" fill="#000" opacity=".7" filter={`url(#${id("soft")})`} />
-      <g transform={pressed ? `translate(${x} ${y}) scale(.96) translate(${-x} ${-y})` : undefined}>
-        {/* knurled side, seen around the top */}
-        <circle cx={x} cy={y} r="26" fill={`url(#${id("knurl")})`} />
-        <circle cx={x} cy={y} r="25" fill="none" stroke="#000" strokeOpacity=".55" strokeWidth="2.2" strokeDasharray="1 1.2" transform={`rotate(${angle} ${x} ${y})`} />
-        {/* brushed top */}
-        <circle cx={x} cy={y} r="21" fill={`url(#${id("cap")})`} stroke="#fff" strokeOpacity=".14" />
-        {[16, 11, 6].map((r) => (
-          <circle key={r} cx={x} cy={y} r={r} fill="none" stroke="#fff" strokeOpacity=".05" />
-        ))}
-        <path d={arcPath(x, y, 18.5, 200, 255)} fill="none" stroke="#fff" strokeOpacity=".32" strokeWidth="1.4" strokeLinecap="round" />
-        {number ? (
-          <text className="dk-face-num is-big" x={x} y={y + 7} textAnchor="middle" transform={`rotate(${ctx.upright} ${x} ${y})`}>
-            {number}
-          </text>
-        ) : (
-          <line x1={x} y1={y - 11} x2={x} y2={y - 18} stroke="#fff" strokeOpacity=".85" strokeWidth="2" strokeLinecap="round" transform={`rotate(${angle} ${x} ${y})`} />
-        )}
-      </g>
+      {pressed && <circle className="dk-pressed" cx={x} cy={y} r="20" />}
     </>
   );
 }
@@ -545,9 +511,9 @@ function Knob({ ctx, x, y, led, angle, pressed, number }: { ctx: Ctx; x: number;
 // physical order in the module's own frame: knob 2 top left, knob 1 top right, knob 3 below
 // (confirmed with the identify colors on 2026-10-09)
 const KNOB_AT: [number, number][] = [
-  [146, 60],
-  [54, 60],
-  [100, 142],
+  [147.5, 63.4],
+  [52.5, 63.4],
+  [100, 137.2],
 ];
 
 function Knobs({ ctx }: { ctx: Ctx }) {
@@ -555,24 +521,17 @@ function Knobs({ ctx }: { ctx: Ctx }) {
   // a second knobs module: its own controls, numbered on from the first's (knobs.3 ..)
   const first = m.first ?? 0;
   const colors = ledColors(profile, "knobs", !!arranging, leds?.[m.id], first);
-  // the Y-shaped ridge between the three wells, from the middle of the triangle
-  const [cx, cy] = [100, 92];
-  const ridge = `M${cx} ${cy}V16M${cx} ${cy}L22 178M${cx} ${cy}L178 178`;
   return (
     <>
-      <ModuleBody ctx={ctx} w={200} h={200} />
-      <Recess ctx={ctx} x={14} y={14} w={172} h={172} rx={10} />
-      <path d={ridge} stroke="#000" strokeOpacity=".8" strokeWidth="3.5" strokeLinecap="round" />
-      <path d={ridge} stroke="#fff" strokeOpacity=".07" strokeWidth="1.2" strokeLinecap="round" transform="translate(-1 -1)" />
+      <Body ctx={ctx} kind="knobs" w={200} h={200} />
       {[1, 0, 2].map((i) => {
         const [x, y] = KNOB_AT[i];
         const n = first + i;
         const k = controlKey(m.id, n);
         const look = profile?.controls[controlId("knobs", n)]?.look;
         return (
-          <Ctl key={i} ctx={ctx} index={n} kind="knobs" label={nameOf("knobs", n, look)} badge={[x + 26, y - 26]} ring={(cls) => <circle className={cls} cx={x} cy={y} r="38" />}>
+          <Ctl key={i} ctx={ctx} index={n} kind="knobs" label={nameOf("knobs", n, look)} badge={[x + 26, y - 26]} ring={(cls) => <circle className={cls} cx={x} cy={y} r="33.5" />} over={<CtlLabel ctx={ctx} x={x} y={y} down={38} text={caption(profile?.controls[controlId("knobs", n)])} color={colors[i]?.effect === "hub" ? null : colors[i]?.color} />}>
             <Knob ctx={ctx} x={x} y={y} led={colors[i]} angle={(live.counters[k] ?? 0) * 12} pressed={!!live.pressedKeys[k]} number={arranging ? n + 1 : undefined} />
-            <CtlLabel ctx={ctx} x={x} y={y} down={41} text={caption(profile?.controls[controlId("knobs", n)])} color={colors[i]?.effect === "hub" ? null : colors[i]?.color} />
           </Ctl>
         );
       })}
@@ -580,10 +539,8 @@ function Knobs({ ctx }: { ctx: Ctx }) {
   );
 }
 
-// the dial: a big knurled cylinder on a raised square pad; its top is the round screen in a thin bezel
+/** The dial's round screen. */
 const DIAL_SCREEN = 50;
-/** The top of the turning cylinder: a thick glossy bezel around the screen. */
-const DIAL_TOP = 76;
 
 function Dial({ ctx }: { ctx: Ctx }) {
   const { m, live, profile, arranging, id } = ctx;
@@ -602,23 +559,9 @@ function Dial({ ctx }: { ctx: Ctx }) {
   const r = DIAL_SCREEN;
   return (
     <>
-      <ModuleBody ctx={ctx} w={200} h={200} />
-      {/* raised square pad */}
-      <rect x="16" y="16" width="168" height="168" rx="22" fill={`url(#${id("bevel")})`} />
-      <rect x="16.5" y="16.5" width="167" height="167" rx="21.5" fill="none" stroke="#fff" strokeOpacity=".12" />
-      <rect x="20" y="20" width="160" height="160" rx="19" fill={`url(#${id("mod")})`} />
-      <Ctl ctx={ctx} index={index} kind="dial" label={nameOf("dial", index, look)} badge={[cx + 62, cy - 62]} ring={(cls) => <circle className={cls} cx={cx} cy={cy} r="88" />}>
-        <circle cx={cx} cy={cy + 3} r="84" fill="#000" opacity=".65" filter={`url(#${id("soft")})`} />
-        {/* knurled side of the turning cylinder */}
-        <circle cx={cx} cy={cy} r="83" fill={`url(#${id("knurl")})`} />
-        <circle cx={cx} cy={cy} r="81.6" fill="none" stroke="#000" strokeOpacity=".55" strokeWidth="2.6" strokeDasharray="1 1.3" transform={`rotate(${turns * 6} ${cx} ${cy})`} />
-        <circle cx={cx} cy={cy} r="82.6" fill="none" stroke="#fff" strokeOpacity=".16" />
-        <rect x={cx - 1.2} y={cy - 83} width="2.4" height="6" rx="1.2" fill="#fff" opacity=".55" transform={`rotate(${turns * 12} ${cx} ${cy})`} />
-        {/* the thick glossy bezel on top, the screen sunk in its middle */}
-        <circle cx={cx} cy={cy} r={DIAL_TOP} fill={`url(#${id("bezel")})`} stroke="#000" strokeOpacity=".8" />
-        <path d={arcPath(cx, cy, DIAL_TOP - 4, 200, 300)} fill="none" stroke="#fff" strokeOpacity=".28" strokeWidth="2" strokeLinecap="round" />
-        <circle cx={cx} cy={cy} r={r + 2.5} fill="#000" stroke="#fff" strokeOpacity=".08" />
-        <circle cx={cx} cy={cy} r={r} fill={`url(#${id("scr")})`} />
+      {/* the screen, then the dial over it: the glass, the ridged grip, the case */}
+      <g pointerEvents="none">
+        <circle cx={cx} cy={cy} r={r + 1} fill={`url(#${id("scr")})`} />
         {arranging ? (
           <g>
             <path d={`M${cx} ${cy - 34}l18 24h-11v24h-14v-24h-11z`} fill="#c4b5fd" />
@@ -627,19 +570,22 @@ function Dial({ ctx }: { ctx: Ctx }) {
             </text>
           </g>
         ) : frame ? (
-          <image href={frame} x={cx - r} y={cy - r} width={2 * r} height={2 * r} clipPath={`url(#${id("dclip")})`} />
+          <image href={frame} x={cx - r} y={cy - r} width={2 * r} height={2 * r} />
         ) : preview ? (
           <g transform={`rotate(${ctx.upright} ${cx} ${cy})`}>
-            <Screen svg={preview} prefix={`${id("d")}-`} x={cx - r} y={cy - r} w={2 * r} h={2 * r} clip={`url(#${id("dclip")})`} />
+            <Screen svg={preview} prefix={`${id("d")}-`} x={cx - r} y={cy - r} w={2 * r} h={2 * r} />
           </g>
         ) : (
           <text className="dk-face-text" x={cx} y={cy + 4} textAnchor="middle" transform={`rotate(${ctx.upright} ${cx} ${cy})`}>
             {t("deck.dial")}
           </text>
         )}
-        {/* glass over the screen */}
-        <circle cx={cx} cy={cy} r={r} fill={`url(#${id("dome")})`} pointerEvents="none" />
-        <path d={arcPath(cx, cy, r - 3, 205, 290)} fill="none" stroke="#fff" strokeOpacity=".22" strokeWidth="1.4" strokeLinecap="round" pointerEvents="none" />
+      </g>
+      <Body ctx={ctx} kind="dial" w={200} h={200} />
+      <Ctl ctx={ctx} index={index} kind="dial" label={nameOf("dial", index, look)} badge={[cx + 62, cy - 62]} ring={(cls) => <circle className={cls} cx={cx} cy={cy} r="85.5" />}>
+        <circle cx={cx} cy={cy} r="82" fill="transparent" />
+        {/* the mark on the grip, so a turn is seen */}
+        <rect x={cx - 1.2} y={cy - 82} width="2.4" height="5" rx="1.2" fill="#fff" opacity=".75" transform={`rotate(${turns * 12} ${cx} ${cy})`} />
         {pressed && <circle className="dk-pressed" cx={cx} cy={cy} r={r} />}
       </Ctl>
     </>
@@ -648,40 +594,31 @@ function Dial({ ctx }: { ctx: Ctx }) {
 
 /** A long pill with a recessed trough: two ribbed cylinders with end caps, a ribbed coupling between them. */
 function Rollers({ ctx }: { ctx: Ctx }) {
-  const { m, live, profile, id } = ctx;
-  const capW = 12;
+  const { m, live, profile } = ctx;
   return (
     <>
-      <ModuleBody ctx={ctx} w={400} h={100} />
-      <Recess ctx={ctx} x={18} y={22} w={364} h={56} rx={14} />
-      {/* end caps */}
-      {[24, 376 - capW].map((x) => (
-        <rect key={x} x={x} y="28" width={capW} height="44" rx="5" fill={`url(#${id("cyl")})`} stroke="#000" strokeOpacity=".6" />
-      ))}
-      {/* the ribbed coupling in the middle */}
-      <rect x="191" y="27" width="18" height="46" rx="5" fill={`url(#${id("cyl")})`} stroke="#000" strokeOpacity=".7" />
-      <path d="M195.5 28V72M200 28V72M204.5 28V72" stroke="#000" strokeOpacity=".7" strokeWidth="1.3" />
+      <Body ctx={ctx} kind="rollers" w={400} h={100} />
       {range(2).map((i) => {
         // a second rollers module: rollers.2, rollers.3
         const n = (m.first ?? 0) + i;
-        const [x0, x1] = i === 0 ? [24 + capW + 2, 189] : [211, 376 - capW - 2];
+        const [x0, x1] = i === 0 ? [45, 183] : [217, 355];
         const k = controlKey(m.id, n);
         // a notch moves the ribs a fifth of their spacing, so the direction is visible; the sign
         // follows how the owner sees his rollers turn
         const phase = ((((live.counters[k] ?? 0) * 0.2) % 1) + 1) % 1;
         const ribs = range(14)
-          .map((n) => r2(50 + 20 * Math.sin(-Math.PI / 2 + ((n + phase) * Math.PI) / 14)))
-          .filter((y) => y > 30.5 && y < 69.5)
+          .map((n) => r2(50 + 18 * Math.sin(-Math.PI / 2 + ((n + phase) * Math.PI) / 14)))
+          .filter((y) => y > 32.5 && y < 67.5)
           .map((y) => `M${x0 + 1} ${y}H${x1 - 1}`)
           .join("");
         const pulse = live.pulses[k] ?? 0;
         const look = profile?.controls[controlId("rollers", n)]?.look;
         return (
-          <Ctl key={i} ctx={ctx} index={n} kind="rollers" label={nameOf("rollers", n, look)} badge={[x1 - 2, 28]} ring={(cls) => <rect className={cls} x={x0 - 5} y="23" width={x1 - x0 + 10} height="54" rx="12" />}>
-            <rect x={x0} y="30" width={x1 - x0} height="40" rx="4" fill={`url(#${id("cyl")})`} />
-            <path d={ribs} stroke="#000" strokeOpacity=".65" strokeWidth="1.2" />
-            <path d={ribs} stroke="#fff" strokeOpacity=".07" strokeWidth=".6" transform="translate(0 1)" />
-            {pulse > 0 && <rect key={pulse} className="dk-flash" x={x0} y="30" width={x1 - x0} height="40" rx="4" />}
+          <Ctl key={i} ctx={ctx} index={n} kind="rollers" label={nameOf("rollers", n, look)} badge={[x1 - 2, 28]} ring={(cls) => <rect className={cls} x={x0 - 5} y="26" width={x1 - x0 + 10} height="48" rx="10" />}>
+            <rect x={x0} y="29" width={x1 - x0} height="42" rx="3" fill="transparent" />
+            {/* the ribs that move with a turn, faint over the still ones */}
+            {(live.counters[k] ?? 0) !== 0 && <path d={ribs} stroke="#fff" strokeOpacity=".1" strokeWidth=".9" />}
+            {pulse > 0 && <rect key={pulse} className="dk-flash" x={x0} y="31" width={x1 - x0} height="38" rx="3" />}
             <CtlLabel ctx={ctx} x={(x0 + x1) / 2} y={50} down={0} text={caption(profile?.controls[controlId("rollers", n)])} />
           </Ctl>
         );
@@ -699,8 +636,7 @@ function Faders({ ctx }: { ctx: Ctx }) {
   const [top, bottom] = [42, 162];
   return (
     <>
-      <ModuleBody ctx={ctx} w={400} h={200} />
-      <Recess ctx={ctx} x={16} y={16} w={368} h={168} rx={10} />
+      <Body ctx={ctx} kind="faders" w={400} h={200} />
       {range(5).map((i) => {
         const n = first + i;
         const cx = 56 + i * 72;
@@ -714,35 +650,21 @@ function Faders({ ctx }: { ctx: Ctx }) {
         return (
           <Ctl key={i} ctx={ctx} index={n} kind="faders" label={nameOf("faders", n, look)} badge={[cx + 20, 26]} ring={(cls) => <rect className={cls} x={cx - 28} y="20" width="56" height="160" rx="12" />}>
             <rect x={cx - 28} y="20" width="56" height="160" fill="transparent" />
-            {/* the slot, and the LED lit inside it below the cap */}
-            <rect x={cx - 3.5} y={top - 12} width="7" height={bottom - top + 24} rx="3.5" fill="#030304" stroke="#fff" strokeOpacity=".06" />
-            {color && (
-              <g className={`dk-fx-${colors[i]?.effect}`}>
-                {/* the glow as a gradient, not a blur filter: a cap moving 25 times a second re-ran
-                    the blur each time and the window lagged behind the fader (WebKit, 2026-10-15) */}
-                <defs>
-                  <linearGradient id={id(`fglow${i}`)} x1="0" x2="1" y1="0" y2="0">
-                    <stop offset="0" style={{ stopColor: color }} stopOpacity="0" />
-                    <stop offset=".5" style={{ stopColor: color }} stopOpacity=".7" />
-                    <stop offset="1" style={{ stopColor: color }} stopOpacity="0" />
-                  </linearGradient>
-                </defs>
-                <rect x={cx - 6} y={ty + 6} width="12" height={Math.max(0, bottom + 12 - ty - 6)} rx="6" fill={`url(#${id(`fglow${i}`)})`} opacity={0.6 * level} />
-                <rect x={cx - 1.2} y={ty + 8} width="2.4" height={Math.max(0, bottom + 10 - ty - 8)} rx="1.2" style={{ fill: color }} opacity={level} />
-              </g>
+            {/* the LED lit in the slot below the cap */}
+            {colors[i] && (
+              <>
+                <clipPath id={id(`fcut${i}`)}>
+                  <rect x={cx - 30} y={ty} width="60" height={Math.max(0, 200 - ty)} />
+                </clipPath>
+                <g clipPath={`url(#${id(`fcut${i}`)})`}>
+                  <Glow mask={id("faderled")} led={colors[i]!} x={cx - 30} y={0} w={60} h={200} level={level} />
+                </g>
+              </>
             )}
-            <g opacity={value === undefined && !arranging ? 0.9 : 1}>
-              {/* the cap's soft shadow from stacked rounded rects (no blur filter, see the glow) */}
-              <rect x={cx - 24} y={ty - 13} width="48" height="31" rx="12" fill="#000" opacity=".15" />
-              <rect x={cx - 22.5} y={ty - 12} width="45" height="28.5" rx="10.5" fill="#000" opacity=".25" />
-              <rect x={cx - 21} y={ty - 11} width="42" height="26" rx="9" fill="#000" opacity=".35" />
-              {/* the cap: rounded back, a ribbed front face toward the user */}
-              <rect x={cx - 20} y={ty - 13} width="40" height="25" rx="8" fill={`url(#${id("thumb")})`} stroke="#fff" strokeOpacity=".14" />
-              <g clipPath={`url(#${id("fclip")})`} transform={`translate(${cx - 20} ${ty - 13})`}>
-                <path d="M-4 25L6 11M2 25L12 11M8 25L18 11M14 25L24 11M20 25L30 11M26 25L36 11M32 25L42 11M38 25L48 11" stroke="#000" strokeOpacity=".6" strokeWidth="1.3" />
-              </g>
-              <path d={`M${cx - 14} ${ty - 11.5}h28`} stroke="#fff" strokeOpacity=".25" strokeWidth=".8" strokeLinecap="round" />
-            </g>
+            {/* the cap's soft shadow from stacked rounded rects (no blur filter: a cap moving 25 times a second re-ran it) */}
+            <rect x={cx - 24} y={ty - 13} width="48" height="31" rx="12" fill="#000" opacity=".18" />
+            <rect x={cx - 21.5} y={ty - 11} width="43" height="26.5" rx="9.5" fill="#000" opacity=".3" />
+            <Body ctx={ctx} kind="fadercap" x={cx - 25} y={ty - 18.5} w={50} h={36} />
             <CtlLabel ctx={ctx} x={cx} y={bottom + 14} down={0} text={caption(profile?.controls[controlId("faders", n)])} color={color} outward />
           </Ctl>
         );
@@ -766,14 +688,14 @@ function Defs({ id, edge }: { id: (n: string) => string; edge: string | undefine
       <filter id={id("blur")} x="-25%" y="-25%" width="150%" height="150%">
         <feGaussianBlur stdDeviation="19" />
       </filter>
+      <filter id={id("led")} x="-20%" y="-20%" width="140%" height="140%">
+        <feGaussianBlur stdDeviation="0.9" />
+      </filter>
       <filter id={id("soft")} x="-50%" y="-50%" width="200%" height="200%">
         <feGaussianBlur stdDeviation="3" />
       </filter>
-      <filter id={id("halo")} x="-50%" y="-50%" width="200%" height="200%">
-        <feGaussianBlur stdDeviation="7" />
-      </filter>
       <filter id={id("sh")} x="-20%" y="-20%" width="140%" height="160%">
-        <feDropShadow dx="0" dy="22" stdDeviation="22" floodColor="#000" floodOpacity=".8" />
+        <feDropShadow dx="0" dy="22" stdDeviation="22" floodColor="#000" style={{ floodOpacity: "var(--dk-shade, 0.8)" }} />
       </filter>
       <filter id={id("noise")} x="0" y="0" width="100%" height="100%">
         <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch" />
@@ -784,103 +706,9 @@ function Defs({ id, edge }: { id: (n: string) => string; edge: string | undefine
         <stop offset="0" stopColor="#25242c" />
         <stop offset="1" stopColor="#121116" />
       </linearGradient>
-      <linearGradient id={id("mod")} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stopColor="#1b1b20" />
-        <stop offset="1" stopColor="#111115" />
-      </linearGradient>
-      <linearGradient id={id("bevel")} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stopColor="#34343c" />
-        <stop offset=".35" stopColor="#16161a" />
-        <stop offset="1" stopColor="#060607" />
-      </linearGradient>
-      <linearGradient id={id("gloss")} x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor="#fff" stopOpacity=".1" />
-        <stop offset=".35" stopColor="#fff" stopOpacity=".02" />
-        <stop offset=".36" stopColor="#fff" stopOpacity="0" />
-      </linearGradient>
-      <radialGradient id={id("dome")} cx=".42" cy=".18" r=".75">
-        <stop offset="0" stopColor="#fff" stopOpacity=".2" />
-        <stop offset=".45" stopColor="#fff" stopOpacity=".04" />
-        <stop offset="1" stopColor="#fff" stopOpacity="0" />
-      </radialGradient>
-      <radialGradient id={id("vign")} cx=".5" cy=".5" r=".72">
-        <stop offset=".62" stopColor="#000" stopOpacity="0" />
-        <stop offset="1" stopColor="#000" stopOpacity=".55" />
-      </radialGradient>
-      <linearGradient id={id("knurl")} x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor="#5a5a63" />
-        <stop offset=".3" stopColor="#1e1e23" />
-        <stop offset=".55" stopColor="#3c3c44" />
-        <stop offset="1" stopColor="#0c0c0e" />
-      </linearGradient>
-      <linearGradient id={id("accent")} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stopColor="#c9c9d2" stopOpacity=".2" />
-        <stop offset=".5" stopColor="#d6d6de" stopOpacity=".75" />
-        <stop offset="1" stopColor="#c9c9d2" stopOpacity=".2" />
-      </linearGradient>
-      <linearGradient id={id("recess")} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stopColor="#000" stopOpacity=".9" />
-        <stop offset=".5" stopColor="#000" stopOpacity=".3" />
-        <stop offset="1" stopColor="#fff" stopOpacity=".09" />
-      </linearGradient>
-      <clipPath id={id("fclip")}>
-        <rect width="40" height="25" rx="8" />
-      </clipPath>
-      <radialGradient id={id("bezel")} cx=".4" cy=".3" r=".8">
-        <stop offset="0" stopColor="#2a2a30" />
-        <stop offset=".55" stopColor="#0d0d10" />
-        <stop offset="1" stopColor="#050506" />
-      </radialGradient>
-      <radialGradient id={id("kbase")} cx=".45" cy=".35" r=".7">
-        <stop offset="0" stopColor="#2c2c33" />
-        <stop offset="1" stopColor="#141417" />
-      </radialGradient>
-      <linearGradient id={id("hl")} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stopColor="#fff" stopOpacity=".16" />
-        <stop offset=".3" stopColor="#fff" stopOpacity=".04" />
-        <stop offset="1" stopColor="#fff" stopOpacity=".015" />
-      </linearGradient>
-      <linearGradient id={id("glass")} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stopColor="#fff" stopOpacity=".2" />
-        <stop offset=".44" stopColor="#fff" stopOpacity=".03" />
-        <stop offset=".5" stopColor="#fff" stopOpacity="0" />
-        <stop offset="1" stopColor="#000" stopOpacity=".3" />
-      </linearGradient>
-      <linearGradient id={id("cyl")} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stopColor="#040405" />
-        <stop offset=".2" stopColor="#2c2b33" />
-        <stop offset=".4" stopColor="#72717d" />
-        <stop offset=".56" stopColor="#3b3a43" />
-        <stop offset="1" stopColor="#040405" />
-      </linearGradient>
-      <linearGradient id={id("rend")} x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0" stopColor="#000" stopOpacity=".75" />
-        <stop offset=".14" stopColor="#000" stopOpacity="0" />
-        <stop offset=".86" stopColor="#000" stopOpacity="0" />
-        <stop offset="1" stopColor="#000" stopOpacity=".75" />
-      </linearGradient>
-      <linearGradient id={id("thumb")} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stopColor="#4a4954" />
-        <stop offset=".5" stopColor="#24232b" />
-        <stop offset="1" stopColor="#15141a" />
-      </linearGradient>
       <linearGradient id={id("sheen")} x1="0" y1="0" x2="1" y2="1">
         <stop offset="0" stopColor="#fff" stopOpacity=".09" />
         <stop offset=".45" stopColor="#fff" stopOpacity="0" />
-      </linearGradient>
-      <radialGradient id={id("knob")} cx=".38" cy=".3" r=".8">
-        <stop offset="0" stopColor="#55545f" />
-        <stop offset=".55" stopColor="#26252d" />
-        <stop offset="1" stopColor="#0f0f13" />
-      </radialGradient>
-      <radialGradient id={id("cap")} cx=".42" cy=".36" r=".72">
-        <stop offset="0" stopColor="#34333c" />
-        <stop offset="1" stopColor="#17161c" />
-      </radialGradient>
-      <linearGradient id={id("metal")} x1="0" y1="0" x2="1" y2="1">
-        {["#9a99a3", "#3a3941", "#c9c8d1", "#2c2b32", "#7d7c86"].map((c, i) => (
-          <stop key={c} offset={i / 4} stopColor={c} />
-        ))}
       </linearGradient>
       <radialGradient id={id("scr")} cx=".5" cy=".4" r=".62">
         <stop offset="0" stopColor="#1a1524" />
@@ -897,20 +725,12 @@ function Defs({ id, edge }: { id: (n: string) => string; edge: string | undefine
           <feFuncA type="linear" slope=".8" />
         </feComponentTransfer>
       </filter>
-      <clipPath id={id("kclip")}>
-        <rect x={KP} y={KP} width={KW - 2 * KP} height={KH - 2 * KP} rx="7.4" />
-      </clipPath>
-      <linearGradient id={id("matte")} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stopColor="#fff" stopOpacity=".035" />
-        <stop offset="1" stopColor="#fff" stopOpacity="0" />
-      </linearGradient>
-      <linearGradient id={id("capside")} x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor="#1a1a1f" />
-        <stop offset="1" stopColor="#020203" />
-      </linearGradient>
-      <clipPath id={id("dclip")}>
-        <circle cx="100" cy="100" r={DIAL_SCREEN} />
-      </clipPath>
+      <mask id={id("knobled")} maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+        <image href="/device/knobled-light.webp" width="100" height="100" />
+      </mask>
+      <mask id={id("faderled")} maskUnits="userSpaceOnUse" x="0" y="0" width="60" height="200">
+        <image href="/device/faderled-light.webp" width="60" height="200" />
+      </mask>
     </defs>
   );
 }
@@ -926,10 +746,7 @@ interface DeckViewProps extends Props {
    * (owner's pick 5a; 2026-10-16 he tried to click the rim itself). */
   onEdge?: () => void;
   /** Opens the living deck's panel (effects across the keys, key styles). */
-  onLiving?: () => void;
   /** Opens the screensaver's panel. */
-  onSaver?: () => void;
-  onMusic?: () => void;
   /** A click on the drawing away from every control: nothing selected, as in Stream Deck. */
   onDeselect?: () => void;
 }
@@ -994,7 +811,7 @@ ${message}` : message;
 
 export function DeckView(props: DeckViewProps) {
   useLanguage();
-  const { live, saved, onPlace, arranging, profile, selected, onSelect } = props;
+  const { live, saved, onPlace, arranging, profile } = props;
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const id = (n: string) => `dk${uid}-${n}`;
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -1202,98 +1019,9 @@ export function DeckView(props: DeckViewProps) {
           </g>
         </svg>
       </div>
-      {!arranging && <LedStrip live={live} profile={profile} leds={leds} edge={edgeLit} placed={placed} selected={selected} onSelect={onSelect} onEdge={props.onEdge} onLiving={props.onLiving} onSaver={props.onSaver} onMusic={props.onMusic} />}
       {shelf}
     </div>
   );
-}
-
-/** The chips of every knob, fader and the dial under the deck (before labels on the drawing). */
-const SHOW_CONTROL_CHIPS = false;
-
-/** Chips under the deck: the edge light (and, switched off, every knob and fader with its LED and value). */
-function LedStrip({ live, profile, leds, edge, placed, selected, onSelect, onEdge, onLiving, onSaver, onMusic }: { live: LiveState; profile?: Profile | null; leds: LedsShown | null; edge: Lit | null | undefined; placed: Placed[]; selected: ControlRef | null; onSelect: (c: ControlRef) => void; onEdge?: () => void; onLiving?: () => void; onSaver?: () => void; onMusic?: () => void }) {
-  const lights = useLightSettings();
-  const screens = useScreens();
-  const saver = saverOf(profile, screens);
-  const EdgeChip = onEdge ? "button" : "span";
-  const shown = layersOf(profile?.effects).filter((l) => l.on !== false);
-  const fxNames = shown.map((l) => fxName(l.kind));
-  const fx = { tint: shown[0]?.tint ?? (shown[0] ? FX_TINT[shown[0].kind] : undefined) };
-  const chips: ReactNode[] = [
-    <EdgeChip key="edge" data-guide={onEdge ? "edge" : undefined} className={`dk-chip${onEdge ? "" : " is-static"}`} onClick={onEdge} title={onEdge ? t("deck.edgeOpen") : undefined}>
-      <i className={edge ? `dk-fx-${edge.effect}` : undefined} style={{ background: edge === null ? "var(--tx3, #6c6b7b)" : edge?.color ?? `conic-gradient(${RAINBOW.join(",")}, ${RAINBOW[0]})` }} />
-      {t("deck.edge")}
-      <b>{edge === null ? t("deck.off") : profile?.effects?.lights && (!profile.effects.lightsTo || profile.effects.lightsTo.includes("edge")) ? t("deck.fromPreset") : edge && edge.effect !== "hub" ? edge.color.toUpperCase() : t("deck.rainbow")}</b>
-    </EdgeChip>,
-  ];
-  if (onLiving)
-    chips.push(
-      <button key="living" data-guide="living" className="dk-chip" onClick={onLiving} title={t("deck.livingOpen")}>
-        <i style={{ background: fxNames.length ? fx?.tint ?? "#8fd3ff" : "var(--tx3, #6c6b7b)", color: fxNames.length ? fx?.tint ?? "#8fd3ff" : "transparent" }} />
-        {t("effects.title")}
-        {/* a theme by its name, else two layers and how many more: the whole list ran out of the
-            chip (Halloween's seven layers, 2026-10-27) */}
-        <b>{profile?.effects?.theme ? themeTitle(profile.effects.theme) : fxNames.length > 2 ? `${fxNames.slice(0, 2).join(", ")} +${fxNames.length - 2}` : fxNames.length ? fxNames.join(", ") : t("deck.off")}</b>
-      </button>,
-    );
-  if (onSaver) {
-    const tint = SAVER_SCENES.find((s) => s.id === saver.effect)?.color || "#c4b5fd";
-    const preset = saverPreset(saver.effect);
-    const name = !saver.effect ? t("deck.off") : saver.effect === SAVER_FROM_LOOK ? t("saver.fromLook") : saverPicture(saver.effect) ? t("saver.picture") : preset ? themeTitle(preset) : SAVER_SCENES.some((s) => s.id === saver.effect) ? t(`saver.scene.${saver.effect}` as Key) : t("saver.scene.aurora");
-    chips.push(
-      <button key="saver" data-guide="saver" className="dk-chip" onClick={onSaver} title={t("deck.saverOpen")}>
-        <i style={{ background: saver.effect ? tint : "var(--tx3, #6c6b7b)", color: saver.effect ? tint : "transparent" }} />
-        {t("saver.title")}
-        <b>{saver.effect ? `${name} · ${t("screens.minutes", { count: saver.afterMinutes })}` : name}</b>
-      </button>,
-    );
-  }
-  // lights to the music beside the living deck and the screensaver (owner's "3 a", 2026-10-30): on for
-  // every profile, or this profile's edge alone
-  if (onMusic && lights) {
-    const all = lights.style === "music";
-    const edgeOnly = !all && profile?.edgeEffect === "music";
-    const parts = all ? [t("music.edge"), ...(lights.musicKnobs ? [t("music.knobs")] : []), ...(lights.musicFaders ? [t("music.faders")] : [])] : [];
-    chips.push(
-      <button key="music" data-guide="music" className="dk-chip" onClick={onMusic} title={t("music.open")}>
-        <i style={{ background: all || edgeOnly ? "#c4b5fd" : "var(--tx3, #6c6b7b)", color: all || edgeOnly ? "#c4b5fd" : "transparent" }} />
-        {t("music.chip")}
-        <b>{all ? parts.join(" + ") : edgeOnly ? t("music.thisEdge") : t("deck.off")}</b>
-      </button>,
-    );
-  }
-  const chip = (c: ControlRef, led: Lit | null, value?: string) => {
-    const color = led?.color;
-    const look = profile?.controls[controlId(c.kind, c.index)]?.look;
-    const isSel = selected?.module === c.module && selected.index === c.index;
-    return (
-      <button key={controlKey(c.module, c.index)} className={`dk-chip${isSel ? " is-selected" : ""}`} onClick={() => onSelect(c)}>
-        <i className={led ? `dk-fx-${led.effect}` : undefined} style={{ background: color ?? "var(--tx3, #6c6b7b)", color: color ?? "transparent" }} />
-        {t(`control.${c.kind}`)}
-        {c.kind === "dial" && c.index === 0 ? "" : ` ${c.index + 1}`}
-        {(look?.label || value) && <b>{[look?.label, value].filter(Boolean).join(" ")}</b>}
-      </button>
-    );
-  };
-  // the controls' chips are gone: the drawing names what each knob, roller and fader does
-  for (const p of SHOW_CONTROL_CHIPS ? placed : []) {
-    const m = p.module;
-    if (m.kind === "dial") chips.push(chip({ module: m.id, kind: "dial", index: m.first ?? 0 }, null));
-    if (m.kind === "knobs") {
-      const colors = ledColors(profile, "knobs", false, leds?.[m.id], m.first ?? 0);
-      for (const i of [0, 1, 2]) chips.push(chip({ module: m.id, kind: "knobs", index: (m.first ?? 0) + i }, colors[i]));
-    }
-    if (m.kind === "faders") {
-      const colors = ledColors(profile, "faders", false, leds?.[m.id], m.first ?? 0);
-      for (const i of range(5)) {
-        const n = (m.first ?? 0) + i;
-        const v = live.faders[controlKey(m.id, n)];
-        chips.push(chip({ module: m.id, kind: "faders", index: n }, colors[i], v === undefined ? undefined : `${v}%`));
-      }
-    }
-  }
-  return <div className="dk-strip">{chips}</div>;
 }
 
 /** A module drawn on its own, unrotated: the shelf and the first-run tiles. */

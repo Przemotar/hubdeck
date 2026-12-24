@@ -36,10 +36,23 @@ pub struct Feedback {
     pub caption: String,
 }
 
+/// One of several was chosen: what there is to choose from, by its full names (or ids), for the dial's face.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picked {
+    pub names: Vec<String>,
+    pub at: usize,
+    /// The way the hand went: 1, -1.
+    pub step: i32,
+}
+
 /// Side effects the engine applies after an action.
 #[derive(Debug, Default, PartialEq)]
 pub struct Outcome {
     pub feedback: Option<Feedback>,
+    /// The sound devices this one was chosen from.
+    pub picked: Option<Picked>,
+    /// A mute was switched on: the level the sound will come back to.
+    pub comes_back: Option<f32>,
     pub switch_profile: Option<String>,
     /// Show this key page ("" = the main page).
     pub page: Option<String>,
@@ -118,6 +131,46 @@ pub const PREVIOUS_PAGE: &str = ":previous";
 const TEST_COPY_RUNS: [&str; 11] =
     ["core.page", "core.nextPage", "core.previousPage", "core.profile", "core.clock", "core.timer", "core.lighting", "core.deckBrightness", "core.dialGallery", "core.saver", "core.pet"];
 
+impl Executor {
+    /// What a test copy says of a sound it must not touch, for the dial's pictures: a volume of its own and devices that are not
+    /// there. Only with `HUBDECK_SAMPLE_LEVEL`, as the level at rest (`rest.rs`).
+    fn made_up(&mut self, binding: &Binding, input: InputEvent) -> Option<Outcome> {
+        const DEVICES: [&str; 5] =
+            ["Speakers (Realtek(R) Audio)", "SPDIF Interface (FiiO USB DAC-E10)", "Headset (Jabra Link 380)", "BenQ EW277HDR (NVIDIA High Definition Audio)", "Headphones (WH-1000XM5)"];
+        let start = std::env::var("HUBDECK_SAMPLE_LEVEL").ok()?.parse::<f32>().ok()?;
+        let p = &binding.params;
+        let now = std::time::Instant::now();
+        match (binding.action.as_str(), input) {
+            ("core.volume", InputEvent::Turn(_) | InputEvent::Slide(_) | InputEvent::Press(true)) => {
+                let caption = binding.look.label.as_deref().map(|l| l.replace('\n', " ")).unwrap_or_else(|| "Volume".into());
+                let (level, muted) = (self.volumes.get("made up").map_or(start, |(v, _)| *v), self.volumes.contains_key("made up mute"));
+                let (value, muted) = match input {
+                    InputEvent::Turn(d) => ((level + param_f64(p, "step", 2.0) as f32 / 100.0 * d as f32).clamp(0.0, 1.0), false),
+                    InputEvent::Slide(s) => (s as f32 / 100.0, false),
+                    InputEvent::Press(_) => (level, !muted),
+                };
+                self.volumes.insert("made up".into(), (value, now));
+                if muted {
+                    self.volumes.insert("made up mute".into(), (1.0, now));
+                } else {
+                    self.volumes.remove("made up mute");
+                }
+                let feedback = if muted { Feedback { value: Some(0.0), caption: format!("{caption}: muted") } } else { Feedback { value: Some(value), caption } };
+                Some(Outcome { feedback: Some(feedback), comes_back: muted.then_some(value), ..Outcome::default() })
+            }
+            ("core.audioDevice", InputEvent::Turn(_) | InputEvent::Press(true)) => {
+                let step = if let InputEvent::Turn(d) = input { i32::from(d.signum()) } else { 1 };
+                let n = if param_str(p, "with").is_empty() { DEVICES.len() } else { 2 };
+                let at = (self.volumes.get("made up device").map_or(0, |(v, _)| *v as i32) + step).rem_euclid(n as i32) as usize;
+                self.volumes.insert("made up device".into(), (at as f32, now));
+                let names: Vec<String> = DEVICES[..n].iter().map(|d| d.to_string()).collect();
+                Some(Outcome { feedback: Some(Feedback { value: None, caption: names[at].clone() }), picked: Some(Picked { names, at, step }), ..Outcome::default() })
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Whether this is a test copy that must not run `action`. Asked by every way an action can run: calls to
 /// the user's own apps went round [`Executor::run`], and a walk's press could have taken a song off his
 /// list (2026-12-17; his app was off).
@@ -186,7 +239,7 @@ impl Executor {
         // actions run (2026-10-15: his dial turn on the film changed nothing)
         if test_copy_holds(&binding.action) {
             log::info!("test copy: {} not run (it would act on this computer)", binding.action);
-            return Ok(Outcome::default());
+            return Ok(self.made_up(binding, input).unwrap_or_default());
         }
         let p = &binding.params;
         // a key standing in for a turn (presets fitted to a deck without knobs): one detent per press
@@ -206,7 +259,7 @@ impl Executor {
             ("core.mic", InputEvent::Press(down)) if super::actions::push_mute(p, down).is_some() => {
                 let muted = super::actions::push_mute(p, down).unwrap_or(false);
                 volume::set_mute(&volume::Target::Mic, muted)?;
-                out.feedback = Some(Feedback { value: None, caption: if muted { "Mic off".into() } else { "Mic on".into() } });
+                out.feedback = Some(Feedback { value: None, caption: mic_says(muted) });
             }
             ("obs.mute", InputEvent::Press(down)) if super::actions::push_mute(p, down).is_some() => {
                 obs::request(obs::Request::SetMute { input: param_str(p, "input").trim().to_string(), muted: super::actions::push_mute(p, down).unwrap_or(false) })
@@ -305,6 +358,11 @@ impl Executor {
                     "front" if !self.foreground.is_empty() => volume::Target::App(self.foreground.clone()),
                     "others" => volume::Target::Others(self.mapped.clone()),
                     "front" => return Err("no app in front yet".into()),
+                    // nothing was caught (`catch.rs`), or the control would have that program's volume
+                    super::catch::TARGET => {
+                        out.feedback = Some(Feedback { value: None, caption: "Nothing plays now".into() });
+                        return Ok(out);
+                    }
                     _ => volume::Target::System,
                 };
                 // the control's own name first ("Music", "Zoom"), so the dial says what it changes
@@ -376,6 +434,7 @@ impl Executor {
                                 other => or_silent!(other),
                             }
                         };
+                        out.comes_back = if muted { volume::get(&target).ok() } else { None };
                         out.feedback = Some(Feedback { value: Some(if muted { 0.0 } else { or_silent!(volume::get(&target)) }), caption: if muted { format!("{caption}: muted") } else { caption } });
                         return Ok(out);
                     }
@@ -516,14 +575,16 @@ impl Executor {
 
             ("core.audioDevice", InputEvent::Press(true) | InputEvent::Turn(_)) => {
                 let input_dev = param_str(p, "kind") == "input";
-                let name = match (input, param_str(p, "device").trim(), param_str(p, "with").trim()) {
+                let step = if let InputEvent::Turn(d) = input { d.signum() as i32 } else { 1 };
+                let (names, at) = match (input, param_str(p, "device").trim(), param_str(p, "with").trim()) {
                     (InputEvent::Turn(d), _, _) => audiodev::cycle(input_dev, d.signum() as i32)?,
                     (_, "", _) => audiodev::cycle(input_dev, 1)?,
                     (_, device, "") => audiodev::set_default(input_dev, device)?,
                     // two devices: the one that is not the default now
                     (_, device, with) => audiodev::switch_between(input_dev, device, with)?,
                 };
-                out.feedback = Some(Feedback { value: None, caption: name });
+                out.feedback = Some(Feedback { value: None, caption: names[at].clone() });
+                out.picked = Some(Picked { names, at, step });
             }
 
             (super::actions::DAY_MODE, InputEvent::Press(true)) => {
@@ -702,7 +763,7 @@ impl Executor {
 
             ("core.mic", InputEvent::Press(true)) => {
                 let muted = volume::toggle_mute(&volume::Target::Mic)?;
-                out.feedback = Some(Feedback { value: None, caption: if muted { "Mic off".into() } else { "Mic on".into() } });
+                out.feedback = Some(Feedback { value: None, caption: mic_says(muted) });
             }
 
             ("core.page", InputEvent::Press(true)) => out.page = Some(param_str(p, "page").to_string()),
@@ -721,6 +782,17 @@ impl Executor {
         }
         Ok(out)
     }
+}
+
+/// What the deck says after the microphone's key, in the window's language.
+fn mic_says(muted: bool) -> String {
+    match (muted, super::localize::polish()) {
+        (true, false) => "Mic off",
+        (false, false) => "Mic on",
+        (true, true) => "Mikrofon wył.",
+        (false, true) => "Mikrofon wł.",
+    }
+    .into()
 }
 
 /// A text param that must be set: trimmed, or an error naming what is missing.
@@ -777,6 +849,9 @@ pub fn open(action: &str, p: &serde_json::Value) -> Result<(), String> {
     if target.is_empty() {
         return Err("nothing to open: set a target".into());
     }
+    // a program that updated itself into a folder of its new version
+    let moved = super::apps::moved(target);
+    let target = moved.as_deref().unwrap_or(target);
     // a key may name an installed app instead of its program ("Visual Studio Code",
     // as the assistant wrote them, session 6): open that app
     shell_open_beside(target).or_else(|e| match super::installed::target_named(target).or_else(|| super::apps::seen_named(target)) {

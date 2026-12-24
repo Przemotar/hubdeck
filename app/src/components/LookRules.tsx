@@ -1,9 +1,13 @@
-import { useEffect, useState } from "react";
-import { api, type AppInfo, type Look, type LookRule, type RuleCondition } from "../engine";
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useId, useState } from "react";
+import { api, type AppInfo, type EngineView, type Look, type LookRule, type RuleCondition } from "../engine";
 import { t, type Key } from "../i18n";
 import { Icon } from "./Icon";
+import { IconPicker } from "./IconPicker";
+import { NamedField } from "./Inspector";
 
-const KINDS: RuleCondition["kind"][] = ["metric", "playing", "micMuted", "appFront", "time"];
+const KINDS: RuleCondition["kind"][] = ["metric", "playing", "micMuted", "appFront", "time", "homeAssistant"];
+const COMPARE = ["is", "isNot", "above", "below"] as const;
 const METRICS = ["cpu", "ram", "gpu", "cpuTemp", "gpuTemp"] as const;
 
 /** A new rule of a kind, with a sensible start (CPU over 80 %, the evening). */
@@ -15,9 +19,56 @@ function fresh(kind: RuleCondition["kind"]): RuleCondition {
       return { kind, app: "" };
     case "time":
       return { kind, from: "22:00", to: "06:00" };
+    case "homeAssistant":
+      return { kind, entity: "", op: "is", value: "on" };
     default:
       return { kind };
   }
+}
+
+type HaRule = Extract<RuleCondition, { kind: "homeAssistant" }>;
+
+/** A Home Assistant entity and what its state must be, with the state it has now: a door says "on", not "open". */
+function HaCondition({ when, onChange }: { when: HaRule; onChange: (w: HaRule) => void }) {
+  const id = useId();
+  const [states, setStates] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const ask = () =>
+      invoke<{ value: string; label: string }[] | null>("names_list", { what: "ha.states", arg: null }).then(
+        (l) => Array.isArray(l) && setStates(Object.fromEntries(l.map((n) => [n.value, n.label]))),
+        () => {},
+      );
+    ask();
+    // read over the network: the first answer comes a moment after the first ask
+    const timers = [window.setTimeout(ask, 1500), window.setInterval(ask, 3000)];
+    return () => (window.clearTimeout(timers[0]), window.clearInterval(timers[1]));
+  }, []);
+  const now = states[when.entity];
+  return (
+    <>
+      <NamedField id={id} value={when.entity} onChange={(entity) => onChange({ ...when, entity })} what="ha.any" />
+      <div className="row rule-when">
+        <select className="input rule-op" aria-label={t("rules.compare")} value={when.op} onChange={(e) => onChange({ ...when, op: e.target.value as HaRule["op"] })}>
+          {COMPARE.map((op) => (
+            <option key={op} value={op}>
+              {t(`rules.op.${op}` as Key)}
+            </option>
+          ))}
+        </select>
+        <input className="input" aria-label={t("rules.state")} value={when.value} onChange={(e) => onChange({ ...when, value: e.target.value })} />
+      </div>
+      {now !== undefined && (
+        <p className="help">
+          {t("rules.stateNow", { state: now })}{" "}
+          {now !== when.value && (
+            <button type="button" className="link-btn" onClick={() => onChange({ ...when, value: now })}>
+              {t("rules.useState")}
+            </button>
+          )}
+        </p>
+      )}
+    </>
+  );
 }
 
 /**
@@ -25,9 +76,11 @@ function fresh(kind: RuleCondition["kind"]): RuleCondition {
  * rule says when, and how the key looks then; a later rule wins. The deck checks them four times
  * a second.
  */
-export function LookRules({ look, onChange }: { look: Look; onChange: (l: Look) => void }) {
+export function LookRules({ view, look, onChange }: { view: EngineView; look: Look; onChange: (l: Look) => void }) {
   const rules = look.rules ?? [];
   const [apps, setApps] = useState<AppInfo[]>([]);
+  // the rule whose icon is being picked
+  const [picking, setPicking] = useState<number | null>(null);
   useEffect(() => {
     api.apps().then((a) => setApps(Array.isArray(a) ? a : []), () => {});
   }, []);
@@ -47,7 +100,7 @@ export function LookRules({ look, onChange }: { look: Look; onChange: (l: Look) 
                 </option>
               ))}
             </select>
-            <button className="tool small ghost icon-only" aria-label={t("rules.remove", { n: i + 1 })} title={t("rules.remove", { n: i + 1 })} onClick={() => set(rules.filter((_, j) => j !== i))}>
+            <button className="tool small ghost icon-only" aria-label={t("rules.remove", { n: i + 1 })} title={t("rules.remove", { n: i + 1 })} onClick={() => (setPicking(null), set(rules.filter((_, j) => j !== i)))}>
               <Icon name="trash" />
             </button>
           </div>
@@ -86,6 +139,7 @@ export function LookRules({ look, onChange }: { look: Look; onChange: (l: Look) 
               <input className="input" type="time" aria-label={t("rules.to")} value={r.when.to} onChange={(e) => at(i, { ...r, when: { ...r.when, to: e.target.value } as RuleCondition })} />
             </div>
           )}
+          {r.when.kind === "homeAssistant" && <HaCondition when={r.when} onChange={(when) => at(i, { ...r, when })} />}
           <span className="label">{t("rules.then")}</span>
           <div className="row rule-then">
             {/* each part on or off, with its color: a rule changes only what it turns on */}
@@ -108,6 +162,35 @@ export function LookRules({ look, onChange }: { look: Look; onChange: (l: Look) 
               <option value="sparkle">{t("designer.motion.sparkle")}</option>
             </select>
           </div>
+          <div className="row rule-then">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!!(r.look.icon || r.look.image)}
+                onChange={(e) => {
+                  at(i, { ...r, look: { ...r.look, icon: e.target.checked ? "bell" : undefined, image: undefined } });
+                  setPicking(e.target.checked ? i : null);
+                }}
+              />
+              {t("look.icon")}
+            </label>
+            {(r.look.icon || r.look.image) && (
+              <button type="button" className="tool small" aria-expanded={picking === i} onClick={() => setPicking(picking === i ? null : i)}>
+                {r.look.icon && !r.look.image && <span className="rule-icon" aria-hidden dangerouslySetInnerHTML={{ __html: view.icons.find((x) => x.name === r.look.icon)?.svg ?? "" }} />}
+                {t("look.changeIcon")}
+              </button>
+            )}
+            <label className="check">
+              <input type="checkbox" checked={r.look.label !== undefined && r.look.label !== null} onChange={(e) => at(i, { ...r, look: { ...r.look, label: e.target.checked ? (look.label ?? "") : undefined } })} />
+              {t("look.label")}
+            </label>
+            {r.look.label !== undefined && r.look.label !== null && <input className="input rule-label" aria-label={t("rules.label")} value={r.look.label} onChange={(e) => at(i, { ...r, look: { ...r.look, label: e.target.value } })} />}
+          </div>
+          {picking === i && (
+            <div className="rule-icons">
+              <IconPicker view={view} value={r.look.icon} onChange={(icon) => at(i, { ...r, look: { ...r.look, icon, image: undefined } })} onPicture={(image) => at(i, { ...r, look: { ...r.look, image, icon: undefined } })} />
+            </div>
+          )}
         </section>
       ))}
       <button className="tool small align-start" onClick={() => set([...rules, { when: fresh("metric"), look: { bg: "#c0392b" } }])}>
@@ -126,8 +209,8 @@ export function LabelValues({ label, onChange }: { label: string; onChange: (lab
     <div className="label-values" role="group" aria-label={t("rules.values")}>
       <span className="label">{t("rules.values")}</span>
       {LABEL_VALUES.map((v) => (
-        <button key={v} className="chip small" title={t(`rules.value.${v}` as Key)} onClick={() => onChange(`${label}${label && !label.endsWith(" ") && !label.endsWith("\n") ? " " : ""}{${v}}`)}>
-          {`{${v}}`}
+        <button key={v} className="chip small" title={`{${v}}`} onClick={() => onChange(`${label}${label && !label.endsWith(" ") && !label.endsWith("\n") ? " " : ""}{${v}}`)}>
+          {t(`rules.value.${v}` as Key)}
         </button>
       ))}
     </div>

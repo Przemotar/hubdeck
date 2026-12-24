@@ -46,7 +46,7 @@ PAGES = [
                 f"""<ol>
 <li>Quit the official app. Two apps cannot drive the deck at once; you do not have to uninstall it.</li>
 <li><a href="{DOWNLOAD}">Download HubDeck</a> and install it.</li>
-<li>Click <b>Show me on my deck</b>: it builds a deck for your modules and your apps and walks you through it.</li>
+<li>Click <b>Yes, make my deck</b>: it is made at once from the programs you use, and you say what stays.</li>
 </ol>
 <p>To go back, quit HubDeck and start the official app. Your modules are unchanged: HubDeck never writes firmware. Profiles exported from the official app (.mhz) can be imported (beta).</p>""",
             ),
@@ -144,7 +144,7 @@ sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre></li>
         "Stream Deck plugins on the Cooler Master MasterHUB",
         "Yes, plugins made for Elgato's Stream Deck run on the Cooler Master MasterHUB, through HubDeck. About 300 install with one click. What runs and what does not.",
         "Stream Deck plugins on the MasterHUB",
-        "Yes, plugins made for Elgato's Stream Deck can run on the Cooler Master MasterHUB, through HubDeck, a free, open-source app. The Plugins tab lists about 300 that install with one click, among them Discord, Spotify, OBS, Home Assistant, Philips Hue and VS Code.",
+        "Yes, plugins made for Elgato's Stream Deck can run on the Cooler Master MasterHUB, through HubDeck, a free, open-source app. Its plugin catalog lists about 300 that install with one click, among them Discord, Spotify, OBS, Home Assistant, Philips Hue and VS Code.",
         [
             (
                 "How to add one",
@@ -220,7 +220,7 @@ sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre></li>
 # a picture after the answer: slug -> (file, what it shows)
 PICTURES = {
     "masterhub-software": ("hubdeck-main.png", "HubDeck's window: the deck as it is, live, with the keys' actions beside it"),
-    "stream-deck-plugins-masterhub": ("hubdeck-plugins.png", "The Plugins tab: about 300 plugins, with a search and filters"),
+    "stream-deck-plugins-masterhub": ("hubdeck-plugins.png", "The plugin catalog: about 300 plugins, with a search and filters"),
 }
 
 STYLE = """:root{--bg:#0c0b11;--line:#262433;--text:#ecebf3;--muted:#b5b1c6;--dim:#8c88a0;--accent:#8b7cf6;--soft:#c4bafc}

@@ -32,6 +32,11 @@ const AFTER_TRACK: Duration = Duration::from_millis(1500);
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     ToggleLike,
+    /// A heart for a song that may be over; one that has it keeps it.
+    Like {
+        uri: String,
+        title: String,
+    },
     RemoveFromPlaylist,
     AddToPlaylist(String),
     /// The user's playlists for the window's list (`names`); quiet.
@@ -56,6 +61,7 @@ enum Cmd {
     Watch(bool),
     /// Windows reports another track: ask Spotify soon instead of at the next poll.
     TrackChanged,
+    Follow(bool),
     ClientId(String),
 }
 
@@ -104,6 +110,11 @@ pub fn playlists(wait: Duration) -> Option<Vec<super::names::Name>> {
 
 pub fn watch(on: bool) {
     send(Cmd::Watch(on));
+}
+
+/// A like key is on some profile: each new song is looked at once, so it can get its heart later.
+pub fn follow(on: bool) {
+    send(Cmd::Follow(on));
 }
 
 pub fn set_client_id(id: String) {
@@ -227,6 +238,9 @@ struct Worker {
     access: Option<(String, Instant)>,
     watching: bool,
     last_poll: Instant,
+    /// Some profile has a like key: a new song is looked at once, at `look_at`.
+    following: bool,
+    look_at: Option<Instant>,
     liked: Option<bool>,
     /// The track whose like was asked last, and when.
     liked_of: Option<(String, Instant)>,
@@ -240,7 +254,20 @@ struct Worker {
 
 impl Worker {
     fn new(engine: Sender<Msg>, client_id: String) -> Self {
-        Worker { engine, client_id, access: None, watching: false, last_poll: Instant::now() - POLL, liked: None, liked_of: None, calls: 0, counted_since: Instant::now(), wait_until: None }
+        Worker {
+            engine,
+            client_id,
+            access: None,
+            watching: false,
+            last_poll: Instant::now() - POLL,
+            following: false,
+            look_at: None,
+            liked: None,
+            liked_of: None,
+            calls: 0,
+            counted_since: Instant::now(),
+            wait_until: None,
+        }
     }
 
     fn error(&self, message: String) {
@@ -253,9 +280,9 @@ impl Worker {
         {
             return Ok(t.clone());
         }
-        let refresh = secrets::get("spotify").ok_or("connect Spotify first (profile panel > Connections)")?;
+        let refresh = secrets::get("spotify").ok_or("connect Spotify first (Services, plugins)")?;
         if self.client_id.is_empty() {
-            return Err("set your Spotify Client ID first (profile panel > Connections)".into());
+            return Err("set your Spotify Client ID first (Services, plugins)".into());
         }
         let mut resp = agent()
             .post("https://accounts.spotify.com/api/token")
@@ -331,6 +358,19 @@ impl Worker {
             super::names::set("spotify.playlist", playlist_names(&v));
             return Ok(());
         }
+        if let Request::Like { uri, title } = r {
+            let saved = self.call("GET", &library_path("/contains", &uri), None)?.get(0).and_then(Value::as_bool).unwrap_or(false);
+            if !saved {
+                self.call("PUT", &library_path("", &uri), None)?;
+            }
+            if self.liked_of.as_ref().is_some_and(|(u, _)| *u == uri) {
+                self.liked = Some(true);
+                let _ = self.engine.send(Msg::IntegrationState { key: "spotify:liked".into(), on: true });
+            }
+            self.feedback(if saved { format!("Already liked: {title}") } else { format!("Liked {title}") });
+            let _ = self.engine.send(Msg::SongKnown { title, uri, liked: Some(true) });
+            return Ok(());
+        }
         let Playing { uri, playlist, name, .. } = self.playing()?.ok_or("nothing is playing on Spotify")?;
         match r {
             Request::ToggleLike => {
@@ -340,6 +380,7 @@ impl Worker {
                 self.liked = Some(!saved);
                 self.liked_of = Some((uri.clone(), Instant::now()));
                 let _ = self.engine.send(Msg::IntegrationState { key: "spotify:liked".into(), on: !saved });
+                let _ = self.engine.send(Msg::SongKnown { title: name.clone(), uri: uri.clone(), liked: Some(!saved) });
                 self.feedback(if saved { format!("Unliked {name}") } else { format!("Liked {name}") });
             }
             Request::RemoveFromPlaylist => {
@@ -355,13 +396,13 @@ impl Worker {
                 self.feedback(format!("Added {name}"));
             }
             // answered above, before anything has to play
-            Request::ListPlaylists => {}
+            Request::ListPlaylists | Request::Like { .. } => {}
         }
         Ok(())
     }
 
     fn poll_liked(&mut self) {
-        let Ok(Some(Playing { uri, .. })) = self.playing() else { return };
+        let Ok(Some(Playing { uri, name, .. })) = self.playing() else { return };
         // the like of the same track is known: asked again only now and then
         if self.liked_of.as_ref().is_some_and(|(u, at)| *u == uri && at.elapsed() < LIKE_AGAIN) {
             return;
@@ -369,6 +410,8 @@ impl Worker {
         self.liked_of = Some((uri.clone(), Instant::now()));
         if let Ok(v) = self.call("GET", &library_path("/contains", &uri), None) {
             let liked = v.get(0).and_then(Value::as_bool).unwrap_or(false);
+            // the like key held goes back to this song once it is over (`songs.rs`)
+            let _ = self.engine.send(Msg::SongKnown { title: name, uri, liked: Some(liked) });
             if self.liked != Some(liked) {
                 self.liked = Some(liked);
                 let _ = self.engine.send(Msg::IntegrationState { key: "spotify:liked".into(), on: liked });
@@ -379,7 +422,8 @@ impl Worker {
     fn run(mut self, rx: Receiver<Cmd>) {
         loop {
             // nothing to watch: sleep until a command comes
-            let next = if self.watching { rx.recv_timeout(Duration::from_millis(500)) } else { rx.recv().map_err(|_| crossbeam_channel::RecvTimeoutError::Disconnected) };
+            let looks = self.watching || self.look_at.is_some();
+            let next = if looks { rx.recv_timeout(Duration::from_millis(500)) } else { rx.recv().map_err(|_| crossbeam_channel::RecvTimeoutError::Disconnected) };
             match next {
                 Ok(Cmd::Request(r)) => {
                     // a list the window asked for fails quietly: the field stays typed
@@ -392,7 +436,11 @@ impl Worker {
                 }
                 Ok(Cmd::Watch(on)) => self.watching = on,
                 // poll in a moment, when Spotify knows the new track too
-                Ok(Cmd::TrackChanged) => self.last_poll = Instant::now().checked_sub(POLL).map_or(self.last_poll, |t| t + AFTER_TRACK),
+                Ok(Cmd::TrackChanged) => {
+                    self.last_poll = Instant::now().checked_sub(POLL).map_or(self.last_poll, |t| t + AFTER_TRACK);
+                    self.look_at = self.following.then(|| Instant::now() + AFTER_TRACK);
+                }
+                Ok(Cmd::Follow(on)) => self.following = on,
                 Ok(Cmd::ClientId(id)) => {
                     self.client_id = id;
                     self.access = None;
@@ -400,7 +448,11 @@ impl Worker {
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
                 Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
             }
-            if self.watching && self.last_poll.elapsed() >= POLL && secrets::get("spotify").is_some() {
+            let due = self.look_at.is_some_and(|at| at <= Instant::now());
+            if due {
+                self.look_at = None;
+            }
+            if (due || self.watching && self.last_poll.elapsed() >= POLL) && secrets::get("spotify").is_some() {
                 self.last_poll = Instant::now();
                 self.poll_liked();
             }

@@ -11,13 +11,14 @@ import { LabelValues } from "./LookRules";
 
 /** Sixteenths of a second in one cycle of each motion (the engine's own, `render.rs`). */
 const CYCLE: Record<string, (look: Look) => number> = {
-  pulse: () => 40,
-  shine: () => 48,
-  glow: () => 48,
+  pulse: () => 64,
+  shine: () => 64,
+  glow: () => 64,
   sweep: () => 48,
-  sparkle: () => 32,
+  sparks: () => 48,
+  sparkle: () => 48,
   flow: () => 96,
-  slide: (l) => 4 * (l.pattern === "stripes" ? 8 : l.pattern === "noise" ? 24 : l.pattern === "waves" ? 18 : l.pattern === "hex" ? 15 : 9),
+  slide: (l) => 4 * (l.pattern === "stripes" ? 18 : l.pattern === "noise" ? 24 : l.pattern === "waves" ? 18 : l.pattern === "hex" ? 72 : 9),
 };
 
 /**
@@ -324,7 +325,7 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
                   />
                 ))}
               </div>
-              <p className="help">{t("studio.togetherHelp", { count: also.size })}</p>
+              {also.size > 0 && <p className="help">{t("studio.togetherHelp", { count: also.size })}</p>}
             </>
           )}
         </section>
@@ -334,7 +335,7 @@ export function KeyStudio({ view, control, onClose }: { view: EngineView; contro
             <input className="input" value={look.label ?? ""} onChange={(e) => change({ ...look, label: e.target.value || undefined })} />
           </label>
           <LabelValues label={look.label ?? ""} onChange={(label) => change({ ...look, label })} />
-          <KeyDesigner look={look} onChange={change} others={[]} onApplyTo={() => Promise.resolve()} />
+          <KeyDesigner view={view} look={look} onChange={change} others={[]} onApplyTo={() => Promise.resolve()} />
           <label className="check" title={t("studio.styleHelp")}>
             <input type="checkbox" checked={styled} onChange={(e) => setStyle(e.target.checked)} />
             {t("studio.style", { name: profile?.name ?? "" })}

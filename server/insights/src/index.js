@@ -1,12 +1,14 @@
 // HubDeck's usage reports (README.md says what is taken, kept and for how long).
-import { cleanCrash, cleanReport, isInstall } from "./report.js";
+import { addDay, cleanCrash, cleanFeedback, cleanReport, isInstall } from "./report.js";
 import { stats } from "./stats.js";
 import page from "./dashboard.html";
 
 const MAX_BODY = 64 * 1024;
 const CRASHES_A_DAY = 500;
+const MESSAGES_A_DAY = 300;
 const REPORT_DAYS = 396;
 const CRASH_DAYS = 90;
+const MESSAGE_DAYS = 365;
 
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 const day = (back = 0) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
@@ -74,8 +76,10 @@ async function handle(request, env) {
   if (route === "POST /v1/usage") {
     const clean = cleanReport(await read(request));
     if (!clean) return json(400, { error: "not a report" });
-    const { install, body } = clean;
-    await env.INSIGHTS.prepare("INSERT OR REPLACE INTO reports (install, week, version, os, body) VALUES (?, ?, ?, ?, ?)").bind(install, weekOf(day()), body.version, body.os, JSON.stringify(body)).run();
+    const { install } = clean, week = weekOf(day());
+    const before = clean.body.daily && (await env.INSIGHTS.prepare("SELECT body FROM reports WHERE install = ? AND week = ?").bind(install, week).first());
+    const body = before ? addDay(JSON.parse(before.body), clean.body) : clean.body;
+    await env.INSIGHTS.prepare("INSERT OR REPLACE INTO reports (install, week, version, os, body) VALUES (?, ?, ?, ?, ?)").bind(install, week, body.version, body.os, JSON.stringify(body)).run();
     return json(200, { ok: true });
   }
   if (request.method === "DELETE" && pathname.startsWith("/v1/usage/")) {
@@ -83,6 +87,21 @@ async function handle(request, env) {
     if (!isInstall(install)) return json(400, { error: "not an installation" });
     await env.INSIGHTS.prepare("DELETE FROM reports WHERE install = ?").bind(install).run();
     return json(200, { ok: true });
+  }
+  if (route === "POST /v1/feedback") {
+    const f = cleanFeedback(await read(request));
+    if (!f) return json(400, { error: "not a message" });
+    const { n } = await env.INSIGHTS.prepare("SELECT count(*) n FROM feedback WHERE day = ?").bind(day()).first();
+    if (n >= MESSAGES_A_DAY) return json(429, { error: "full for today" });
+    await env.INSIGHTS.prepare("INSERT INTO feedback (day, version, os, kind, text, contact) VALUES (?, ?, ?, ?, ?, ?)").bind(day(), f.version, f.os, f.kind, f.text, f.contact).run();
+    return json(200, { ok: true });
+  }
+  // the maker's phone asks for what came after the last message it has
+  if (route === "GET /v1/feedback") {
+    if (!(await allowed(request, env))) return json(401, { error: "wrong key" });
+    const after = Number.parseInt(new URL(request.url).searchParams.get("after") ?? "0", 10) || 0;
+    const { results } = await env.INSIGHTS.prepare("SELECT id, day, version, os, kind, text, contact FROM feedback WHERE id > ? ORDER BY id LIMIT 50").bind(after).all();
+    return json(200, { messages: results });
   }
   if (route === "POST /v1/crash") {
     const crash = cleanCrash(await read(request));
@@ -105,6 +124,6 @@ export default {
     }
   },
   async scheduled(_event, env) {
-    await env.INSIGHTS.batch([env.INSIGHTS.prepare("DELETE FROM reports WHERE week < ?").bind(day(REPORT_DAYS)), env.INSIGHTS.prepare("DELETE FROM crashes WHERE day < ?").bind(day(CRASH_DAYS))]);
+    await env.INSIGHTS.batch([env.INSIGHTS.prepare("DELETE FROM reports WHERE week < ?").bind(day(REPORT_DAYS)), env.INSIGHTS.prepare("DELETE FROM crashes WHERE day < ?").bind(day(CRASH_DAYS)), env.INSIGHTS.prepare("DELETE FROM feedback WHERE day < ?").bind(day(MESSAGE_DAYS))]);
   },
 };

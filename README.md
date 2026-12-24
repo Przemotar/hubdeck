@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A free, open-source alternative to the official software for the Cooler Master MasterHUB modular deck.</b><br>
-  Every module, a living deck of moving scenes behind your keys, profiles that follow your apps, Stream Deck plugins.<br>
+  A deck that helps without being asked, moving scenes behind your keys, profiles that follow your apps, Stream Deck plugins.<br>
   Windows and macOS, Linux experimental. No account, no cloud, no telemetry unless you turn it on.
 </p>
 
@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <a href="https://przemotar.github.io/hubdeck/media/hubdeck-film.mp4"><img src="docs/images/hubdeck-film.gif" width="640" alt="HubDeck in 30 seconds: a key pressed on the deck gets an action picked in the window, the dial changes its face, ready decks switch with a click"></a>
+  <a href="https://przemotar.github.io/hubdeck/"><img src="docs/images/hubdeck-1.0.webp" width="860" alt="The deck by itself: a call starts and the dial becomes a mute button, one press pastes a screenshot, a free knob takes the volume of the music, open windows on the keys, a sentence that changes the look, and four moving scenes"></a>
 </p>
 
 **Safe to try:** HubDeck never writes firmware, and you do not uninstall anything. To go back, quit
@@ -41,8 +41,8 @@ HubDeck and start the official app; your modules are unchanged.
 
 1. [Download for Windows](https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-windows-x64-setup.exe) or [for macOS](https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-macos.dmg) and install it. The app is not code-signed yet, so the first start needs one extra click ([step by step](#install)).
 2. Quit the official MasterHUB app: two apps cannot drive the deck at once.
-3. Open HubDeck from the tray and click **Show me on my deck**: one question, and in about five
-   minutes your deck is set up for your modules and apps. No account and no AI needed.
+3. Open HubDeck from the tray and click **Yes, make my deck**. It is made at once from the programs you use. Then touch up to
+   five things and say what stays, or leave it as it is. No account and no AI needed.
 
 ## Supported modules
 
@@ -61,32 +61,34 @@ for now.
 
 ## Highlights
 
-![HubDeck: the deck drawn live with its LED colors, a key selected and what it does on the right](docs/images/hubdeck-main.png)
+![HubDeck: the deck drawn live with an aurora behind the keys and on the dial, and beside it "What would you like to change?"](docs/images/hubdeck-main.png)
 
+- **The deck helps without being asked.** A call starts, and the dial becomes your mute button. You take a screenshot, and one
+  press pastes it. A program starts to play, and a free knob becomes its volume. Each of these can be switched off.
+- **One place to change it, right next to the deck.** *Change something* has looks, ready-made keys and decks for your programs.
+  You try every change on the real deck first, then keep it, see another version or undo it. With your own
+  [Claude Code](https://claude.com/claude-code) you can also say it: "darker and fewer keys".
+- **Your screen and windows on the keys.** A piece of the screen, live, on a key (Windows). Every open window one press away.
 - **Every module, live.** 15 LCD keys, the round dial, knobs, faders, rollers and the edge light,
   found and drawn as they sit on your base, while it runs.
-- **A deck made for you in minutes.** Say what you do most; HubDeck builds a deck for your modules
-  and apps and walks you through it on the hardware. No AI needed. An optional assistant runs on
-  your own Claude Code (Claude Pro or Max plan, or an Anthropic API key).
 - **Profiles that follow the app in front**, with per-app volume, mute, media with cover art, OBS,
   Home Assistant, monitor brightness and system stats.
-- **Stream Deck plugins** run in HubDeck: the Plugins tab lists about 300 that install with one
+- **Stream Deck plugins** run in HubDeck: *Services, plugins* lists about 300 that install with one
   click (the open ones on Elgato Marketplace, the OpenAction catalog and GitHub), with filters and
   search; also the plugins your Stream Deck app already has, and any `.streamDeckPlugin` you open
   with HubDeck or drop on its window. Of 53 popular ones checked, 44 start and draw on Windows
   (marked "tried in HubDeck"; [the list](docs/STREAMDECK-PLUGINS.md#tried)); tell us when one does
   not work.
-- **A living deck.** The 15 keys show one moving scene behind your icons, as if they were windows
-  onto it, and it answers your presses: Christmas Eve with snow settling on your icons, an aurora
-  over snowy spruces, a forest in autumn, Fuji, a koi pond, code rain, a nebula and more. 16
-  presets, seasonal ones first in their season ([below](#the-living-deck)).
+- **A living deck.** The 15 keys show one moving scene behind your icons, as if they were windows onto it, and it answers your
+  presses. Most have a picture of their own on the dial, too. 20 of them, the seasonal ones first in their season: from a gingerbread village to a lava lamp
+  ([below](#the-living-deck)).
 - **Safe by design.** Firmware is never written; dangerous commands are refused in code. Nothing
   leaves your computer unless you turn it on ([PRIVACY.md](PRIVACY.md)).
 - **Updates you control.** Nothing installs until you click Install, with the changes shown first;
   **Go back to the version before** in Settings; daily profile backups with Restore.
-- **Light.** About 3 % of one CPU core and 40 MB of memory in the tray with a clock and meters on
-  the keys; 9.4 % and 62 MB with 22 animations on the deck (Windows, measured before every
-  release).
+- **Light.** About 3 % of one CPU core in the tray with a clock and meters on the keys, 13 % with 18
+  animations on the deck, 18 % with a scene moving on the keys and the dial. About 350 MB of memory,
+  most of it what the graphics card's driver takes for the scenes (Windows, measured for 1.0.0).
 - **Your language and your fonts.** English, Polish and Japanese built in, or a language file of
   your own; any font on your computer for the text on the deck.
 
@@ -104,8 +106,8 @@ most, with their sources:
 | Official integrations broken for weeks: OBS, weather, Spotify ([r/elgato](https://redd.it/1tu968o), [r/elgato](https://redd.it/1u7j0sq)) | OBS, Streamlabs, now playing, weather and Home Assistant are **built in**; Stream Deck plugins run beside them, restarted when they crash, stoppable by hand |
 | Forced accounts, a store, an ad in paid software ([r/elgato](https://redd.it/1vei16t), [r/elgato](https://redd.it/1ueyj99)) | **No account, no store, no ads, no telemetry unless you turn it on.** Open source |
 | The vendor walks away and the hardware becomes a brick ([r/Loupedeck](https://redd.it/1ux25ju), the MasterHUB itself) | MIT or Apache-2.0, the protocol documented in [PROTOCOL.md](PROTOCOL.md): anyone can keep it going |
-| "What do I use it for if I don't stream?" (the most discussed non-hardware thread, [r/elgato](https://redd.it/1wh69jh)) | A tour builds a deck for your modules and apps in minutes; **ideas from other deck owners**, taken from that thread, are one click away |
-| Companion apps that take 2-4 GB of memory ([Logitech reviews](https://www.target.com/p/logitech-mx-creative-console-9-customizable-buttons-with-lcd-screens-graphite/-/A-1006718799)) | Measured before every release: 9.4 % of one CPU core and 62 MB with 22 animations on the deck, memory flat over 5 minutes (Windows) |
+| "What do I use it for if I don't stream?" (the most discussed non-hardware thread, [r/elgato](https://redd.it/1wh69jh)) | The first deck is made at once from the programs you use, and ***What else can it do?*** shows what fits you next |
+| Companion apps that take 2-4 GB of memory ([Logitech reviews](https://www.target.com/p/logitech-mx-creative-console-9-customizable-buttons-with-lcd-screens-graphite/-/A-1006718799)) | Measured before every release: about 13 % of one CPU core and 350 MB with 18 animations on the deck, memory flat over 5 minutes (Windows, 1.0.0) |
 | "Commands did not save properly", a setup lost ([APH Networks](https://aphnetworks.com/reviews/cooler-master-masterhub/2)) | Every change saved at once and written safely; daily backups with Restore |
 
 ## Install
@@ -156,7 +158,7 @@ Close the official MasterHUB app first: two apps cannot drive the deck at once.
 | System | Every release | On a real deck |
 |---|---|---|
 | Windows 10 and 11 | built and tested by CI | checked before every release (modules, window, a soak of memory and CPU) |
-| macOS 12 or later | built, signed and tested by CI | checked every few weeks; last: 2026-10-30, a build after 0.1.12 |
+| macOS 12 or later | built, signed and tested by CI | checked every few weeks; last: 2026-12-24, 1.0.0 before its release |
 | Linux (experimental) | built and tested by CI | checked on a real deck: every module, keys and dial drawn, LEDs, volume, media, apps and icons, virtual keyboard (`hubdeck cli doctor`) (2026-11-09) |
 
 Something wrong on a Mac? Please [open an issue](https://github.com/Przemotar/hubdeck/issues): Mac
@@ -180,7 +182,7 @@ reports are checked on a deck first.
 ## What it does
 
 <details>
-<summary><b>Everything in detail</b> (modules, profiles, actions, plugins, the tour and the assistant, integrations, lights, looks, ready-made profiles, safety)</summary>
+<summary><b>Everything in detail</b> (modules, profiles, actions, plugins, the first minutes, what it does by itself, integrations, lights, looks, ready-made profiles, safety)</summary>
 
 Coming next: Twitch actions (built, waiting for the app's Twitch
 registration), a shared profiles gallery, more than one base.
@@ -216,7 +218,7 @@ registration), a shared profiles gallery, more than one base.
 
 **Plugins made for Stream Deck**
 - Install a `.streamDeckPlugin` (open it with HubDeck, drop it on the window, or pick it), use
-  the plugins Elgato's Stream Deck app already installed, or pick one in the Plugins tab: about
+  the plugins Elgato's Stream Deck app already installed, or pick one under *Services, plugins*: about
   300 from Elgato Marketplace's open ones, the OpenAction catalog and GitHub (Discord, Spotify,
   OBS, Home Assistant, Philips Hue, VS Code and more), with filters for the source, this computer,
   dial and knobs and what was tried in HubDeck. *Use it* after Install opens the deck with the
@@ -227,17 +229,25 @@ registration), a shared profiles gallery, more than one base.
   installed; HubDeck says so when one does. How it works and what to expect:
   [docs/STREAMDECK-PLUGINS.md](docs/STREAMDECK-PLUGINS.md).
 
-**A tour, then a deck assistant**
-- *Show me on my deck* (no AI needed): one question about what you do most, then HubDeck makes a
-  deck for your modules and your apps at once and walks you through it on the hardware, part by
-  part; the control to try blinks on the deck. Keep the parts you like; nothing of yours changes
-  until you keep the deck. With your OK it counts presses, and the next day names a control you
-  never used, to swap it.
-- The assistant uses your own Claude Code (it needs a Claude Pro or Max plan, or an Anthropic API
-  key; the tour and everything else work without it): it looks at the apps you use (with your OK), asks a few questions and
-  sketches whole decks you try on the hardware before you keep one; or go step by step, control
-  by control, through a gallery of options. It changes only drafts; more in
-  [docs/ASSISTANT.md](docs/ASSISTANT.md).
+**The first minutes, then "Change something"**
+- *Yes, make my deck* (no AI needed): HubDeck makes a deck for your modules from the programs you use, then shows up to five
+  things on the hardware; the one to touch blinks. Say what stays and pick what should be there instead.
+- *Change something*, always beside the deck: a look, a ready key or a deck for a program goes on trial at once. *Keep*,
+  *Another way* or *Undo*; the last changes are there to go back to.
+- With your own Claude Code (a Claude Pro or Max plan, or an Anthropic API key) say in a sentence what you want, and it puts two
+  or three ways of doing it on trial. Everything else works without it. More in [docs/ASSISTANT.md](docs/ASSISTANT.md).
+- *What else can it do?* lists the things worth knowing, the ones that fit you first.
+
+**What the deck does by itself**
+- The dial shows what matters now: a call (press to mute), a screenshot (press to paste), a finished download, a timer, a new song.
+- A free knob takes the volume of a program that starts to play and lights up in its colour. The key you usually press next
+  lights up; it learns on your computer only.
+- Hold a key and turn the dial: that program's volume, that lamp's brightness.
+
+**Your screen and windows**
+- On Windows: a piece of the screen on a key, live, also when its window is covered; desks that put some windows away and bring
+  others; your screen on the keys, to press where a window should go; what you copied last.
+- Open windows as live pictures (their names on a Mac), and *Someone is here*: one key silences the computer and hides your windows.
 - Your own apps and scripts can show their state on the deck (an agent waiting, a build running)
   and offer actions: [docs/APP-CONTRACT.md](docs/APP-CONTRACT.md).
 
@@ -283,9 +293,9 @@ registration), a shared profiles gallery, more than one base.
   carrying them are refused.
 - No account, no cloud, no telemetry unless you turn it on. HubDeck goes online only for the update check
   (on by default, Settings > Updates), album covers of what plays, and what you turn on. After a few days it
-  asks once whether it may send a weekly report of what is used and what breaks, and shows you that very
+  asks once whether it may send a daily report of what is used and what breaks, and shows you that very
   report first; the full list is in [PRIVACY.md](PRIVACY.md).
-- About 3 % of one CPU core and 40 MB of memory while it waits in the tray (measured on the
+- About 3 % of one CPU core and 330 MB of memory while it waits in the tray (measured on the
   release build with the deck attached, a clock and meters on the keys); the window exists only
   while it is open.
 - If HubDeck ever stops unexpectedly, a small guard hands the deck back to its firmware and starts
@@ -297,11 +307,10 @@ registration), a shared profiles gallery, more than one base.
 
 ## The living deck
 
-![Deck look: the presets with the seasonal ones first, and the deck live on the right with Clockwork behind the icons](docs/images/hubdeck-living-deck.png)
+![The Look page: the Gingerbread Village behind the keys and on the dial, and the list of scenes on the right](docs/images/hubdeck-living-deck.png)
 
-<p align="center">
-  <a href="https://przemotar.github.io/hubdeck/media/hubdeck-presets.mp4"><img src="docs/images/hubdeck-presets.gif" width="640" alt="The twelve presets one after another as the deck shows them, with a press on key 8 in each"></a>
-</p>
+**[Try the 19 scenes on a drawn deck](https://przemotar.github.io/hubdeck/#living-deck)**, or see how the
+**[Gingerbread Village](https://przemotar.github.io/hubdeck/village/)** is made of nothing but code.
 
 The keys module can be one picture instead of fifteen squares. A scene is drawn live behind your
 icons and seen through the key windows, moving all the time, and a press does something in it:
@@ -309,63 +318,46 @@ leaves thrown out of the key, a gust through the cherry blossom, koi swimming to
 a jump to hyperspace. Your icons and labels stay on top, with a soft dark halo behind them so they
 stay readable.
 
-Click **Living deck** under the deck in the window. **Deck look** opens with the presets (each
-thumbnail moves when you point at it) and your deck as it really is, live: the deck shows a preset
-while you try it, a click on a key in the preview presses it, and nothing is kept until you click
-**Apply** (it is saved in the profile). The presets:
+Open **Look > Living deck** in the window. A click puts a scene on your deck at once, with its colors on the edge light, and
+**Undo** takes it back. The scenes:
 
-- **Clockwork**, for the whole device: a brass watch movement runs at the edges of the keys, its balance
-  wheel swings on the dial behind what the dial shows, and the knobs, faders and edge glow in brass; a
-  press winds the train and the lights flash with it
-- Christmas: **Gingerbread Village** (gingerbread people skating in a village baked for Christmas,
-  while somebody slowly eats the cookie moon), **First Star Window** (Christmas Eve from inside a
-  warm cottage; snow settles on your icons and a press knocks it off) and **The Tree in the Room** (a
-  lit spruce in a dark room, snow past the window)
-- New Year: **Midnight over the River** (fireworks over an old town and its river; a press sends up a
-  rocket of your own)
-- Winter: **Aurora over the Spruces** (a slow green aurora over a snowy forest) and **Frost Pane**
-  (twilight through frosted glass; a press melts the frost on its key)
+- **Clockwork**: a brass watch movement at the edges of the keys, its balance wheel on the dial; a press winds the train
+- **Aquarium**, **Fireplace**, **Lava Lamp** and **Summer Night**: a reef in late light, a hearth with a kettle and a cat, the
+  inside of a lamp from very near, a meadow with fireflies
+- Christmas: **Gingerbread Village** (gingerbread people skating in a village baked for Christmas, while somebody slowly eats
+  the cookie moon) and **First Star Window** (Christmas Eve from inside a warm cottage; snow settles on your icons and a press
+  knocks it off)
+- New Year: **Midnight over the River** (fireworks over an old town; a press sends up a rocket of your own)
+- Winter: **Aurora over the Spruces** and **Frost Pane** (a press melts the frost on its key)
 - Halloween: **Hollow Hill** (a crooked manor on a knoll, a harvest moon, a graveyard in the fog)
-  and **Lantern Hollow** (jack-o'-lanterns, an owl, a black cat, now and then a witch across the
-  moon)
-- **Golden autumn** and **Mushroom hunt**: a forest against the low sun, and the inside of an old
-  forest with ceps and fly agarics on the floor
-- **Fuji and sakura**, **Koi pond** and **Tokyo Rain**: a lake under Mount Fuji where a
-  day turns from dawn to dusk in fifteen minutes, a pond seen from above, a street at night through wet
-  glass
-- **Code rain**, **Synthwave**, **Cyber rig**, **Nebula** and **Spectrum**: Cyber rig is the engine
-  hall inside a giant computer, with three small robots on duty; the last one shows what plays on your speakers (on a Mac from macOS 14.2; HubDeck listens only while it is on and records
-  nothing)
+- **Fuji and sakura**, **Koi pond** and **Tokyo Rain**: a lake under Mount Fuji, a pond seen from above, a street at night
+  through wet glass
+- **Code rain**, **Synthwave**, **Cyber rig**, **Nebula** and **Spectrum**; the last one shows what plays on your speakers (on a
+  Mac from macOS 14.2; HubDeck listens only while it is on and records nothing)
 
-Seasonal presets come first in their season, each with its season's mark; outside their dates
-(autumn Sep 1 - Nov 30, Halloween Oct 1 - Nov 5, Christmas Dec 1 - Jan 6, New Year Dec 27 - Jan 2, winter Dec 1 - Feb 29)
-they wait in a closed "Out of season" row, still there to pick.
+Seasonal scenes come first in their season, each with its season's mark; outside their dates
+(Halloween Oct 1 - Nov 5, Christmas Dec 1 - Jan 6, New Year Dec 27 - Jan 2, winter Dec 1 - Feb 29)
+they wait in a closed row, still there to pick.
 
-Mushroom hunt, Fuji and sakura, Koi pond and Cyber rig are drawn as one picture for a deck lying flat or
-standing upright. **Keys**, in the same view, gives every key a style and a light on the icons,
-and they stay when you change the preset; **Save as mine** keeps a look of your own.
+**Save as mine** keeps a look of your own.
 
-The scenes are drawn by the graphics card, up to 24 pictures a second (as many as the key screens
+The scenes are drawn by the graphics card, up to 24 frames a second (as many as the key screens
 show). On a computer without a graphics card HubDeck can use, the window says so and the deck runs
 without them.
 
-**Screensaver**, beside Living deck under the deck: after the minutes you set without a touch, a
-scene across all 15 keys (aurora, aquarium, lava lamp, fireplace, summer night, neon rain, snowy
-night in winter or haunted night at Halloween), any of the presets, or a simple one; meanwhile the dial can show a clock and the
-lights breathe in the scene's color. The first touch only ends it, it does not press a key. One for
-every profile, or a profile's own; **Preview on the deck** shows it for 20 seconds.
+**Screensaver**: after the minutes you set without a touch, the scene you have, another one or a picture of your own fills all 15
+keys, and the dial can show a clock. The first touch only ends it, it does not press a key.
 
 ## Screenshots
 
-**The tour**: a deck made for your modules at once, walked through part by part; the control to try
-lights up on the deck.
+**What else can it do?** The things worth knowing, the ones that fit you first; each has a switch or a key to try.
 
-![The tour: a deck made at once and walked through part by part](docs/images/hubdeck-tour.png)
+![The panel "What else can it do?" beside the deck](docs/images/hubdeck-can.png)
 
-**Plugins**: about 300 Stream Deck plugins one click away in the Plugins tab, and the ones your
+**Plugins**: about 300 Stream Deck plugins one click away under Services, plugins, and the ones your
 Stream Deck app has; each shows its CPU and memory, and you can stop and start it by hand.
 
-![The Plugins tab: about 300 plugins, a search and the "Tried in HubDeck" filter](docs/images/hubdeck-plugins.gif)
+![Services, plugins: about 300 plugins, a search and the "Tried in HubDeck" filter](docs/images/hubdeck-plugins.gif)
 
 ## FAQ
 
@@ -382,7 +374,7 @@ once. To go back, quit HubDeck (tray > Quit) and start the official app; your mo
 No, it drives the MasterHUB only. It runs plugins *made for* Stream Deck on the MasterHUB.
 
 **Is the AI required? Does it cost anything?**
-No. The tour, the editor and everything else work without it. The optional assistant runs on your
+No. The first deck, the editor and everything else work without it. The optional assistant runs on your
 own Claude Code, which needs a Claude Pro or Max plan or an Anthropic API key.
 
 **Why is the app unsigned? Is it safe?**

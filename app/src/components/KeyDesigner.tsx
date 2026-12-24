@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, BACKGROUNDS, FLASHING_MOTIONS, SKIN_MOTION, SKINS, usePreview, type Look, type Skin } from "../engine";
+import { api, BACKGROUNDS, FLASHING_MOTIONS, SKIN_MOTION, SKINS, usePreview, type EngineView, type Look, type Skin } from "../engine";
 import { t, type Key } from "../i18n";
 import { LookRules } from "./LookRules";
 import { backgroundKind, BUILT_IN, finish, looksLike, templateOf, withFinish, withKind, withTemplate, type LookTemplate } from "../lookTemplates";
@@ -47,7 +47,7 @@ function SkinTile({ look, skin, onPick }: { look: Look; skin: Skin; onPick: () =
 }
 
 /** The motions a skin was made with, offered in Extras while the key wears it. */
-const SKIN_MOTIONS: Partial<Record<Skin, NonNullable<Look["motion"]>[]>> = { film: ["film"], glitch: ["glitch"], neon: ["flicker", "sparks"] };
+const SKIN_MOTIONS: Partial<Record<Skin, NonNullable<Look["motion"]>[]>> = { film: ["film"], glitch: ["glitch"], neon: ["flicker"] };
 
 /** A skin on (with the motion it was made with) or off (its own motion goes with it). */
 export function withSkin(look: Look, skin: Skin): Look {
@@ -76,7 +76,7 @@ function Seg<V extends string | undefined>({ label, value, options, onChange }: 
  * templates of C as its first tab): templates, background, icon, label and extras, in the key's
  * Look panel; the preview is the one above it and the key on the deck.
  */
-export function KeyDesigner({ look, onChange, others, onApplyTo, appIcon }: { look: Look; onChange: (l: Look) => void; others: OtherKey[]; onApplyTo: (ids: string[]) => Promise<unknown>; appIcon?: () => void }) {
+export function KeyDesigner({ view, look, onChange, others, onApplyTo, appIcon }: { view: EngineView; look: Look; onChange: (l: Look) => void; others: OtherKey[]; onApplyTo: (ids: string[]) => Promise<unknown>; appIcon?: () => void }) {
   const [tab, setTab] = useState<Tab>("templates");
   const [mine, setMine] = useState<LookTemplate[]>([]);
   const [naming, setNaming] = useState<string | null>(null);
@@ -311,11 +311,9 @@ export function KeyDesigner({ look, onChange, others, onApplyTo, appIcon }: { lo
             options={[
               [undefined, t("designer.finish.none")],
               ["stripes", t("designer.pattern.stripes")],
-              ["dots", t("designer.pattern.dots")],
-              ["grid", t("designer.pattern.grid")],
-              ["noise", t("designer.pattern.noise")],
-              ["waves", t("designer.pattern.waves")],
               ["hex", t("designer.pattern.hex")],
+              // hardly seen on the deck: no longer offered, a key that has one keeps it
+              ...(look.pattern && look.pattern !== "stripes" && look.pattern !== "hex" ? [[look.pattern, t(`designer.pattern.${look.pattern}`)] as [NonNullable<Look["pattern"]>, string]] : []),
             ]}
             onChange={(pattern) => onChange({ ...look, pattern, patternOpacity: pattern ? look.patternOpacity : undefined, motion: !pattern && look.motion === "slide" ? undefined : look.motion })}
           />
@@ -329,16 +327,15 @@ export function KeyDesigner({ look, onChange, others, onApplyTo, appIcon }: { lo
           )}
           <Seg
             label={t("designer.motion")}
-            value={look.motion}
+            // drawn alike since the four were made anew
+            value={look.motion === "glow" ? "pulse" : look.motion}
             options={[
               [undefined, t("designer.finish.none")],
               ["pulse", t("designer.motion.pulse")],
-              ["glow", t("designer.motion.glow")],
               ["shine", t("designer.motion.shine")],
+              ["sparks", t("designer.motion.sparks")],
               ["sweep", t("designer.motion.sweep")],
-              ["sparkle", t("designer.motion.sparkle")],
-              ["flow", t("designer.motion.flow")],
-              ...(look.pattern ? [["slide", t("designer.motion.slide")] as ["slide", string]] : []),
+              ...(look.motion === "sparkle" || look.motion === "flow" || look.motion === "slide" ? [[look.motion, t(`designer.motion.${look.motion}`)] as [NonNullable<Look["motion"]>, string]] : []),
               ...(look.skin ? (SKIN_MOTIONS[look.skin] ?? []).map((m) => [m, t(`designer.motion.${m}` as Key)] as [NonNullable<Look["motion"]>, string]) : []),
             ]}
             onChange={(motion) => onChange({ ...look, motion })}
@@ -360,7 +357,7 @@ export function KeyDesigner({ look, onChange, others, onApplyTo, appIcon }: { lo
         </>
       )}
 
-      {tab === "when" && <LookRules look={look} onChange={onChange} />}
+      {tab === "when" && <LookRules view={view} look={look} onChange={onChange} />}
 
       {/* the same look on other keys of the page: like Paste look, the label, icon and picture stay theirs */}
       {others.length > 0 &&

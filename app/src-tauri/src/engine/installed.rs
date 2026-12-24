@@ -72,18 +72,33 @@ pub fn list_with_icons(refresh: bool) -> Installed {
 }
 
 /// The cached list, or a fresh scan when there is none or `refresh` is set; no icons. Blocking:
-/// call it from a blocking thread.
+/// call it from a blocking thread. One scan at a time: at the first start four askers scanned side
+/// by side and the first deck took 15 s (2026-12-21); who comes during a scan takes its result.
 pub fn list(refresh: bool) -> Installed {
-    (!refresh).then(cached).flatten().unwrap_or_else(|| {
-        let fresh = scan();
-        if let Some(f) = FILE.get()
-            && let Ok(json) = serde_json::to_vec_pretty(&fresh)
-            && let Err(e) = super::profile::write_atomic(f, &json)
-        {
-            log::warn!("installed.json: {e}");
-        }
-        fresh
-    })
+    static SCANNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if !refresh && let Some(c) = cached() {
+        return c;
+    }
+    let _one = SCANNING.lock().unwrap_or_else(|e| e.into_inner());
+    if !refresh && let Some(c) = cached() {
+        return c;
+    }
+    let fresh = scan();
+    if let Some(f) = FILE.get()
+        && let Ok(json) = serde_json::to_vec_pretty(&fresh)
+        && let Err(e) = super::profile::write_atomic(f, &json)
+    {
+        log::warn!("installed.json: {e}");
+    }
+    fresh
+}
+
+/// The first start: scan while the person reads the first screen, so the tour's deck has the list
+/// ready. Nothing when there is a list already.
+pub fn scan_ahead() {
+    if cached().is_none() {
+        std::thread::spawn(|| list(false));
+    }
 }
 
 /// Just the games: from the cache when there is one, else a quick scan of the launchers (no apps).
@@ -196,15 +211,20 @@ fn picture_uncached(item: &Item) -> Result<String, String> {
 }
 
 fn scan() -> Installed {
-    let mut apps = platform::start_menu_apps();
-    apps.extend(platform::store_apps());
+    let started = std::time::Instant::now();
+    // side by side: each waits for the disk most of its time
+    let (mut apps, store) = std::thread::scope(|s| {
+        let store = s.spawn(platform::store_apps);
+        (platform::start_menu_apps(), store.join().unwrap_or_default())
+    });
+    apps.extend(store);
     apps.sort_by_key(|a| a.name.to_lowercase());
     apps.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
     let mut games = steam_games();
     games.extend(epic_games());
     games.extend(gog_games());
     games.sort_by_key(|g| g.name.to_lowercase());
-    log::info!("installed: {} apps, {} games", apps.len(), games.len());
+    log::info!("installed: {} apps, {} games in {} ms", apps.len(), games.len(), started.elapsed().as_millis());
     Installed { apps, games, version: CACHE_VERSION }
 }
 
@@ -340,10 +360,14 @@ fn gog_games() -> Vec<Item> {
 
 #[cfg(windows)]
 mod platform {
-    use std::path::Path;
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
 
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile, STGM_READ};
-    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows::Management::Deployment::PackageManager;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, STGM_READ};
+    use windows::Win32::UI::Shell::{
+        BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellLink,
+    };
     use windows::core::{HSTRING, Interface};
 
     use super::Item;
@@ -429,39 +453,69 @@ mod platform {
             .collect()
     }
 
-    /// Microsoft Store apps (they have no .exe to start): `Get-StartApps`, ids with a `!`.
+    /// Microsoft Store apps (they have no .exe to start): what the Start menu lists with an id that
+    /// has a `!`, and the folder of each one's package. Read in this process: `Get-AppxPackage` and
+    /// `Get-StartApps` in a PowerShell of their own took 9 s on a busy PC (2026-12-21).
     pub fn store_apps() -> Vec<Item> {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let out = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $p=@{}; Get-AppxPackage | % { $p[$_.PackageFamilyName]=$_.InstallLocation }; \
-                 Get-StartApps | ? { $_.AppID -like '*!*' -and $p[$_.AppID.Split('!')[0]] } | \
-                 % { [pscustomobject]@{Name=$_.Name; AppID=$_.AppID; Dir=$p[$_.AppID.Split('!')[0]]} } | ConvertTo-Json -Compress",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        let Ok(out) = out else { return Vec::new() };
-        let list: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        let dirs = package_dirs().inspect_err(|e| log::warn!("installed: store packages: {e}")).unwrap_or_default();
+        let list = start_entries().inspect_err(|e| log::warn!("installed: start menu ids: {e}")).unwrap_or_default();
         list.into_iter()
-            .filter_map(|a| {
-                let id = a["AppID"].as_str()?.to_string();
-                let name = a["Name"].as_str()?.to_string();
-                let dir = std::path::PathBuf::from(a["Dir"].as_str()?);
+            .filter_map(|(id, name)| {
+                let dir = dirs.get(&id.split_once('!')?.0.to_lowercase())?;
                 let manifest = std::fs::read_to_string(dir.join("AppxManifest.xml")).unwrap_or_default();
                 let logo = manifest
                     .split("Square44x44Logo=\"")
                     .nth(1)
                     .and_then(|t| t.split('"').next())
                     .or_else(|| manifest.split("<Logo>").nth(1).and_then(|t| t.split('<').next()))
-                    .and_then(|l| super::store_logo(&dir, l))
+                    .and_then(|l| super::store_logo(dir, l))
                     .unwrap_or_default();
                 Some(Item { name, target: format!(r"shell:AppsFolder\{id}"), exe: String::new(), source: "store".into(), cover: None, logo, icon: None, dir: String::new() })
             })
             .collect()
+    }
+
+    /// Everything in the shell's Applications folder: (application id, name).
+    fn start_entries() -> windows::core::Result<Vec<(String, String)>> {
+        let mut out = Vec::new();
+        // SAFETY: COM on this (blocking) thread; each name the shell allocates is freed after it is read.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+            let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+            let text = |item: &IShellItem, form: SIGDN| -> Option<String> {
+                let p = item.GetDisplayName(form).ok()?;
+                let s = p.to_string().ok();
+                CoTaskMemFree(Some(p.0 as *const _));
+                s
+            };
+            loop {
+                let mut one = [None];
+                let mut got = 0u32;
+                if items.Next(&mut one, Some(&mut got)).is_err() || got == 0 {
+                    break;
+                }
+                let Some(item) = one[0].take() else { break };
+                if let (Some(id), Some(name)) = (text(&item, SIGDN_PARENTRELATIVEPARSING), text(&item, SIGDN_NORMALDISPLAY))
+                    && id.contains('!')
+                {
+                    out.push((id, name));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// This user's packages: family name (lower case) -> the folder it is installed in.
+    fn package_dirs() -> windows::core::Result<HashMap<String, PathBuf>> {
+        let mut out = HashMap::new();
+        for p in PackageManager::new()?.FindPackagesByUserSecurityId(&HSTRING::new())? {
+            let dir = p.InstalledPath().or_else(|_| p.InstalledLocation().and_then(|f| f.Path()));
+            if let (Ok(family), Ok(dir)) = (p.Id().and_then(|i| i.FamilyName()), dir) {
+                out.insert(family.to_string().to_lowercase(), PathBuf::from(dir.to_string()));
+            }
+        }
+        Ok(out)
     }
 }
 

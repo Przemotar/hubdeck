@@ -63,10 +63,11 @@ pub fn on_dx12() -> bool {
 
 /// A real card to compare pictures frame by frame on: none, or a software one, skips such tests.
 /// On CI's WARP a frame could miss its read-back under load, and the test saw a difference that
-/// was not there (sakura, mist; 2026-11-09); the owner's PC runs them on its card.
+/// was not there (sakura, mist; 2026-11-09), and the same came on CI's Mac, whose card is a borrowed one that
+/// does not call itself software (sakura, 2026-12-24): no machine of CI compares, the owner's PC does.
 #[cfg(test)]
 pub fn frames_comparable() -> bool {
-    get().is_some_and(|g| !g.software)
+    std::env::var_os("CI").is_none() && get().is_some_and(|g| !g.software)
 }
 
 /// The card in use, and when a lost one may be made again.
@@ -373,6 +374,12 @@ fn px_smooth(p: vec2<f32>) -> vec3<f32> {
 fn keep_bg(base: vec3<f32>) -> f32 {
     return smoothstep(0.13, 0.26, dot(base, vec3<f32>(0.299, 0.587, 0.114))) * 0.8;
 }
+// 1 when the key at panel pixel p has an icon, a label or a picture, else 0: a scene keeps calm and dark behind content
+// (`calm * filled(p)`) and is whole on an empty key
+fn filled(p: vec2<f32>) -> f32 {
+    let k = clamp(floor(p / vec2<f32>(100.0, 99.0)), vec2<f32>(0.0), vec2<f32>(4.0, 2.0));
+    return f32((u32(f.aux[14].z) >> u32(k.y * 5.0 + k.x)) & 1u);
+}
 // the layer's own number i of the 64 in `aux`
 fn aux_at(i: i32) -> f32 {
     return f.aux[i / 4][i % 4];
@@ -408,6 +415,9 @@ pub struct ShaderLayer {
     pub aux: [[f32; 4]; 16],
     /// Its `mask` is the icons' cover without labels ([`super::canvas::Inputs::icons`]).
     pub icons_only: bool,
+    /// Which mask and which panel its buffers hold ([`super::canvas::Inputs::mask_id`], `panel_id`; 0 = none known). Half a
+    /// megabyte and 130 KB went up for every picture although both stay as they are while the keys stand still (2026-12-23).
+    holds: std::cell::Cell<(u64, u64)>,
     /// Set only by tests: the layer acts as if its card were lost.
     lost_in_test: bool,
 }
@@ -435,6 +445,17 @@ impl ShaderLayer {
     /// A layer from its WGSL body (after [`PRELUDE`]) and the size of its state, in f32 cells (two
     /// buffers of it); None without a card or when the program does not compile.
     pub fn new(name: &str, body: &str, state: (u32, u32)) -> Option<Self> {
+        let (gpu, (layout, step, under, over)) = Self::compiled_for(name, body)?;
+        Self::with(gpu, layout, step, under, over, state)
+    }
+
+    /// Compiles a layer's program for later and makes nothing else: no buffers, no picture on the card.
+    pub fn compile_ahead(name: &str, body: &str) -> bool {
+        Self::compiled_for(name, body).is_some()
+    }
+
+    /// The card and the layer's program on it, compiled now or kept from before.
+    fn compiled_for(name: &str, body: &str) -> Option<(Arc<Gpu>, Compiled)> {
         let gpu = get()?;
         let device = &gpu.device;
         let code = format!("{PRELUDE}\n{body}");
@@ -446,7 +467,7 @@ impl ShaderLayer {
         };
         // the lock is let go before compiling (a guard in the match would hold it into the insert)
         let kept = compiled().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
-        let (layout, step, under, over) = match kept {
+        let program = match kept {
             Some(c) => c?,
             None => {
                 let c = Self::compile(device, name, &code, body);
@@ -457,7 +478,7 @@ impl ShaderLayer {
                 c?
             }
         };
-        Self::with(gpu.clone(), layout, step, under, over, state)
+        Some((gpu, program))
     }
 
     /// The layer's program compiled: its bind group layout and its `step`, `under` and `over`
@@ -567,6 +588,7 @@ impl ShaderLayer {
             state_size: state,
             aux: [[0.0; 4]; 16],
             icons_only: false,
+            holds: Default::default(),
             lost_in_test: false,
         })
     }
@@ -614,6 +636,26 @@ impl ShaderLayer {
             *k = [p.x, p.y, p.w, p.h];
         }
         self.gpu.queue.write_buffer(&self.keys, 0, bytemuck::cast_slice(&keys));
+    }
+
+    /// The picture on the panel goes up, unless it is the one that is there.
+    fn write_panel(&self, input: &super::canvas::Inputs, panel: &[u8]) {
+        let (mask, held) = self.holds.get();
+        if input.panel_id == 0 || input.panel_id != held {
+            // RGBA bytes are the u32s the shader reads (little-endian, as `unpack4x8unorm` wants)
+            self.gpu.queue.write_buffer(&self.src, 0, panel);
+            self.holds.set((mask, input.panel_id));
+        }
+    }
+
+    /// The content's cover, in the same way.
+    fn write_mask(&self, input: &super::canvas::Inputs) {
+        let (held, panel) = self.holds.get();
+        let mask = if self.icons_only && input.icons.len() == W * H { input.icons } else { input.mask };
+        if mask.len() == W * H && (input.mask_id == 0 || input.mask_id != held) {
+            self.gpu.queue.write_buffer(&self.mask, 0, mask);
+            self.holds.set((input.mask_id, panel));
+        }
     }
 
     pub fn step(&mut self, input: &super::canvas::Inputs, steps: u32) {
@@ -681,12 +723,8 @@ impl ShaderLayer {
         let q = &self.gpu.queue;
         q.write_buffer(&self.frame, 0, bytemuck::bytes_of(&self.frame(input, 0)));
         self.write_keys(input);
-        // RGBA bytes are the u32s the shader reads (little-endian, as `unpack4x8unorm` wants)
-        q.write_buffer(&self.src, 0, panel);
-        let mask = if self.icons_only && input.icons.len() == W * H { input.icons } else { input.mask };
-        if mask.len() == W * H {
-            q.write_buffer(&self.mask, 0, mask);
-        }
+        self.write_panel(input, panel);
+        self.write_mask(input);
         let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
@@ -711,21 +749,18 @@ impl ShaderLayer {
 /// have the program asked for ([`ShaderLayer::program`]). False when the card did not answer (the
 /// panel is then as it was).
 pub fn draw_chain(chain: &[(&ShaderLayer, &super::canvas::Inputs)], panel: &mut [u8], over: bool) -> bool {
-    let Some((first, _)) = chain.first() else { return true };
+    let Some((first, given)) = chain.first() else { return true };
     let gpu = &first.gpu;
     // a layer made on a card lost since then (all of a chain are made on the same one)
     if chain.iter().any(|(l, _)| l.is_stale() || !Arc::ptr_eq(&l.gpu, gpu)) {
         return false;
     }
     let q = &gpu.queue;
-    q.write_buffer(&first.src, 0, panel);
+    first.write_panel(given, panel);
     for (layer, input) in chain {
         q.write_buffer(&layer.frame, 0, bytemuck::bytes_of(&layer.frame(input, 0)));
         layer.write_keys(input);
-        let mask = if layer.icons_only && input.icons.len() == W * H { input.icons } else { input.mask };
-        if mask.len() == W * H {
-            q.write_buffer(&layer.mask, 0, mask);
-        }
+        layer.write_mask(input);
     }
     let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     for (i, (layer, _)) in chain.iter().enumerate() {
@@ -737,7 +772,11 @@ pub fn draw_chain(chain: &[(&ShaderLayer, &super::canvas::Inputs)], panel: &mut 
             pass.dispatch_workgroups((W as u32).div_ceil(16), (H as u32).div_ceil(16), 1);
         }
         let to = match chain.get(i + 1) {
-            Some((next, _)) => &next.src,
+            Some((next, _)) => {
+                // the card writes there itself
+                next.holds.set((next.holds.get().0, 0));
+                &next.src
+            }
             None => &layer.back,
         };
         enc.copy_buffer_to_buffer(&layer.dst, 0, to, 0, (W * H * 4) as u64);

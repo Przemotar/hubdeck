@@ -2676,12 +2676,13 @@
       ],
       "os": "windows",
       "sources": [
+        "https://docs.unity3d.com/2018.3/Documentation/Manual/UnityHotkeys.html",
         "https://docs.unity3d.com/Manual/PositioningGameObjects.html",
         "https://docs.unity3d.com/Manual/SceneViewNavigation.html",
         "https://docs.unity3d.com/Manual/GridShortcuts.html",
         "https://docs.unity3d.com/Manual/overlays.html"
       ],
-      "note": "The Unity 6 manual no longer publishes a full default list (Edit > Shortcuts shows it); only shortcuts named on current manual pages are here.",
+      "note": "The Unity 6 manual no longer publishes a full default list (Edit > Shortcuts shows it); here are those named on current manual pages, and Play and Pause from the last full list (2018.3).",
       "shortcuts": [
         {
           "keys": "Q",
@@ -2738,6 +2739,14 @@
         {
           "keys": "Ctrl+[",
           "does": "Shrink grid"
+        },
+        {
+          "keys": "Ctrl+P",
+          "does": "Play or stop the game"
+        },
+        {
+          "keys": "Ctrl+Shift+P",
+          "does": "Pause the game"
         }
       ]
     },
@@ -2748,6 +2757,7 @@
       ],
       "os": "macos",
       "sources": [
+        "https://docs.unity3d.com/2018.3/Documentation/Manual/UnityHotkeys.html",
         "https://docs.unity3d.com/Manual/PositioningGameObjects.html",
         "https://docs.unity3d.com/Manual/SceneViewNavigation.html",
         "https://docs.unity3d.com/Manual/GridShortcuts.html",
@@ -2809,9 +2819,17 @@
         {
           "keys": "Cmd+[",
           "does": "Shrink grid"
+        },
+        {
+          "keys": "Cmd+P",
+          "does": "Play or stop the game"
+        },
+        {
+          "keys": "Cmd+Shift+P",
+          "does": "Pause the game"
         }
       ],
-      "note": "The Unity 6 manual no longer publishes a full default list (Edit > Shortcuts shows it); only shortcuts named on current manual pages are here."
+      "note": "The Unity 6 manual no longer publishes a full default list (Edit > Shortcuts shows it); here are those named on current manual pages, and Play and Pause from the last full list (2018.3)."
     },
     {
       "app": "JetBrains Rider",

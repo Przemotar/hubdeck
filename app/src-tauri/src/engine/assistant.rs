@@ -58,6 +58,8 @@ pub enum AssistantEvent {
     Idea { idea: Idea, draft: Option<String>, dropped: Vec<String> },
     /// Answers it offers as buttons (`offer_choices`).
     Choices { choices: Vec<String>, multiple: bool },
+    /// It changes the deck (`change_deck`): the window puts the ways on trial. `target`: whose deck; None: a new one.
+    Change { target: Option<String>, ways: Vec<Way> },
     /// It remembered something about the user's taste (`remember`; shown, can be removed).
     Remembered { text: String },
     /// More power: Claude Code wants to use one of its own tools; the window asks the user.
@@ -114,11 +116,17 @@ pub async fn assistant_scan(app: AppHandle) -> Result<Scan, String> {
         connections_text(&settings, &|k| super::secrets::get(k).is_some())
     };
     let same = format!("{same}{connections}");
-    let profiles: Vec<String> = {
+    let (profiles, deck): (Vec<String>, String) = {
         let engine = app.state::<Engine>();
         let s = engine.lock();
-        s.store.profiles.values().filter(|p| !s.store.settings.drafts.contains(&p.id)).map(|p| p.name.clone()).collect()
+        let own = s.active_own().and_then(|id| s.store.profiles.get(&id)).cloned();
+        let counting = s.store.settings.count_presses;
+        let names = s.store.profiles.values().filter(|p| !s.store.settings.drafts.contains(&p.id)).map(|p| p.name.clone()).collect();
+        drop(s);
+        let counts = own.as_ref().filter(|_| counting).map(|p| super::presses::counts(&p.id).into_iter().map(|(c, n)| (c, n.count)).collect());
+        (names, own.map(|p| deck_text(&p, counts.as_ref())).unwrap_or_default())
     };
+    let same = format!("{deck}{same}");
     tauri::async_runtime::spawn_blocking(move || {
         let used: Vec<(String, f32, u32)> = super::usage::top(25).into_iter().map(|(exe, h, d)| (name_of(&exe), h, d)).filter(|(_, h, _)| *h >= 0.05).collect();
         let since = super::usage::since();
@@ -186,7 +194,29 @@ fn scan_text(used: Option<(&[Used], &str, &[String])>, modules: &[String], detac
 const RULES: &str = include_str!("assistant-rules.txt");
 
 fn rules(language: &str) -> String {
-    RULES.replace("{HOUSE}", &super::mcp::house_rule()).replace("{LANGUAGE}", language)
+    let [keep, other, undo, services] = window_words(language);
+    [("{KEEP}", keep), ("{OTHER}", other), ("{UNDO}", undo), ("{SERVICES}", services), ("{LANGUAGE}", language)]
+        .iter()
+        .fold(RULES.replace("{HOUSE}", &super::mcp::house_rule()), |text, (slot, word)| text.replace(slot, word))
+}
+
+/// The window's language by the code it sends ("pl"), in words for the model.
+fn language_name(code: &str) -> &'static str {
+    match code {
+        "pl" => "Polish",
+        "ja" => "Japanese",
+        _ => "English",
+    }
+}
+
+/// What the window calls the three buttons of a change on trial and the place where services are connected (`change.*`,
+/// `place.services`), so what Claude says to press is what is there (2026-12-23: it said "Zachowaj" for a button named "Zostaw").
+fn window_words(language: &str) -> [&'static str; 4] {
+    match language {
+        "Polish" => ["Zostaw", "Inaczej", "Cofnij", "Usługi, wtyczki"],
+        "Japanese" => ["残す", "別の形", "元に戻す", "サービス・プラグイン"],
+        _ => ["Keep", "Another way", "Undo", "Services, plugins"],
+    }
 }
 
 /// An idea the assistant proposes (its `<ideas>` block); the window shows it as a card.
@@ -383,7 +413,7 @@ fn connections_text(settings: &super::profile::Settings, has_secret: &dyn Fn(&st
         });
     let list = |v: &[&str]| if v.is_empty() { "none".to_string() } else { v.join(", ") };
     format!(
-        "\n- Services connected in HubDeck: {}; not connected: {} (never put a not-connected service's actions on keys; suggest connecting it in Settings > Connections instead)",
+        "\n- Services connected in HubDeck: {}; not connected: {} (never put a not-connected service's actions on keys; suggest connecting it under \"Services, plugins\" in the bar on the left of the window instead)",
         list(&on),
         list(&off)
     )
@@ -400,7 +430,7 @@ fn save_sketch(engine: &Engine, idea: &Idea) -> Result<(Option<String>, Vec<Stri
         let has = |k: &str| super::secrets::get(k).is_some();
         p.controls.retain(|id, b| match unconnected(&b.action, &settings, &has) {
             Some(service) => {
-                dropped.push(format!("{id}: {} needs {service}, which is not connected in HubDeck (Settings > Connections)", b.action));
+                dropped.push(format!("{id}: {} needs {service}, which is not connected in HubDeck (\"Services, plugins\" in the bar on the left)", b.action));
                 false
             }
             None => true,
@@ -453,6 +483,156 @@ fn sketch_notes(p: &Profile) -> Vec<String> {
         }
     }
     out
+}
+
+/// One way of a change as the window gets it: the whole profile, and the scene it is to wear (the window knows the scenes;
+/// "none" takes the scene off, None leaves it).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Way {
+    pub name: String,
+    pub profile: Profile,
+    pub scene: Option<String>,
+}
+
+/// The user's deck as the talk sees it: with a change on trial, what is on trial.
+pub fn api_deck(app: &AppHandle, id: &str) -> Result<Value, String> {
+    let engine = app.state::<Engine>();
+    let s = engine.lock();
+    let on_trial = s.change.as_ref().filter(|c| c.shown().target.as_deref() == Some(id)).and_then(|c| s.store.profiles.values().find(|p| c.is(&p.id)));
+    let mut p = on_trial.or_else(|| s.store.profiles.get(id)).cloned().ok_or_else(|| format!("no profile {id}"))?;
+    p.id = id.into();
+    let mut v = json!(p);
+    if on_trial.is_some() {
+        v["onTrial"] = json!(true);
+    }
+    Ok(v)
+}
+
+/// `change_deck`: every way is made and checked; then the window puts them on the deck, on trial.
+pub fn api_change(app: &AppHandle, body: &Value) -> Result<Value, String> {
+    let engine = app.state::<Engine>();
+    let new = body.get("newDeck").filter(|n| n.is_object());
+    let target = match new {
+        Some(_) => None,
+        None => Some(body["profile"].as_str().filter(|p| !p.is_empty()).map(str::to_string).or_else(|| engine.lock().active_own()).ok_or("which deck? give profile (list_profiles)")?),
+    };
+    let base: Profile = match (&target, new) {
+        (Some(id), _) => serde_json::from_value(api_deck(app, id)?).map_err(|e| e.to_string())?,
+        (None, Some(n)) => {
+            let mut p = Profile::new(n["name"].as_str().unwrap_or("Deck"));
+            p.apps = n["apps"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).map(str::to_string).collect();
+            p
+        }
+        _ => return Err("which deck?".into()),
+    };
+    let settings = engine.lock().store.settings.clone();
+    let has = |k: &str| super::secrets::get(k).is_some();
+    let (mut ways, mut errors, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    for w in body["ways"].as_array().into_iter().flatten().take(4) {
+        let name = w["name"].as_str().unwrap_or_default().trim().to_string();
+        let at = |e: String| format!("{name}: {e}");
+        match one_way(&base, w, &settings, &has) {
+            Ok((profile, more)) => {
+                notes.extend(more.into_iter().map(at));
+                ways.push(Way { name, profile, scene: w["scene"].as_str().filter(|s| !s.is_empty()).map(str::to_string) });
+            }
+            Err(e) => errors.extend(e.into_iter().map(at)),
+        }
+    }
+    if ways.iter().any(|w| w.name.is_empty()) {
+        return Err("every way needs a short name: it stands on the bar over the deck".into());
+    }
+    if ways.is_empty() || !errors.is_empty() {
+        return Err(format!("nothing is on the deck yet; fix these and call it again: {}", if errors.is_empty() { "give one to four ways".into() } else { errors.join("; ") }));
+    }
+    let names: Vec<String> = ways.iter().map(|w| w.name.clone()).collect();
+    let _ = app.emit(EVENT, AssistantEvent::Change { target, ways });
+    notes.dedup();
+    Ok(json!({"on_trial": names, "notes": notes}))
+}
+
+/// The base with one way's changes, and what is weak in them; or what is wrong.
+fn one_way(base: &Profile, w: &Value, settings: &super::profile::Settings, has: &dyn Fn(&str) -> bool) -> Result<(Profile, Vec<String>), Vec<String>> {
+    let (mut p, mut errors) = (base.clone(), Vec::new());
+    for page in w["pages"].as_array().into_iter().flatten() {
+        if let Ok(page) = serde_json::from_value::<super::profile::Page>(page.clone())
+            && !p.pages.iter().any(|x| x.id == page.id)
+        {
+            p.pages.push(page);
+        }
+    }
+    for c in w["clear"].as_array().into_iter().flatten().filter_map(|c| c.as_str()) {
+        // the key's hold and double press go with it
+        p.controls.retain(|id, _| id != c && !id.starts_with(&format!("{c}:")));
+    }
+    let mut changed = Profile { controls: Default::default(), ..p.clone() };
+    for (control, b) in w["set"].as_object().into_iter().flatten() {
+        if let Err(e) = super::api::control_kind(control, &p.pages).and_then(|_| super::guard::check_json(control, b, &p.apps)) {
+            errors.push(e);
+            continue;
+        }
+        match serde_json::from_value::<super::profile::Binding>(b.clone()) {
+            Ok(b) => {
+                if let Some(service) = unconnected(&b.action, settings, has) {
+                    errors.push(format!("{control}: {} needs {service}, which is not connected in HubDeck (\"Services, plugins\" in the bar on the left)", b.action));
+                }
+                changed.controls.insert(control.clone(), b);
+            }
+            Err(e) => errors.push(format!("{control}: not a valid binding: {e}")),
+        }
+    }
+    for (control, b) in &changed.controls {
+        super::api::check_binding(control, b, &p.pages, &mut errors, &mut Vec::new());
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    with_real_apps(&mut changed);
+    super::house::apply(&mut changed);
+    let notes = sketch_notes(&changed);
+    p.controls.extend(changed.controls);
+    // one look for every key at once (bigger labels, another finish)
+    if let Some(all) = w["allKeys"].as_object() {
+        for (id, b) in p.controls.iter_mut().filter(|(id, _)| id.rsplit('/').next().is_some_and(|c| c.starts_with("keys."))) {
+            let mut look = json!(b.look);
+            for (k, v) in all {
+                look[k.as_str()] = v.clone();
+            }
+            b.look = serde_json::from_value(look).map_err(|e| vec![format!("{id}: allKeys: {e}")])?;
+            super::api::check_binding(id, b, &p.pages, &mut errors, &mut Vec::new());
+        }
+        if !errors.is_empty() {
+            errors.truncate(3);
+            return Err(errors);
+        }
+    }
+    if let Some(edge) = w["edge"].as_str().filter(|e| !e.is_empty()) {
+        p.edge = Some(edge.into());
+    }
+    if w["panel"].is_object() {
+        p.panel = serde_json::from_value(w["panel"].clone()).map_err(|e| vec![format!("panel: {e}")])?;
+    }
+    let (wrong, _) = super::api::check_profile(&p);
+    // what the user's own keys had wrong before is not this change's fault
+    let before = super::api::check_profile(base).0;
+    let wrong: Vec<String> = wrong.into_iter().filter(|e| !before.contains(e)).collect();
+    if wrong.is_empty() { Ok((p, notes)) } else { Err(wrong) }
+}
+
+/// The deck in front of the user in one paragraph for the first message: what each control is called and does, and how
+/// often it was pressed when that is counted.
+fn deck_text(p: &Profile, counts: Option<&std::collections::BTreeMap<String, u64>>) -> String {
+    let each: Vec<String> = p
+        .controls
+        .iter()
+        .map(|(id, b)| {
+            let label = b.look.label.as_deref().unwrap_or_default().replace('\n', " ");
+            let pressed = counts.map(|c| format!(", {}x", c.get(id).copied().unwrap_or(0))).unwrap_or_default();
+            format!("{id} \"{label}\" ({}{pressed})", b.action)
+        })
+        .collect();
+    let scene = p.effects.as_ref().and_then(|e| e.theme.clone()).map(|t| format!(", scene {t}")).unwrap_or_default();
+    format!("\n- The deck in front of them now: \"{}\" (id {}{scene}): {}", p.name, p.id, if each.is_empty() { "nothing on it".into() } else { each.join("; ") })
 }
 
 /// `offer_choices`: answers as buttons under the message.
@@ -786,7 +966,7 @@ fn input_line(text: &str) -> String {
 /// params, the special hotkey names, the LED effects, the icons and the checked shortcut packs.
 pub fn catalog_text() -> String {
     let mut lines = vec!["HubDeck's actions (id (name): inputs; params; list_actions with search gives a param's options and help):".to_string()];
-    for a in super::actions::all().into_iter().filter(|a| super::games::GAMES_ENABLED || a.id != super::actions::GAMES) {
+    for a in super::actions::all().into_iter().filter(|a| super::actions::offered(a.id)) {
         let inputs: Vec<String> = a.inputs.iter().map(|i| format!("{i:?}").to_lowercase()).collect();
         let params: Vec<&str> = a.params.iter().map(|p| p.key).collect();
         lines.push(format!("- {} ({}): {}; {}", a.id, a.name, inputs.join("/"), if params.is_empty() { "no params".to_string() } else { params.join(", ") }));
@@ -808,7 +988,8 @@ fn start(app: &AppHandle, language: &str) -> Result<(), String> {
     let exe = super::mcp::exe()?;
     let Some(cli) = super::mcp::find_claude_cli() else { return Err("no-cli".into()) };
     let session = talk().session.clone();
-    let dir = std::env::temp_dir().join("hubdeck-assistant");
+    // a test copy has a folder of its own: two copies wrote one another's file, and a change went to the wrong deck (2026-12-23)
+    let dir = crate::automation::get().map_or_else(|| std::env::temp_dir().join("hubdeck-assistant"), |a| a.data_dir.join("assistant"));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // the assistant's own MCP server: only drafts can be changed, closing shortcuts go on a hold
     let mut entry = super::mcp::assistant_entry(&exe);
@@ -943,7 +1124,7 @@ pub fn assistant_send(app: AppHandle, message: String, scan: Option<String>, lan
     if super::mcp::find_claude_cli().is_none() {
         return Err("no-cli".into());
     }
-    let polish = language == "pl";
+    let language = language_name(&language);
     let (first, running) = {
         let mut t = talk();
         if t.busy {
@@ -962,7 +1143,7 @@ pub fn assistant_send(app: AppHandle, message: String, scan: Option<String>, lan
                 _ => message,
             };
             if !running {
-                start(&app, if polish { "Polish" } else { "English" })?;
+                start(&app, language)?;
             }
             let mut t = talk();
             let Some(stdin) = t.stdin.as_mut() else { return Err("Claude Code did not start".into()) };
@@ -1154,7 +1335,7 @@ pub async fn assistant_info(engine: tauri::State<'_, Engine>, language: String) 
     };
     tauri::async_runtime::spawn_blocking(move || {
         let (default_model, default_effort) = claude_defaults();
-        let language = if language == "pl" { "Polish" } else { "English" };
+        let language = language_name(&language);
         let folder = std::env::temp_dir().join("hubdeck-assistant").to_string_lossy().to_string();
         let (session, model, (context_used, context_window)) = {
             let t = talk();
@@ -1362,7 +1543,20 @@ mod tests {
         assert!(odd[1].deck.is_some());
         let (_, with_keys) = split_ideas(r#"<ideas>[{"title":"T","keys":[{"label":"Play","icon":"play"}]}]</ideas>"#);
         assert_eq!(with_keys[0].keys[0].icon, "play");
-        assert!(rules("Polish").contains("in Polish, the language of their window") && !rules("Polish").contains("{HOUSE}"));
+        assert!(rules("Polish").contains("in Polish until they have written") && !rules("Polish").contains("{HOUSE}"));
+    }
+
+    #[test]
+    fn the_rules_name_the_buttons_as_the_window_does() {
+        let (ours, japanese) = (include_str!("../../../src/i18n.ts"), include_str!("../../../src/locales/ja.json"));
+        for language in ["English", "Polish", "Japanese"] {
+            let words = window_words(language);
+            for (key, word) in ["change.keep", "change.other", "change.undo", "place.services"].iter().zip(words) {
+                assert!(if language == "Japanese" { japanese } else { ours }.contains(&format!("\"{key}\": \"{word}\"")), "{language}: {key} is {word}");
+                assert!(rules(language).contains(word), "{language}: {word} is in the rules");
+            }
+            assert!(!["{KEEP}", "{OTHER}", "{UNDO}", "{SERVICES}", "{LANGUAGE}"].iter().any(|slot| rules(language).contains(slot)));
+        }
     }
 
     #[test]
@@ -1406,6 +1600,32 @@ mod tests {
         let dir = if mac.is_dir() { mac } else { std::path::Path::new(&home).join("dev.hubdeck.app") };
         super::super::installed::init(&dir);
         println!("known: {:?}", known_installed());
+    }
+
+    #[test]
+    fn a_change_touches_what_it_names_and_says_what_is_wrong() {
+        let mut p = Profile::new("Mine");
+        p.controls = serde_json::from_value(json!({
+            "keys.0": {"action": "core.media", "params": {"command": "playPause"}, "look": {"label": "Play"}},
+            "keys.0:hold": {"action": "core.media", "params": {"command": "next"}},
+            "keys.1": {"action": "core.mic", "params": {}, "look": {"label": "Mic"}},
+        }))
+        .unwrap();
+        let settings = super::super::profile::Settings::default();
+        let go = |w: Value| one_way(&p, &w, &settings, &|_| false);
+        let (q, _) = go(json!({"clear": ["keys.0"], "set": {"keys.5": {"action": "core.timer", "params": {"minutes": 25}, "look": {"label": "Focus"}}}, "allKeys": {"labelSize": 15}})).unwrap();
+        assert_eq!(q.controls.keys().map(String::as_str).collect::<Vec<_>>(), ["keys.1", "keys.5"]);
+        assert!(q.controls.values().all(|b| b.look.label_size == Some(15)) && q.controls["keys.1"].action == "core.mic");
+        // wrong ones come back with their reason, nothing half done
+        assert!(go(json!({"set": {"keys.99": {"action": "core.mic"}}})).is_err());
+        assert!(go(json!({"set": {"keys.2": {"action": "no.such"}}})).unwrap_err()[0].contains("no.such"));
+        assert!(go(json!({"set": {"keys.2": {"action": "ha.toggle", "params": {}}}})).unwrap_err().iter().any(|e| e.contains("Home Assistant")));
+        assert!(go(json!({"allKeys": {"labelSize": 90}})).is_err());
+        assert!(go(json!({"set": {"keys.2": {"action": "core.run", "params": {"command": "x"}}}})).is_err(), "no commands from the talk");
+        // a key on a page that comes with the same change
+        assert!(go(json!({"pages": [{"id": "cut", "name": "Cut"}], "set": {"cut/keys.0": {"action": "core.mic"}}})).is_ok());
+        let said = deck_text(&p, Some(&[("keys.1".to_string(), 7)].into_iter().collect()));
+        assert!(said.contains("keys.1 \"Mic\" (core.mic, 7x)") && said.contains("keys.0 \"Play\" (core.media, 0x)"), "{said}");
     }
 
     #[test]

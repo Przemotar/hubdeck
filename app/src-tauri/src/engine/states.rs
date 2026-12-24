@@ -340,7 +340,12 @@ pub fn items(values: &HashMap<String, String>, name: &str) -> Vec<Item> {
 
 /// Does anything an app reports wait for the user (the edge pulses then)?
 pub fn any_waiting(values: &HashMap<String, String>) -> bool {
-    values.iter().any(|(k, v)| k.starts_with(PREFIX) && serde_json::from_str::<Item>(v).is_ok_and(|i| i.state == "waiting"))
+    waiting(values).next().is_some()
+}
+
+/// The names of the items that wait for the user.
+pub fn waiting(values: &HashMap<String, String>) -> impl Iterator<Item = &String> {
+    values.iter().filter(|(k, v)| k.starts_with(PREFIX) && serde_json::from_str::<Item>(v).is_ok_and(|i| i.state == "waiting")).map(|(k, _)| k)
 }
 
 /// What a state control shows: the main line, the second, its color and icon.
@@ -348,7 +353,7 @@ pub fn face(params: &Value, look: &Look, values: &HashMap<String, String>) -> (S
     let name = param_str(params, "name");
     let caption = look.label.clone().filter(|l| !l.trim().is_empty());
     if name.trim().is_empty() {
-        return ("Set up".into(), caption.or(Some("App state".into())), "#8a8a96", "circle-dot");
+        return (super::localize::say("Set up").into(), caption.or(Some(super::localize::say("App state").into())), "#8a8a96", "circle-dot");
     }
     let list = items(values, name);
     if name.trim().ends_with(".*") {
@@ -357,7 +362,7 @@ pub fn face(params: &Value, look: &Look, values: &HashMap<String, String>) -> (S
         let working = list.iter().filter(|i| i.state == "working").count();
         let (n, state, word) = if waiting > 0 { (waiting, "waiting", "waiting") } else { (working, "working", "working") };
         let (color, icon) = if list.is_empty() { look_of("offline") } else { look_of(state) };
-        return (if list.is_empty() { "–".into() } else { n.to_string() }, caption.or(Some(word.into())), color, icon);
+        return (if list.is_empty() { "–".into() } else { n.to_string() }, caption.or(Some(super::localize::say(word).into())), color, icon);
     }
     let Some(item) = list.into_iter().next() else {
         let (color, icon) = look_of("offline");
@@ -371,6 +376,9 @@ pub fn face(params: &Value, look: &Look, values: &HashMap<String, String>) -> (S
 
 /// A key's look for an app's state: the state's icon in its color, the item's name and its line.
 pub fn key_look(params: &Value, look: Look, values: &HashMap<String, String>, blink: bool) -> Look {
+    if param_str(params, "name").trim().is_empty() {
+        return super::render::unset_key(look, "activity", super::localize::say("App state"));
+    }
     let (main, second, color, icon) = face(params, &look, values);
     // an item waiting for the user pulses (motion with a meaning: calm keys stand still)
     let pulse = blink && color == look_of("waiting").0;

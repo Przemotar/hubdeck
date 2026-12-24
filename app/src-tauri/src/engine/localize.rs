@@ -20,6 +20,24 @@ pub fn polish() -> bool {
     *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) == "pl"
 }
 
+/// A date the deck shows, by chrono's pattern, its names of days and months in the window's language
+/// (a Polish deck said "WED 23 Dec", 2026-12-23).
+pub fn date(now: chrono::NaiveDateTime, pattern: &str) -> String {
+    date_in(now, pattern, polish())
+}
+
+fn date_in(now: chrono::NaiveDateTime, pattern: &str, polish: bool) -> String {
+    use chrono::Datelike;
+    if !polish {
+        return now.format(pattern).to_string();
+    }
+    let day = ["pon", "wt", "śr", "czw", "pt", "sob", "nd"][now.weekday().num_days_from_monday() as usize];
+    let short = ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"][now.month0() as usize];
+    let long = ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"][now.month0() as usize];
+    let pattern = pattern.replace("%a", day).replace("%b", short).replace("%B", long).replace("Week %V", "Tydzień %V").replace("Day %-j of %Y", "Dzień %-j z %Y");
+    now.format(&pattern).to_string()
+}
+
 /// English -> Polish for names and labels of what HubDeck makes.
 const PL: &[(&str, &str)] = &[
     ("1 star", "1 gwiazdka"),
@@ -33,6 +51,15 @@ const PL: &[(&str, &str)] = &[
     ("Ability Q", "Zdolność Q"),
     ("Add edit", "Dodaj cięcie"),
     ("Address", "Adres"),
+    ("Allow?", "Zezwolić?"),
+    ("App state", "Stan programu"),
+    ("Calendar", "Kalendarz"),
+    ("Command", "Polecenie"),
+    ("Sensor", "Czujnik"),
+    ("Set up", "Ustaw"),
+    ("press", "wciśnij"),
+    ("waiting", "czeka"),
+    ("working", "pracuje"),
     ("Adjust", "Korekta"),
     ("Advancements", "Postępy"),
     ("Alchemy", "Alchemia"),
@@ -97,7 +124,7 @@ const PL: &[(&str, &str)] = &[
     ("Direct select", "Bezpośrednie"),
     ("Discord & meetings", "Discord i spotkania"),
     ("Discord deafen", "Discord bez dźwięku"),
-    ("Discord mute", "Discord wycisz"),
+    ("Discord mute", "Wycisz Discord"),
     ("Discover HubDeck", "Poznaj HubDeck"),
     ("Disk free", "Wolne miejsce"),
     ("Drop", "Wyrzuć"),
@@ -330,6 +357,11 @@ const PL: &[(&str, &str)] = &[
     ("Zoom mute", "Zoom wycisz"),
 ];
 
+/// A word the engine puts on the deck, in the window's language.
+pub fn say(en: &'static str) -> &'static str {
+    if polish() { polish_word(en).unwrap_or(en) } else { en }
+}
+
 fn polish_word(en: &str) -> Option<&'static str> {
     PL.iter().find(|(e, _)| *e == en).map(|(_, p)| *p)
 }
@@ -525,6 +557,16 @@ mod tests {
     fn every_word_hubdeck_makes_has_its_polish() {
         let missing: Vec<String> = everything().into_iter().filter(|w| polish_word(w).is_none() && !same(w)).collect();
         assert!(missing.is_empty(), "add these to PL (or to SAME when they stay as they are): {missing:?}");
+    }
+
+    #[test]
+    fn dates_speak_the_windows_language() {
+        let t = chrono::NaiveDate::from_ymd_opt(2026, 12, 23).unwrap().and_hms_opt(16, 27, 0).unwrap();
+        let both = |p: &str| (date_in(t, p, false), date_in(t, p, true));
+        assert_eq!(both("%a %-d %b"), ("Wed 23 Dec".into(), "śr 23 gru".into()));
+        assert_eq!(both("%B %Y"), ("December 2026".into(), "grudzień 2026".into()));
+        assert_eq!(both("Week %V"), ("Week 52".into(), "Tydzień 52".into()));
+        assert_eq!(both("Day %-j of %Y"), ("Day 357 of 2026".into(), "Dzień 357 z 2026".into()));
     }
 
     #[test]

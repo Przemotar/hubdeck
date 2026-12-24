@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::profile::Look;
 
-/// Sessions not heard from this long are dropped (a closed terminal sends no SessionEnd).
+/// Sessions not heard from this long are dropped, when it is not known which program they run in ([`Fleet::forget_closed`]).
 const FORGET_AFTER: Duration = Duration::from_secs(6 * 3600);
 /// A waiting key blinks between its two colors this often.
 pub const PULSE: Duration = Duration::from_millis(600);
@@ -40,7 +40,7 @@ impl State {
     }
 
     /// Background color of a session key; a waiting one blinks to `PULSE_ALT`.
-    fn color(self) -> &'static str {
+    pub fn color(self) -> &'static str {
         match self {
             State::Ready => "#2a2933",
             State::Working => "#1e3a8a",
@@ -54,7 +54,7 @@ impl State {
     }
 }
 
-const PULSE_ALT: &str = "#f59e0b";
+pub const PULSE_ALT: &str = "#f59e0b";
 
 #[derive(Debug, Clone)]
 pub struct Session {
@@ -68,6 +68,27 @@ pub struct Session {
     pub slot: usize,
     pub since: Instant,
     pub heard: Instant,
+    /// The Claude Code it runs in: the process and when it started (a number is given out again after a while).
+    pub runs_in: Option<(u32, u64)>,
+}
+
+/// The Claude Code this hook was started by: the nearest program above it with that name, its number and its start.
+/// Asked once a session and at each prompt, not at every tool.
+fn claude_above() -> Option<(u32, u64)> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    let mut at = sys.process(Pid::from_u32(std::process::id()))?.parent();
+    for _ in 0..12 {
+        let p = sys.process(at?)?;
+        let name = p.name().to_string_lossy().to_lowercase();
+        // installed by npm it runs as node
+        if name.starts_with("claude") || name.trim_end_matches(".exe") == "node" {
+            return Some((p.pid().as_u32(), p.start_time()));
+        }
+        at = p.parent();
+    }
+    None
 }
 
 /// Every live session, by id.
@@ -101,8 +122,12 @@ impl Fleet {
         let cwd = m["cwd"].as_str().unwrap_or("").to_string();
         let free_slot = (0..).find(|s| !self.sessions.values().any(|x| x.slot == *s)).unwrap_or(0);
         let new = !self.sessions.contains_key(id);
-        let entry = self.sessions.entry(id.to_string()).or_insert_with(|| Session { project: project_name(&cwd), cwd: cwd.clone(), state, tool: None, slot: free_slot, since: now, heard: now });
+        let entry =
+            self.sessions.entry(id.to_string()).or_insert_with(|| Session { project: project_name(&cwd), cwd: cwd.clone(), state, tool: None, slot: free_slot, since: now, heard: now, runs_in: None });
         entry.heard = now;
+        if let (Some(pid), Some(from)) = (m["pid"].as_u64(), m["pidFrom"].as_u64()) {
+            entry.runs_in = Some((pid as u32, from));
+        }
         if !cwd.is_empty() && entry.cwd != cwd {
             entry.project = project_name(&cwd);
             entry.cwd = cwd;
@@ -124,11 +149,35 @@ impl Fleet {
         before != self.sessions.len()
     }
 
+    /// Drop sessions whose Claude Code is gone (a closed terminal sends no SessionEnd, and the session stood on the deck for
+    /// hours); true when one went.
+    pub fn forget_closed(&mut self) -> bool {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        let pids: Vec<Pid> = self.sessions.values().filter_map(|s| Some(Pid::from_u32(s.runs_in?.0))).collect();
+        if pids.is_empty() {
+            return false;
+        }
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, ProcessRefreshKind::nothing());
+        self.keep_running(|pid, from| sys.process(Pid::from_u32(pid)).is_some_and(|p| p.start_time() == from))
+    }
+
+    fn keep_running(&mut self, runs: impl Fn(u32, u64) -> bool) -> bool {
+        let before = self.sessions.len();
+        self.sessions.retain(|_, s| s.runs_in.is_none_or(|(pid, from)| runs(pid, from)));
+        before != self.sessions.len()
+    }
+
     /// Sessions in slot order.
     pub fn list(&self) -> Vec<&Session> {
         let mut v: Vec<&Session> = self.sessions.values().collect();
         v.sort_by_key(|s| s.slot);
         v
+    }
+
+    /// Every session with its id.
+    pub fn all(&self) -> impl Iterator<Item = (&str, &Session)> {
+        self.sessions.iter().map(|(id, s)| (id.as_str(), s))
     }
 
     pub fn by_slot(&self, slot: usize) -> Option<&Session> {
@@ -139,6 +188,11 @@ impl Fleet {
         self.sessions.values().filter(|s| s.state.waits()).count()
     }
 
+    /// The sessions that wait for a permission, by their names in the fleet.
+    pub fn asking(&self) -> impl Iterator<Item = &String> {
+        self.sessions.iter().filter(|(_, s)| s.state == State::Permission).map(|(id, _)| id)
+    }
+
     /// Something waits, so keys and the edge blink.
     pub fn pulsing(&self) -> bool {
         self.sessions.values().any(|s| s.state == State::Permission)
@@ -147,7 +201,15 @@ impl Fleet {
     /// Look of a session key: project name, state, color; a session needing permission blinks.
     pub fn key_look(&self, slot: usize, base: &Look, now: Instant, epoch: Instant) -> Look {
         let Some(s) = self.by_slot(slot) else {
-            return Look { label: Some(format!("Agent {}\n–", slot + 1)), icon: Some("bot".into()), bg: Some("#141418".into()), fg: Some("#6c6b7b".into()), ..base.clone() };
+            return Look {
+                label: Some(format!("Agent {}", slot + 1)),
+                icon: Some("bot".into()),
+                icon_color: Some("#7d7b8c".into()),
+                bg: Some("#141418".into()),
+                fg: Some("#8a899a".into()),
+                lit: Some(false),
+                ..base.clone()
+            };
         };
         let blink = s.state == State::Permission && (now.duration_since(epoch).as_millis() / PULSE.as_millis()) % 2 == 1;
         let second = match (&s.tool, s.state) {
@@ -169,6 +231,11 @@ impl Fleet {
             face: true,
             ..base.clone()
         }
+    }
+
+    /// No session at all.
+    pub fn quiet(&self) -> bool {
+        self.list().is_empty()
     }
 
     /// What the dial shows: the selected session and how many wait.
@@ -249,7 +316,13 @@ pub fn run_hook() {
     let Some(dir) = data_dir() else { return };
     let (Ok(token), Ok(port)) = (std::fs::read_to_string(dir.join("api-token")), std::fs::read_to_string(dir.join("api-http-port"))) else { return };
     let Ok(port) = port.trim().parse::<u16>() else { return };
-    let body = hook_report(&input).to_string();
+    let mut told = hook_report(&input);
+    if matches!(told["hook"].as_str(), Some("SessionStart" | "UserPromptSubmit"))
+        && let Some((pid, from)) = claude_above()
+    {
+        (told["pid"], told["pidFrom"]) = (pid.into(), from.into());
+    }
+    let body = told.to_string();
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else { return };
     let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
@@ -462,6 +535,33 @@ mod tests {
         assert!(f.report(&hook("alpha", "SessionEnd", None), t));
         assert!(f.list().is_empty());
         assert!(!f.report(&json!({"hook": "Stop"}), t), "no session id: ignored");
+    }
+
+    #[test]
+    fn a_session_goes_with_its_claude_code() {
+        let t = Instant::now();
+        let mut f = Fleet::default();
+        let mut open = hook("open", "SessionStart", None);
+        (open["pid"], open["pidFrom"]) = (json!(10), json!(500));
+        let mut shut = hook("shut", "SessionStart", None);
+        (shut["pid"], shut["pidFrom"]) = (json!(11), json!(500));
+        for h in [open, shut, hook("unknown", "SessionStart", None)] {
+            f.report(&h, t);
+        }
+        // a tool's report has no number: what is known stays
+        f.report(&hook("shut", "PreToolUse", None), t);
+        assert!(f.keep_running(|pid, from| (pid, from) == (10, 500)));
+        assert_eq!(f.list().iter().map(|s| s.project.as_str()).collect::<Vec<_>>(), ["open", "unknown"]);
+        assert!(!f.keep_running(|pid, _| pid == 10), "nothing more to forget");
+        // this very program runs; the same number from another time does not
+        let me = std::process::id();
+        let mut sys = sysinfo::System::new();
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(me)]), true);
+        let from = sys.process(sysinfo::Pid::from_u32(me)).unwrap().start_time();
+        f.sessions.get_mut("open").unwrap().runs_in = Some((me, from));
+        assert!(!f.forget_closed());
+        f.sessions.get_mut("open").unwrap().runs_in = Some((me, from + 100));
+        assert!(f.forget_closed());
     }
 
     #[test]

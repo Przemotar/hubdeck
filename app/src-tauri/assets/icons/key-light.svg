@@ -1,0 +1,17 @@
+<!-- HubDeck's own, on the grid of Lucide -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect x="6" y="9.500" width="12" height="10" rx="2.500" />
+  <path d="M12 3v2.500" />
+  <path d="m4.500 5.500 1.800 1.800" />
+  <path d="m19.500 5.500-1.800 1.800" />
+</svg>

@@ -169,10 +169,10 @@ pub fn previews() -> Vec<Preview> {
             let l = &f.binding.look;
             let svg = match f.id {
                 "volume" => render::dial_svg(l, Some((Some(0.72), "Volume")), 0),
-                "clock" => render::time_dial_svg(l, &now.format("%H:%M").to_string(), Some(&now.format("%a %-d %b").to_string()), None, 0),
+                "clock" => render::clock_dial_svg(l, &now.format("%H:%M").to_string(), Some(&super::localize::date(now.naive_local(), "%a %-d %b")), 38.0, true, 0),
                 "nowPlaying" => render::now_playing_dial_svg(l, Some(("Midnight City", "M83", true, None)), Some(0.4), 0),
-                "cpu" => render::dial_svg(l, Some((Some(0.37), "CPU")), 0),
-                "gpuTemp" => render::dial_svg(l, Some((Some(0.54), "GPU temp")), 0),
+                "cpu" => render::monitor_dial_svg(l, super::monitor::Metric::Cpu, Some(37.0), Some(58.0), &render::sample_load(), false, 0),
+                "gpuTemp" => render::monitor_dial_svg(l, super::monitor::Metric::GpuTemp, Some(54.0), None, &[], false, 0),
                 "timer" => render::time_dial_svg(l, "4:32", Some("Timer"), Some(0.9), 0),
                 "weather" => {
                     let fc = super::live::Forecast {
@@ -185,10 +185,7 @@ pub fn previews() -> Vec<Preview> {
                     };
                     render::weather_dial_svg(l, Some(&fc), Some(12.0), render::WeatherView::default(), 0.4, false, 0)
                 }
-                "pet" => {
-                    let p = super::pet::Pet::load(std::path::Path::new("/nonexistent-hubdeck-preview"));
-                    super::pet::dial_svg(&p, super::pet::Mood::Happy, 0.5, std::time::Instant::now(), 0)
-                }
+                "pet" => super::pet::portrait(),
                 "pomodoro" => {
                     let mut p = super::timer::pomodoro_of(&f.binding.params);
                     p.done = 2;

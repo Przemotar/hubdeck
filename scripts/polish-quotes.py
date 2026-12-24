@@ -22,7 +22,7 @@ FOLD = str.maketrans("ąćęłńóśźż", "acelnoszz")
 QUOTED = re.compile(r'["“„]([^"”]{3,300})["”]')
 COMMENT = re.compile(r"^\s*(//|#|\*|/\*|<!--|--)")
 SKIP_DIRS = {".git", "node_modules", "target", "locales"}
-SKIP_FILES = {"i18n.ts", "localize.rs"}
+SKIP_FILES = {"i18n.ts", "localize.rs", "changelog.pl.md"}
 TEXT = {".rs", ".ts", ".tsx", ".js", ".mjs", ".py", ".ps1", ".sh", ".wgsl", ".css", ".html", ".md", ".txt", ".m", ".toml", ".yml", ".yaml"}
 
 

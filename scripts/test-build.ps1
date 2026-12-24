@@ -12,7 +12,8 @@ $ErrorActionPreference = "Stop"
 # the machine slowed down); cargo and rustc started from here inherit it
 (Get-Process -Id $PID).PriorityClass = "Idle"
 $root = Split-Path -Parent $PSScriptRoot
-$env:CARGO_TARGET_DIR = Join-Path $root "target\test-build"
+# a worktree's build can share the main checkout's cache: HUBDECK_BUILD_TARGET=<main>\target\test-build (2026-12-21)
+$env:CARGO_TARGET_DIR = if ($env:HUBDECK_BUILD_TARGET) { $env:HUBDECK_BUILD_TARGET } else { Join-Path $root "target\test-build" }
 $env:CARGO_PROFILE_RELEASE_LTO = "thin"
 # at most half the processor's cores, the compile jobs and the final optimisation's threads alike
 # (owner's "1 a", 2026-10-26: the PC stays smooth, a build takes ~7-8 min instead of ~5)
@@ -39,4 +40,6 @@ try {
 } finally {
     Pop-Location
 }
+# another whole copy of the program stays behind after every change: the old ones go (2026-12-22)
+if (Test-Path $py) { & $py -X utf8 -I (Join-Path $root "scripts\target-prune.py") }
 "test build done in {0:N1} min" -f ((Get-Date) - $started).TotalMinutes

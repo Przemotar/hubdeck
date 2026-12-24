@@ -166,6 +166,7 @@ Audio Mixer 5 % in the first 10 s then 0 % (71 MB).
 | Plugin | System | Result |
 |---|---|---|
 | Essentials for Spotify 1.2.0.0 (Node, ntanis-dev) | macOS, 2026-10-13 | Installs, its icons on keys and in the window, its setup page opens through `openUrl`, global settings kept; play/pause and next work on the owner's deck. After its first setup it showed "no device" until the plugin was restarted (HubDeck restarted only the plugin); to look into: whether Stream Deck sends something after `setGlobalSettings` that this plugin waits for. Needs the user's own Spotify app (developer.spotify.com) and Premium. |
+| StarDeck 1.0.1 (Star Citizen's makers, native) | Windows, 2026-12-22, a test copy without the game | Installs, connects, 22 actions, keys and dials draw OFFLINE, 16-22 MB; its own 15-key layout becomes a profile of seven pages (Installed plugins > Use its layout) and its page key turns them. Not tried with the game |
 
 ## Sources
 

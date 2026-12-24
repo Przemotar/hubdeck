@@ -5,6 +5,8 @@ fn main() {
         println!("cargo:rerun-if-changed=src/macos/appvolume.m");
         println!("cargo:rerun-if-changed=src/macos/listen.m");
         println!("cargo:rerun-if-changed=src/macos/power.m");
+        println!("cargo:rerun-if-changed=src/macos/players.m");
+        println!("cargo:rerun-if-changed=src/macos/audiodev.m");
         // built for macOS 12 like the app: what is newer (process taps, 14.2) is weak-linked and
         // checked with @available at run time
         cc::Build::new()
@@ -12,6 +14,8 @@ fn main() {
             .file("src/macos/appvolume.m")
             .file("src/macos/listen.m")
             .file("src/macos/power.m")
+            .file("src/macos/players.m")
+            .file("src/macos/audiodev.m")
             .flag("-fobjc-arc")
             .flag("-mmacosx-version-min=12.0")
             .compile("hubdeck_mac_hw");

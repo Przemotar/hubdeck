@@ -62,8 +62,16 @@ if ($running) {
 }
 
 function Install-And-Start($file) {
-    $p = Start-Process -FilePath $file -ArgumentList "/S" -PassThru -Wait
-    if ($p.ExitCode -ne 0) { Write-Error "the installer ended with $($p.ExitCode)" }
+    # each step of a connected Claude Code session starts hubdeck.exe for a moment (`--claude-hook`), and an installer that
+    # meets one gives up with 2 (2026-12-22, 07:24: the deck stood without HubDeck): again, up to eight times
+    for ($try = 1; $try -le 8; $try++) {
+        $p = Start-Process -FilePath $file -ArgumentList "/S" -PassThru -Wait
+        if ($p.ExitCode -eq 0) { break }
+        Write-Output "try ${try}: the installer ended with $($p.ExitCode)"
+        Start-Sleep -Milliseconds (300 * $try)
+    }
+    # never leave the deck without the app: what is there is started, then the failure is told
+    $failed = $p.ExitCode
     # a silent NSIS install may start the app itself; start it in the tray only if it did not
     Start-Sleep -Seconds 2
     if (-not (Get-Process -Name hubdeck -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })) {
@@ -73,6 +81,7 @@ function Install-And-Start($file) {
         $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "`"$exe`" --hidden" }
         if ($r.ReturnValue -ne 0) { Write-Error "starting HubDeck failed: $($r.ReturnValue)" }
     }
+    if ($failed -ne 0) { Write-Error "the installer ended with $failed; the version from before runs" }
 }
 
 # the log from here on is this install's start: read 20 s of it after the install, and on a panic,

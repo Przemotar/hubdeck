@@ -61,7 +61,7 @@ try {
   const profile = state.profiles.find((p) => p.id === state.active) ?? state.profiles[0];
 
   // 1. a font on the deck, Japanese on a key
-  await settings("Text on the deck");
+  await settings("Icons and text");
   const select = page.locator("#deck-font");
   await select.scrollIntoViewIfNeeded();
   const fonts = await select.locator("option").allTextContents();

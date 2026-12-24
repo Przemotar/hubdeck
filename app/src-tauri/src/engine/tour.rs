@@ -1,14 +1,14 @@
-//! The tour (owner, 2026-10-13: "show, then ask, then build"; `docs/ASSISTANT-TOUR.md`, after an
-//! audit): HubDeck makes a home deck for this person at once (their modules, their system, what
-//! they do most at the computer, their apps and games), shows it on the deck as a draft and walks
-//! them through it part by part; each part can be kept or left out and has one or two looks. No
-//! AI is needed. Nothing of theirs changes: the deck, the microphone and the volume come back on
+//! The first minutes (owner, 2026-12-23, "touch it, then decide", in place of the tour of 2026-10-13): HubDeck makes a home
+//! deck for this person at once (their modules, their system, what they do most at the computer, their apps and games), shows
+//! it on the deck as a draft and has them touch up to five things of it; each stays, or gets another job, or goes. No question
+//! at the door and no AI needed. Nothing of theirs changes: the deck, the microphone and the volume come back on
 //! Exit, and at the next start after a crash. While it runs, actions that would go live, record or
 //! end something only say so (`tour_dry_run`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use super::Engine;
-use super::profile::{Page, Profile};
+use super::profile::{Effects, Page, Profile};
 use super::volume::{self, Target};
 
 /// What the person does most at the computer (one tap; HubDeck suggests one from what it sees).
@@ -136,21 +136,35 @@ pub struct Stop {
     pub controls: Vec<String>,
     /// The control the "Try it" task is about.
     pub try_control: Option<String>,
-    /// "One control, many jobs": the gestures to try, in order (`keys.5:hold`, `knobs.2:double`).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub tasks: Vec<String>,
-    /// "Your dial, many faces": the dial looks shown, by the gallery's ids; `look` picks one.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub faces: Vec<&'static str>,
 }
 
-/// The dial looks the tour offers (owner's pick, 2026-10-14: the dial is what stands out).
-const DIAL_FACES: [&str; 8] = ["nowPlaying", "pet", "clock", "pomodoro", "weather", "timer", "cpu", "volume"];
+/// What the round screen can show while nothing is touched, by the gallery's names; the first is what the deck is made with.
+const DIAL_FACES: [&str; 3] = ["nowPlaying", "clock", "volume"];
+
+/// One thing to touch and decide about (`Tour.tsx` has the words).
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    /// `sound`, `mic`, `apps`, `look` or `rest`.
+    pub id: &'static str,
+    /// What the words are about: for the sound `knobs`, `faders`, `dial` or `keys`.
+    pub on: &'static str,
+    /// The part of the deck it decides about, for `tour_set`.
+    pub stop: &'static str,
+    /// What is touched (`knobs.2`); None: it is picked in the window.
+    pub control: Option<String>,
+    /// The name it carries, and the names of those that do the same beside it.
+    pub label: String,
+    pub others: Vec<String>,
+    /// The looks to give in its place.
+    pub instead: Vec<usize>,
+}
 
 /// The tour as the window sees it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
+    pub steps: Vec<Step>,
     pub draft: String,
     pub focus: Focus,
     pub kit: &'static str,
@@ -162,7 +176,7 @@ pub struct View {
     pub rollers: bool,
 }
 
-/// Before a tour: what HubDeck suggests and why (the window pre-selects it).
+/// What is on this computer, for the examples at the assistant's start.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
@@ -179,6 +193,9 @@ pub struct Suggestion {
 struct Choices {
     keep: HashMap<String, bool>,
     look: HashMap<String, usize>,
+    /// The finale's living deck (owner's "1 a", 2026-12-21); None = the keys as they are.
+    #[serde(default)]
+    scene: Option<Effects>,
 }
 
 /// What was on before the tour, put back after it (also from `tour.json` after a crash).
@@ -197,6 +214,8 @@ struct Tour {
 }
 
 static TOUR: Mutex<Option<Tour>> = Mutex::new(None);
+/// The step about programs is on: their keys only say what they would do.
+static APPS: AtomicBool = AtomicBool::new(false);
 
 const LOOP: &[u8] = include_bytes!("../../resources/tour/loop.wav");
 
@@ -367,11 +386,11 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
     // Mochi on the dial, the screensavers
     let fun_page = true;
     for sid in stop_ids(ctx) {
-        let mut stop = Stop { id: sid, keep: keep(sid), look: look(sid), looks: 1, controls: Vec::new(), try_control: None, tasks: Vec::new(), faces: Vec::new() };
+        let mut stop = Stop { id: sid, keep: keep(sid), look: look(sid), looks: 1, controls: Vec::new(), try_control: None };
         match sid {
             "volume" => {
-                stop.looks = 2;
-                let colored = look(sid) == 1;
+                stop.looks = 3;
+                let colored = true;
                 let paint = |mut b: Value, colored: bool| {
                     if colored {
                         let label = b["look"]["label"].as_str().unwrap_or_default().to_string();
@@ -384,7 +403,7 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
                 // macOS 14.2+ sets each app's volume too (process taps; it asks once for System Audio Recording)
                 let mut list: Vec<Value> = Vec::new();
                 {
-                    let front = if ctx.focus == Focus::Games { ctx.tr("Game", "Gra") } else { ctx.tr("App in front", "Na wierzchu") };
+                    let front = if ctx.focus == Focus::Games { ctx.tr("Game", "Gra") } else { ctx.tr("This app", "Ten program") };
                     list.push(volume_of("front", "", &front, "app-window"));
                     if !call_exe.is_empty() {
                         list.push(volume_of("app", call_exe, call_name, "headphones"));
@@ -406,12 +425,27 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
                     five.push(system.clone());
                     let n = five.len();
                     for (i, b) in five.into_iter().enumerate() {
-                        put(&mut stop, &format!("faders.{i}"), paint(b, colored));
+                        // one for the whole computer: the others wait for a job
+                        if look(sid) == 0 || i + 1 == n {
+                            put(&mut stop, &format!("faders.{i}"), paint(b, colored));
+                        }
                     }
                     stop.try_control = Some(format!("faders.{}", n - 1));
                 } else if ctx.has("knobs") {
                     let mut three: Vec<Value> = list.iter().filter(|b| b["params"]["target"] != "system").take(2).cloned().collect();
                     three.push(system.clone());
+                    // what the person said instead: one knob for the whole computer, or the song under it
+                    match look(sid) {
+                        1 => {
+                            three = vec![
+                                binding("core.brightness", json!({}), &ctx.tr("Brightness", "Jasność"), "sun-medium"),
+                                binding("core.scroll", json!({"axis": "vertical", "amount": 3}), &ctx.tr("Scroll", "Przewijanie"), "arrow-up-down"),
+                                system.clone(),
+                            ]
+                        }
+                        2 => three[0] = binding("core.nowPlaying", json!({"turn": "seek"}), &ctx.tr("The song", "Piosenka"), "music"),
+                        _ => {}
+                    }
                     for (i, b) in three.into_iter().enumerate() {
                         put(&mut stop, &format!("knobs.{i}"), paint(b, colored));
                     }
@@ -433,20 +467,32 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
                     stop.try_control = Some("keys.14".into());
                 }
             }
+            // nobody to talk to: another job for the key, and the call app's keys beside it go
+            "mute" if look(sid) > 0 => {
+                stop.looks = 3;
+                let b = match look(sid) {
+                    1 => binding("core.launch", json!({"target": if ctx.mac { "Notes" } else { "notepad.exe" }}), &ctx.tr("Note", "Notatka"), "pen-line"),
+                    _ if cfg!(windows) => binding(super::cutout::ACTION, json!({}), &ctx.tr("Cut-out", "Wycinek"), "crop"),
+                    _ => hotkey(ctx, "Win+Shift+S", "Cmd+Shift+4", &ctx.tr("Screenshot", "Zrzut"), "camera"),
+                };
+                put(&mut stop, "keys.5", b);
+                stop.try_control = Some("keys.5".into());
+            }
             "mute" => {
+                stop.looks = 3;
                 put(&mut stop, "keys.5", binding("core.mic", json!({}), &ctx.tr("Mic", "Mikrofon"), "mic"));
                 stop.try_control = Some("keys.5".into());
                 match ctx.call {
                     Some("discord") => {
-                        put(&mut stop, "keys.6", hotkey(ctx, "Ctrl+Shift+M", "Cmd+Shift+M", &ctx.tr("Discord mute", "Discord mute"), "mic-off"));
+                        put(&mut stop, "keys.6", hotkey(ctx, "Ctrl+Shift+M", "Cmd+Shift+M", &ctx.tr("Discord mute", "Wycisz Discord"), "mic-off"));
                         put(&mut stop, "keys.7", hotkey(ctx, "Ctrl+Shift+D", "Cmd+Shift+D", &ctx.tr("Deafen", "Wycisz dźwięk"), "headphones"));
                     }
                     Some("teams") => {
-                        put(&mut stop, "keys.6", hotkey(ctx, "Ctrl+Shift+M", "Cmd+Shift+M", &ctx.tr("Teams mute", "Teams mute"), "mic-off"));
+                        put(&mut stop, "keys.6", hotkey(ctx, "Ctrl+Shift+M", "Cmd+Shift+M", &ctx.tr("Teams mute", "Wycisz Teams"), "mic-off"));
                         put(&mut stop, "keys.7", hotkey(ctx, "Ctrl+Shift+O", "Cmd+Shift+O", &ctx.tr("Camera", "Kamera"), "video-off"));
                     }
                     Some("zoom") => {
-                        put(&mut stop, "keys.6", hotkey(ctx, "Alt+A", "Cmd+Shift+A", &ctx.tr("Zoom mute", "Zoom mute"), "mic-off"));
+                        put(&mut stop, "keys.6", hotkey(ctx, "Alt+A", "Cmd+Shift+A", &ctx.tr("Zoom mute", "Wycisz Zoom"), "mic-off"));
                         put(&mut stop, "keys.7", hotkey(ctx, "Alt+V", "Cmd+Shift+V", &ctx.tr("Camera", "Kamera"), "video-off"));
                     }
                     _ => {
@@ -456,13 +502,20 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
             }
             "music" => {
                 if ctx.has("dial") {
-                    stop.looks = 2;
+                    stop.looks = 3;
                     let turn = if look(sid) == 1 { "seek" } else { "volume" };
                     // for the user's music app (owner, 2026-10-14: a press paused a video in Firefox
                     // instead of starting Spotify)
                     let player = ctx.music.as_deref().filter(|_| !ctx.mac).unwrap_or("");
-                    put(&mut stop, "dial", binding("core.nowPlaying", json!({"turn": turn, "player": player}), &ctx.tr("Now playing", "Teraz gra"), "music"));
-                    put(&mut stop, "keys.8", binding("core.media", json!({"command": "next"}), &ctx.tr("Next", "Następny"), "skip-forward"));
+                    if look(sid) == 2 {
+                        put(&mut stop, "dial", binding("core.scroll", json!({"axis": "vertical", "amount": 3}), &ctx.tr("Scroll", "Przewijanie"), "arrow-up-down"));
+                    } else {
+                        put(&mut stop, "dial", binding("core.nowPlaying", json!({"turn": turn, "player": player}), &ctx.tr("Now playing", "Teraz gra"), "music"));
+                    }
+                    // the player's own row has it already
+                    if ctx.focus != Focus::Music {
+                        put(&mut stop, "keys.8", binding("core.media", json!({"command": "next"}), &ctx.tr("Next", "Następny"), "skip-forward"));
+                    }
                     stop.try_control = Some("dial".into());
                 } else {
                     put(&mut stop, "keys.8", binding("core.nowPlaying", json!({"turn": "volume"}), &ctx.tr("Now playing", "Teraz gra"), "music"));
@@ -546,12 +599,15 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
             }
             "gestures" => {
                 // the Mic key: a hold turns all sound off
-                put(&mut stop, "keys.5:hold", binding("core.volume", json!({"target": "system"}), &ctx.tr("Sound off", "Bez dźwięku"), "volume-x"));
-                stop.tasks.push("keys.5:hold".into());
+                let mic = keep("mute") && look("mute") == 0;
+                if mic {
+                    put(&mut stop, "keys.5:hold", binding("core.volume", json!({"target": "system"}), &ctx.tr("Sound off", "Bez dźwięku"), "volume-x"));
+                }
                 // the System knob (or a key without knobs): a double press switches speakers and headphones
-                let (control, task) = if ctx.has("knobs") { ("knobs.2:double", "knobs.2:double") } else { ("keys.6:double", "keys.6:double") };
-                put(&mut stop, control, binding("core.audioDevice", json!({"kind": "output", "device": ""}), &ctx.tr("Speakers / headphones", "Głośniki / słuchawki"), "headphones"));
-                stop.tasks.push(task.into());
+                let control = if ctx.has("knobs") { Some("knobs.2:double") } else { mic.then_some("keys.6:double") };
+                if let Some(control) = control {
+                    put(&mut stop, control, binding("core.audioDevice", json!({"kind": "output", "device": ""}), &ctx.tr("Speakers / headphones", "Głośniki / słuchawki"), "headphones"));
+                }
                 // the dial: a hold opens the music app
                 if ctx.has("dial") {
                     let b = match ctx.music.as_deref() {
@@ -559,12 +615,9 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
                         None => binding("core.media", json!({"command": "next"}), &ctx.tr("Next", "Następny"), "skip-forward"),
                     };
                     put(&mut stop, "dial:hold", b);
-                    stop.tasks.push("dial:hold".into());
                 }
-                stop.try_control = stop.tasks.first().map(|t| t.split(':').next().unwrap_or(t).to_string());
             }
             "dial" => {
-                stop.faces = DIAL_FACES.to_vec();
                 stop.looks = DIAL_FACES.len();
                 // the first is what the dial is now (the music); the others come from the dial gallery
                 let face = super::gallery::faces().into_iter().find(|f| f.id == DIAL_FACES[look(sid).min(DIAL_FACES.len() - 1)]);
@@ -578,6 +631,11 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
                 // each look brings its own double press and hold (none: the one from before goes)
                 if let Some(face) = &face {
                     for gesture in ["dial:double", "dial:hold"] {
+                        // but the first one keeps the hold "One control, many jobs" taught a step before (2026-12-22: the guide said
+                        // "hold: open Spotify" and the dial went back a song)
+                        if look(sid) == 0 && gesture == "dial:hold" && keep("gestures") {
+                            continue;
+                        }
                         let b = face.extra.iter().find(|(g, _)| *g == gesture).map(|(_, b)| serde_json::to_value(b).unwrap_or_default()).unwrap_or(Value::Null);
                         put(&mut stop, gesture, b);
                     }
@@ -589,6 +647,32 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
             _ => {}
         }
         stops.push(stop);
+    }
+    // no hole in the first deck (2026-12-23: a player's deck had one, and three once nobody was to talk to): a key nothing took gets a
+    // tool the deck does not have yet. The microphone's own key may stay empty, its owner said so; the ninth is the way to Fun
+    if ctx.has("keys") {
+        let has = |c: &serde_json::Map<String, Value>, b: &Value| c.values().any(|x| x["action"] == b["action"] && x["params"] == b["params"]);
+        let mut tools = vec![
+            hotkey(ctx, "Win+Shift+S", "Cmd+Shift+4", &ctx.tr("Screenshot", "Zrzut"), "camera"),
+            binding(super::actions::TIMER, json!({"minutes": 25}), &ctx.tr("Focus 25", "Skupienie 25"), "timer"),
+            hotkey(ctx, "Win+L", "Ctrl+Cmd+Q", &ctx.tr("Lock", "Zablokuj"), "lock"),
+            binding(super::actions::MONITOR, json!({"metric": "cpu"}), &ctx.tr("CPU", "Procesor"), "cpu"),
+            binding("core.media", json!({"command": "playPause"}), &ctx.tr("Play", "Graj"), "play"),
+            binding(super::actions::CLOCK, json!({}), &ctx.tr("Clock", "Zegar"), "clock"),
+            hotkey(ctx, "Ctrl+C", "Cmd+C", &ctx.tr("Copy", "Kopiuj"), "copy"),
+            hotkey(ctx, "Ctrl+V", "Cmd+V", &ctx.tr("Paste", "Wklej"), "clipboard-paste"),
+            hotkey(ctx, "Ctrl+Z", "Cmd+Z", &ctx.tr("Undo", "Cofnij"), "undo-2"),
+            hotkey(ctx, "Ctrl+F", "Cmd+F", &ctx.tr("Find", "Znajdź"), "search"),
+        ]
+        .into_iter();
+        for i in (0..15).filter(|i| !matches!(i, 5 | 9)) {
+            let key = format!("keys.{i}");
+            if controls.contains_key(&key) {
+                continue;
+            }
+            let Some(tool) = tools.find(|b| !has(&controls, b)) else { break };
+            controls.insert(key, tool);
+        }
     }
     // the Fun page: HubDeck's own animations to look through, Mochi on the dial and off again,
     // the screensavers one after another, and the way back
@@ -629,6 +713,8 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
     }
     let kit = match ctx.kit() {
         "faders" => ctx.tr("faders", "suwaki"),
+        "dialKnobs" if !ctx.has("knobs") => ctx.tr("dial", "dial"),
+        "dialKnobs" if !ctx.has("dial") => ctx.tr("knobs", "gałki"),
         "dialKnobs" => ctx.tr("dial and knobs", "dial i gałki"),
         _ => ctx.tr("keys", "klawisze"),
     };
@@ -645,6 +731,7 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
     }
     // the rainbow edge, or one calm color
     p.edge = if keep("superRainbow") { None } else { Some("#8B7CF6".into()) };
+    p.effects = choices.scene.clone();
     super::assistant::with_real_apps(&mut p);
     super::house::apply(&mut p);
     (p, stops)
@@ -652,8 +739,59 @@ fn build(ctx: &Ctx, choices: &Choices, id: &str) -> (Profile, Vec<Stop>) {
 
 // ---------- the tour's life ----------
 
-fn view_of(t: &Tour, draft: &str, stops: Vec<Stop>) -> View {
+/// The things to touch on this deck, in their order: those it has.
+fn steps(ctx: &Ctx, choices: &Choices, p: &Profile, stops: &[Stop]) -> Vec<Step> {
+    let label = |c: &str| p.controls.get(c).and_then(|b| b.look.label.clone()).unwrap_or_default();
+    let others = |kind: &str, not: &str| -> Vec<String> { (0..5).map(|i| format!("{kind}.{i}")).filter(|c| c != not).map(|c| label(&c)).filter(|l| !l.is_empty()).collect() };
+    let mut out = Vec::new();
+    // the one that sets the whole computer: what the tour's own sound follows
+    let sound = |on, stop, control: &str, instead: &[usize]| Step {
+        id: "sound",
+        on,
+        stop,
+        control: Some(control.into()),
+        label: label(control),
+        others: if matches!(on, "knobs" | "faders") { others(on, control) } else { Vec::new() },
+        instead: instead.to_vec(),
+    };
+    match ctx.kit() {
+        "faders" => out.push(sound("faders", "volume", "faders.4", &[1])),
+        _ if ctx.has("knobs") => out.push(sound("knobs", "volume", "knobs.2", &[1, 2])),
+        _ if ctx.has("dial") => out.push(sound("dial", "music", "dial", &[1, 2])),
+        _ => out.push(sound("keys", "volume", "keys.14", &[])),
+    }
+    if ctx.has("keys") {
+        // a note needs a program that is surely there, a live piece of the screen is on Windows only so far
+        let instead = if cfg!(windows) {
+            vec![1, 2]
+        } else if cfg!(target_os = "macos") {
+            vec![1]
+        } else {
+            Vec::new()
+        };
+        out.push(Step { id: "mic", stop: "mute", control: Some("keys.5".into()), label: ctx.tr("Mic", "Mikrofon"), instead, ..Step::default() });
+        // the first of their programs whose keys HubDeck knows
+        if let Some((i, (_, name, _))) = ctx.for_keys().take(5).enumerate().find(|(_, (exe, _, _))| knows(exe)) {
+            out.push(Step { id: "apps", stop: "apps", control: Some(format!("keys.{i}")), label: super::apps::key_label(name), ..Step::default() });
+        }
+        out.push(Step { id: "look", ..Step::default() });
+    }
+    // the dial's turn is its face, too: given to scrolling, it has nothing to show
+    let scrolls = choices.look.get("music") == Some(&2);
+    if stops.iter().any(|s| s.id == "dial") && !scrolls {
+        out.push(Step { id: "rest", stop: "dial", ..Step::default() });
+    }
+    out
+}
+
+/// Whether HubDeck has keys for this program.
+fn knows(exe: &str) -> bool {
+    super::starter::preset_for(exe).is_some() || super::shortcuts::own_pack(exe).is_some()
+}
+
+fn view_of(t: &Tour, draft: &str, p: &Profile, stops: Vec<Stop>) -> View {
     View {
+        steps: steps(&t.ctx, &t.choices, p, &stops),
         draft: draft.to_string(),
         focus: t.ctx.focus,
         kit: t.ctx.kit(),
@@ -679,7 +817,7 @@ fn save_and_show(engine: &Engine, p: Profile) -> Result<(), String> {
     engine.try_profile(Some(&id))
 }
 
-/// What HubDeck would suggest, before anything is made (the first screen of the tour).
+/// What HubDeck sees here, for the assistant's examples.
 #[tauri::command]
 pub async fn tour_suggest(app: AppHandle, language: String) -> Result<Suggestion, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -690,22 +828,22 @@ pub async fn tour_suggest(app: AppHandle, language: String) -> Result<Suggestion
     .map_err(|e| e.to_string())
 }
 
-/// Make the deck for `focus` and show it on the deck; a tour that runs is ended first.
+/// Make the deck and show it; a tour that runs is ended first.
 #[tauri::command]
-pub async fn tour_start(app: AppHandle, focus: Focus, language: String) -> Result<View, String> {
+pub async fn tour_start(app: AppHandle, language: String) -> Result<View, String> {
     tauri::async_runtime::spawn_blocking(move || {
         end(&app, false)?;
         let engine = app.state::<Engine>();
-        let ctx = context(&app, Some(focus), language.starts_with("pl"));
+        let ctx = context(&app, None, language.starts_with("pl"));
         let draft = uuid::Uuid::new_v4().to_string();
         let snapshot = take_snapshot(&draft);
         let _ = std::fs::write(snapshot_file(&engine), serde_json::to_vec(&snapshot).unwrap_or_default());
         let choices = Choices::default();
         let (p, stops) = build(&ctx, &choices, &draft);
-        save_and_show(&engine, p)?;
+        save_and_show(&engine, p.clone())?;
         engine.lock().tour_dry_run = true;
         let t = Tour { ctx, choices, snapshot };
-        let view = view_of(&t, &draft, stops);
+        let view = view_of(&t, &draft, &p, stops);
         *TOUR.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
         Ok(view)
     })
@@ -720,6 +858,24 @@ pub async fn tour_set(app: AppHandle, stop: String, keep: Option<bool>, look: Op
     tauri::async_runtime::spawn_blocking(move || set_now(&app, stop, keep, look)).await.map_err(|e| e.to_string())?
 }
 
+/// The finale: the deck comes alive with a preset's layers (the window knows the presets), or goes
+/// back to its plain keys (None).
+#[tauri::command]
+pub async fn tour_scene(app: AppHandle, effects: Option<Effects>) -> Result<View, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = app.state::<Engine>();
+        let mut guard = TOUR.lock().unwrap_or_else(|e| e.into_inner());
+        let t = guard.as_mut().ok_or("no tour runs")?;
+        t.choices.scene = effects;
+        let draft = t.snapshot.draft.clone();
+        let (p, stops) = build(&t.ctx, &t.choices, &draft);
+        save_and_show(&engine, p.clone())?;
+        Ok(view_of(t, &draft, &p, stops))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn set_now(app: &AppHandle, stop: String, keep: Option<bool>, look: Option<usize>) -> Result<View, String> {
     let engine = app.state::<Engine>();
     let mut guard = TOUR.lock().unwrap_or_else(|e| e.into_inner());
@@ -732,8 +888,54 @@ fn set_now(app: &AppHandle, stop: String, keep: Option<bool>, look: Option<usize
     }
     let draft = t.snapshot.draft.clone();
     let (p, stops) = build(&t.ctx, &t.choices, &draft);
-    save_and_show(&engine, p)?;
-    Ok(view_of(t, &draft, stops))
+    save_and_show(&engine, p.clone())?;
+    Ok(view_of(t, &draft, &p, stops))
+}
+
+/// The step about programs: `ask` before the press (their keys only say what they open, or the window with the question would
+/// be covered), `show` after it: the program's own keys are on the deck; `off`: the deck as it was. `mic`: the microphone as it was.
+#[tauri::command]
+pub async fn tour_stage(app: AppHandle, stage: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = app.state::<Engine>();
+        let guard = TOUR.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(t) = guard.as_ref() else { return Ok(()) };
+        if stage == "mic" {
+            if let Some(muted) = t.snapshot.mic_muted {
+                on_audio_thread(move || volume::set_mute(&Target::Mic, muted));
+            }
+            return Ok(());
+        }
+        let was = APPS.swap(matches!(stage.as_str(), "ask" | "show"), Ordering::Relaxed);
+        if stage == "ask" || (stage != "show" && !was) {
+            return Ok(());
+        }
+        let draft = t.snapshot.draft.clone();
+        let (mut p, _) = build(&t.ctx, &t.choices, &draft);
+        if stage == "show"
+            && let Some((exe, name, path)) = t.ctx.for_keys().take(5).find(|(exe, _, _)| knows(exe))
+        {
+            let theirs = super::starter::for_app(exe, name, path.as_deref().unwrap_or(exe), None, Some(&t.ctx.kinds));
+            let key = |c: &String| c.starts_with("keys.");
+            p.controls.retain(|c, _| !key(c));
+            p.controls.extend(theirs.controls.into_iter().filter(|(c, _)| key(c)));
+            super::assistant::with_real_apps(&mut p);
+        }
+        save_and_show(&engine, p)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Their programs' keys come up with the programs: the ready profiles are switched on (they wait for this word, 2026-10-14).
+fn switch_in(engine: &Engine) -> Result<(), String> {
+    let mut s = engine.lock();
+    let ready: Vec<Profile> = s.store.settings.ready.iter().filter_map(|id| s.store.profiles.get(id)).filter(|p| p.switch_in == Some(false)).cloned().collect();
+    for mut p in ready {
+        p.switch_in = None;
+        s.store.save_profile(p).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// The tour's own sound (the volume stop): something to hear when nothing else plays.
@@ -752,14 +954,6 @@ pub fn tour_sound(app: AppHandle, on: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Show a screensaver on the deck for a few seconds (the finale).
-#[tauri::command]
-pub fn tour_saver(app: AppHandle, effect: String) -> Result<(), String> {
-    let effect = if super::saver::scene(&effect).is_some() { effect } else { "aurora".into() };
-    app.state::<Engine>().lock().saver_preview = Some((effect, Instant::now() + Duration::from_secs(8)));
-    Ok(())
-}
-
 /// How long a control blinks on the hardware when the tour points at it (or until it is touched).
 const HIGHLIGHT_FOR: Duration = Duration::from_secs(10);
 
@@ -774,7 +968,12 @@ pub fn tour_highlight(app: AppHandle, control: Option<String>) {
 /// The end: keep the deck (and make it home) or throw it away. What was turned on the way (the
 /// microphone, the volume) comes back either way.
 #[tauri::command]
-pub fn tour_finish(app: AppHandle, keep: bool, home: bool) -> Result<Option<String>, String> {
+pub async fn tour_finish(app: AppHandle, keep: bool, home: bool, apps: bool) -> Result<Option<String>, String> {
+    // off the window's thread: a choice still being put on the deck is waited for
+    tauri::async_runtime::spawn_blocking(move || finish(&app, keep, home, apps)).await.map_err(|e| e.to_string())?
+}
+
+fn finish(app: &AppHandle, keep: bool, home: bool, apps: bool) -> Result<Option<String>, String> {
     let (draft, saver) = {
         let guard = TOUR.lock().unwrap_or_else(|e| e.into_inner());
         let t = guard.as_ref().ok_or("no tour runs")?;
@@ -782,6 +981,9 @@ pub fn tour_finish(app: AppHandle, keep: bool, home: bool) -> Result<Option<Stri
     };
     let engine = app.state::<Engine>();
     if keep {
+        if apps {
+            switch_in(&engine)?;
+        }
         engine.settle_draft(&draft, true)?;
         super::nudge::tour_kept(&draft);
         super::presses::forget_profile(&draft);
@@ -799,18 +1001,19 @@ pub fn tour_finish(app: AppHandle, keep: bool, home: bool) -> Result<Option<Stri
             }
         }
     }
-    end(&app, keep)?;
+    end(app, keep)?;
     Ok(keep.then_some(draft))
 }
 
 /// Exit at any time: the deck as it was, the draft gone.
 #[tauri::command]
-pub fn tour_exit(app: AppHandle) -> Result<(), String> {
-    end(&app, false)
+pub async fn tour_exit(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || end(&app, false)).await.map_err(|e| e.to_string())?
 }
 
 /// End a running tour: the audio back, no more dry run; the draft is thrown away unless `kept`.
 fn end(app: &AppHandle, kept: bool) -> Result<(), String> {
+    APPS.store(false, Ordering::Relaxed);
     let Some(t) = TOUR.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(()) };
     let engine = app.state::<Engine>();
     {
@@ -842,6 +1045,13 @@ pub fn recover(app: &AppHandle) {
 
 /// Actions that go live, record or end something: during the tour they only say what they would do.
 pub fn dry_run_says(action: &str, polish: bool) -> Option<&'static str> {
+    if APPS.load(Ordering::Relaxed) {
+        return match action {
+            "core.launch" | "core.game" => Some(if polish { "Tu: otwiera program" } else { "Would open it" }),
+            "core.hotkey" | "core.text" => Some(if polish { "Tu: skrót programu" } else { "Its shortcut" }),
+            _ => None,
+        };
+    }
     Some(match (action, polish) {
         ("obs.stream" | "streamlabs.stream", false) => "Would go live",
         ("obs.stream" | "streamlabs.stream", true) => "Tu: na żywo",
@@ -938,7 +1148,7 @@ mod tests {
         let (p, stops) = build(&ctx(&["keys", "dial", "knobs"], Focus::Mixed), &ch, "t3");
         // without the music part the dial sets the volume
         assert_eq!(p.controls["dial"].action, "core.volume");
-        assert!(p.controls["knobs.0"].look.led.is_some());
+        assert_eq!((p.controls["knobs.0"].action.as_str(), p.controls["knobs.2"].action.as_str()), ("core.brightness", "core.volume"), "one knob for the whole computer");
         assert!(!stops.iter().find(|s| s.id == "music").unwrap().keep);
     }
 
@@ -949,6 +1159,17 @@ mod tests {
         assert!(p.controls.contains_key("fun/keys.14"));
         assert_eq!(p.pages.len(), 1);
         assert!(!p.controls.contains_key("fun/keys.10") || p.controls["fun/keys.10"].action.is_empty(), "no dial: no Mochi key");
+    }
+
+    #[test]
+    fn the_finales_scene_is_on_the_deck_and_survives_a_later_choice() {
+        let scene = Effects { theme: Some("clockwork".into()), layers: vec![super::super::profile::Layer { kind: "clockwork".into(), ..Default::default() }], ..Effects::default() };
+        let mut ch = Choices { scene: Some(scene.clone()), ..Choices::default() };
+        let c = ctx(&["keys", "dial", "knobs"], Focus::Mixed);
+        assert_eq!(build(&c, &Choices::default(), "t10").0.effects, None, "nothing before the finale");
+        assert_eq!(build(&c, &ch, "t10").0.effects, Some(scene.clone()));
+        ch.keep.insert("music".into(), false);
+        assert_eq!(build(&c, &ch, "t10").0.effects, Some(scene));
     }
 
     #[test]
@@ -975,24 +1196,97 @@ mod tests {
         assert!(p.controls["fun/keys.0"].action.is_empty());
     }
 
+    fn walk(kinds: &[&str], ch: &Choices) -> (Profile, Vec<Step>) {
+        let c = Ctx { apps: vec![("odd.exe".into(), "Odd".into(), None), ("chrome.exe".into(), "Google Chrome".into(), None)], ..ctx(kinds, Focus::Mixed) };
+        let (p, stops) = build(&c, ch, "t5");
+        let s = steps(&c, ch, &p, &stops);
+        (p, s)
+    }
+
     #[test]
-    fn many_jobs_on_a_key_a_knob_and_the_dial_and_the_dial_s_faces() {
+    fn five_things_to_touch_and_only_what_the_deck_has() {
+        let ids = |s: &[Step]| s.iter().map(|x| x.id).collect::<Vec<_>>();
+        // no program's keys are checked on Linux yet (`shortcuts.json`), so nothing of a program is touched there
+        let known = knows("chrome.exe");
+        assert_eq!(known, !cfg!(target_os = "linux"));
+        let want = |list: &[&'static str]| list.iter().copied().filter(|x| known || *x != "apps").collect::<Vec<_>>();
+        let (p, all) = walk(&["keys", "dial", "knobs", "rollers"], &Choices::default());
+        assert_eq!(ids(&all), want(&["sound", "mic", "apps", "look", "rest"]));
+        assert_eq!((all[0].on, all[0].control.as_deref(), all[0].others.len()), ("knobs", Some("knobs.2"), 2));
+        if known {
+            assert_eq!(all[2].control.as_deref(), Some("keys.1"), "the program whose keys are known, not the first one");
+        }
+        for s in all.iter().filter_map(|s| s.control.as_ref()) {
+            assert!(p.controls.contains_key(s), "{s} is on the deck");
+        }
+        assert_eq!(walk(&["keys", "faders"], &Choices::default()).1[0].on, "faders");
+        let (_, few) = walk(&["keys", "dial"], &Choices::default());
+        assert_eq!((few[0].on, few[0].stop), ("dial", "music"));
+        let (_, keys) = walk(&["keys"], &Choices::default());
+        assert_eq!((ids(&keys), keys[0].on), (want(&["sound", "mic", "apps", "look"]), "keys"));
+        assert_eq!(ids(&walk(&["dial"], &Choices::default()).1), ["sound", "rest"]);
+    }
+
+    #[test]
+    fn what_is_said_instead_is_on_the_deck() {
         let mut ch = Choices::default();
-        let (p, stops) = build(&ctx(&["keys", "dial", "knobs"], Focus::Mixed), &ch, "t5");
-        let gestures = stops.iter().find(|s| s.id == "gestures").unwrap();
-        assert_eq!(gestures.tasks, vec!["keys.5:hold", "knobs.2:double", "dial:hold"]);
-        assert!(p.controls.contains_key("keys.5:hold") && p.controls.contains_key("knobs.2:double") && p.controls.contains_key("dial:hold"));
-        assert_eq!(stops.iter().find(|s| s.id == "dial").unwrap().faces.len(), 8);
-        // another face: the dial shows it, with its own hold and double press
-        ch.look.insert("dial".into(), 2);
-        let (p, _) = build(&ctx(&["keys", "dial", "knobs"], Focus::Mixed), &ch, "t5");
-        assert_eq!(p.controls["dial"].action, super::super::actions::CLOCK);
-        assert_eq!(super::super::actions::param_str(&p.controls["dial:hold"].params, "press"), "stopwatchReset");
-        assert_eq!(super::super::actions::param_str(&p.controls["dial:double"].params, "press"), "hours");
-        // no dial: no dial part, and the knob task stays
-        let (_, stops) = build(&ctx(&["keys", "faders"], Focus::Mixed), &Choices::default(), "t6");
-        assert!(!stops.iter().any(|s| s.id == "dial"));
-        assert_eq!(stops.iter().find(|s| s.id == "gestures").unwrap().tasks, vec!["keys.5:hold", "keys.6:double"]);
+        ch.look.insert("mute".into(), 1);
+        ch.look.insert("volume".into(), 2);
+        ch.look.insert("dial".into(), 1);
+        let (p, _) = walk(&["keys", "dial", "knobs"], &ch);
+        assert_eq!(p.controls["keys.5"].action, "core.launch");
+        assert!(!p.controls.contains_key("keys.5:hold"), "nothing of a call is left around it");
+        assert_eq!((p.controls["knobs.0"].action.as_str(), p.controls["dial"].action.as_str()), ("core.nowPlaying", super::super::actions::CLOCK));
+        // left empty
+        ch.keep.insert("mute".into(), false);
+        assert!(!walk(&["keys", "dial", "knobs"], &ch).0.controls.keys().any(|c| c.starts_with("keys.5")));
+        // the dial that scrolls has nothing to show at rest
+        ch = Choices::default();
+        ch.look.insert("music".into(), 2);
+        let (p, s) = walk(&["keys", "dial"], &ch);
+        assert!(p.controls["dial"].action == "core.scroll" && !s.iter().any(|x| x.id == "rest"));
+        // every action is one the deck knows
+        let known: Vec<String> = super::super::actions::catalog().into_iter().map(|a| a.id.to_string()).collect();
+        for look in 0..3 {
+            for part in ["volume", "mute", "music", "dial"] {
+                let mut ch = Choices::default();
+                ch.look.insert(part.into(), look);
+                for kit in [&["keys", "dial", "knobs"][..], &["keys", "faders", "dial"], &["keys"]] {
+                    for (c, b) in &walk(kit, &ch).0.controls {
+                        assert!(b.action.is_empty() || known.contains(&b.action), "{c}: {}", b.action);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_deck_has_no_hole_and_nothing_twice() {
+        for focus in [Focus::Games, Focus::Streaming, Focus::Calls, Focus::Music, Focus::Mixed] {
+            for kit in [&["keys", "dial", "knobs"][..], &["keys", "faders", "dial"], &["keys", "dial"], &["keys"]] {
+                for (mic, empty) in [(0, false), (1, false), (0, true)] {
+                    let c = Ctx {
+                        apps: vec![
+                            ("chrome.exe".into(), "Google Chrome".into(), None),
+                            ("odd.exe".into(), "Odd".into(), None),
+                            ("slack.exe".into(), "Slack".into(), None),
+                            ("code.exe".into(), "Code".into(), None),
+                        ],
+                        ..ctx(kit, focus)
+                    };
+                    let mut ch = Choices::default();
+                    ch.look.insert("mute".into(), mic);
+                    ch.keep.insert("mute".into(), !empty);
+                    let p = build(&c, &ch, "t6").0;
+                    let on: Vec<&super::super::profile::Binding> = (0..15).filter_map(|i| p.controls.get(&format!("keys.{i}"))).collect();
+                    assert_eq!(on.len(), 15 - usize::from(empty), "{focus:?} {kit:?} {mic} {empty}");
+                    let tools = |a: &str| on.iter().filter(|b| b.action == a).count();
+                    for a in ["core.clock", "core.timer", "core.monitor"] {
+                        assert!(tools(a) < 2, "{a} twice: {focus:?} {kit:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

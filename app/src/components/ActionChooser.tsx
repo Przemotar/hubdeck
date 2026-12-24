@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ModuleKind } from "../deck";
 import { type ActionDef, type Binding, type EngineView, type Gesture, newPluginIds, onNewPlugins, pluginGroup } from "../engine";
 import { groupName as localizeGroup, localizeAction, t, type Key } from "../i18n";
+import { SERVICE_MARK, SERVICE_NAME, serviceOf, useServices, type ServiceId, type ServiceState } from "../services";
 import { Icon } from "./Icon";
 import { ACTION_MIME } from "./DeckView";
 import { ideasIn, type Idea } from "../ideas";
@@ -12,7 +13,7 @@ const GROUP_HUES: Record<string, string> = {
   System: "#8b7cf6",
   Media: "#3ecf8e",
   Audio: "#38bdf8",
-  OBS: "#f0506e",
+  OBS: "#ecc94b",
   Spotify: "#1ed760",
   Twitch: "#a970ff",
   Streamlabs: "#80f5d2",
@@ -20,6 +21,7 @@ const GROUP_HUES: Record<string, string> = {
   MIDI: "#f5a524",
   Joystick: "#f97316",
   HubDeck: "#b2a6ff",
+  "Claude Code": "#d97757",
 };
 export const groupHue = (group: string) => GROUP_HUES[group] ?? Object.entries(GROUP_HUES).find(([g]) => localizeGroup(g) === group)?.[1] ?? "#b2a6ff";
 
@@ -49,6 +51,21 @@ const ALSO_CALLED: Record<string, string> = {
   "core.nextPage": "page folder strona",
   "core.previousPage": "page folder back strona wstecz",
 };
+
+/** What a service's actions need, said where they are picked and on the key: connected, set up, or Connect. */
+export function ServiceLine({ id, state, onService }: { id: ServiceId; state: ServiceState; onService?: (id: ServiceId) => void }) {
+  return (
+    <div className={`svc-line is-${state}`}>
+      <span className="svc-dot" />
+      <span className="grow">{t(state === "on" ? "services.on" : state === "set" ? "services.set" : "services.needs", { name: SERVICE_NAME[id] })}</span>
+      {onService && (
+        <button type="button" className={state === "off" ? "tool small primary" : "link-btn"} onClick={() => onService(id)}>
+          {t(state === "off" ? "services.connectShort" : "services.change")}
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** An action's icon tile: a plugin's own picture, else the icon in its group's hue. */
 export function ActionIcon({ action, view }: { action: ActionDef; view: EngineView }) {
@@ -83,7 +100,10 @@ export function ActionChooser({
   browse,
   onIdea,
   focusGroup,
+  onService,
 }: {
+  /** Sign in to a service its actions need, over the window. */
+  onService?: (id: ServiceId) => void;
   /** Open this group and show it first, with a hint to drag (a plugin's "Use it"). */
   focusGroup?: string | null;
   /** A key's ideas from other deck owners were picked (shown on keys only). */
@@ -106,6 +126,7 @@ export function ActionChooser({
   onCancel?: () => void;
   onOpenPlugins?: () => void;
 }) {
+  const services = useServices();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string[]>(focusGroup ? [focusGroup] : []);
   const focusRef = useRef<HTMLElement>(null);
@@ -153,7 +174,7 @@ export function ActionChooser({
     },
   });
   const row = (a: ActionDef) => (
-    <button key={a.id} type="button" {...drag(a)} className={`library-item chooser-item${current === a.id ? " is-current" : ""}`} title={a.description} onClick={() => choose(a)}>
+    <button key={a.id} type="button" data-action-row={a.id} {...drag(a)} className={`library-item chooser-item${current === a.id ? " is-current" : ""}`} title={a.description} onClick={() => choose(a)}>
       <ActionIcon action={a} view={view} />
       <span className="nm">{a.name}</span>
       {current === a.id && <span className="tail">✓</span>}
@@ -229,6 +250,8 @@ export function ActionChooser({
             {groups.map((g) => {
               const items = fitting.filter((a) => a.group === g);
               const isOpen = open.includes(g);
+              const service = serviceOf(items[0]?.id ?? "");
+              const ready = service && services[service];
               return (
                 <section key={g} className={`chooser-group${g === focusGroup ? " is-focus" : ""}`} ref={g === focusGroup ? focusRef : undefined}>
                   <button type="button" className="chooser-group-head" aria-expanded={isOpen} onClick={() => setOpen((o) => (isOpen ? o.filter((x) => x !== g) : [...o, g]))}>
@@ -236,11 +259,17 @@ export function ActionChooser({
                       <span className="library-icon is-picture" aria-hidden="true">
                         <img src={groupPicture(g, items)!} alt="" />
                       </span>
+                    ) : service ? (
+                      <span className="library-icon" aria-hidden="true" style={{ "--h": SERVICE_MARK[service][1] } as React.CSSProperties}>
+                        <Icon name={SERVICE_MARK[service][0]} />
+                      </span>
                     ) : (
                       <span className="library-icon" aria-hidden="true" style={{ "--h": groupHue(g) } as React.CSSProperties} dangerouslySetInnerHTML={{ __html: view.icons.find((i) => i.name === items[0]?.icon)?.svg ?? "" }} />
                     )}
                     <span className="nm">{g}</span>
                     {fresh.includes(g) && <span className="pill is-new">{t("chooser.new")}</span>}
+                    {ready && ready !== "off" && <span className="svc-dot" title={t(ready === "on" ? "connections.stateConnected" : "connections.stateSet")} />}
+                    {ready === "off" && !isOpen && <span className="svc-off">{t("services.off")}</span>}
                     <span className="n">{items.length}</span>
                     <Icon name={isOpen ? "chevron-down" : "chevron-right"} />
                   </button>
@@ -253,6 +282,7 @@ export function ActionChooser({
                       {t("chooser.focusHint")}
                     </p>
                   )}
+                  {isOpen && service && ready && <ServiceLine id={service} state={ready} onService={onService} />}
                   {isOpen && <div className="chooser-list">{items.map(row)}</div>}
                 </section>
               );

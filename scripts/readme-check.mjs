@@ -22,7 +22,7 @@ const repo = path.resolve(process.argv[2] || path.join(main, "..", "hubdeck"));
 const file = path.join(repo, "README.md");
 // names the window dropped (sessions 14-15): keep this list as names change
 const STALE = [/\bActions tab\b/i, /\bNew deck\b/, /\binspector\b/i, /\baction library\b/i, /Settings > Help and about fills/i, /\bkey editor\b/i];
-const SCREENSHOTS = ["docs/images/hubdeck-main.png", "docs/images/hubdeck-tour.png", "docs/images/hubdeck-settings.png"];
+const SCREENSHOTS = ["docs/images/hubdeck-main.png", "docs/images/hubdeck-can.png"];
 
 const fails = [];
 const warns = [];

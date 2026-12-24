@@ -5,6 +5,8 @@
 	<!-- macOS asks the user with these words (Tauri merges this file into the app's Info.plist) -->
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>HubDeck sets the volume of each app from your knobs and faders: it plays each app's sound at the level you turn to. Nothing is recorded or sent anywhere.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>HubDeck shows on the dial that a download is ready. It looks only at the names and sizes in the folder.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>HubDeck shows what Spotify or Music plays (cover, title) and controls playback from your deck.</string>
 	<!-- .streamDeckPlugin files list HubDeck under Open With; Elgato's Stream Deck app stays their app -->

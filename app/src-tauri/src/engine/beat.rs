@@ -108,6 +108,13 @@ pub fn since_beat() -> f32 {
     if at == 0 { 1e3 } else { ms(Instant::now()).saturating_sub(at) as f32 / 1000.0 }
 }
 
+/// The tempo the music surely keeps: seconds from beat to beat, and since the last beat of it (Mochi's dance).
+pub fn grid() -> Option<(f32, f32)> {
+    let period = PERIOD_MS.load(Ordering::Relaxed) as u64;
+    let since = since_predicted(ms(Instant::now()), period, ANCHOR_AT.load(Ordering::Relaxed), 0);
+    (period > 0 && since < period).then_some((period as f32 / 1000.0, since as f32 / 1000.0))
+}
+
 /// Whether anything wants the listening now: a light, or the music layer in the last 3 s.
 fn wanted() -> bool {
     let asked = SPECTRUM_ASKED.load(Ordering::Relaxed);

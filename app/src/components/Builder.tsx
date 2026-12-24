@@ -172,7 +172,6 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
             <>
               <div className="builder-title">
                 <h3>{step.label}</h3>
-                <span>{t("builder.stepOf", { n: at + 1, count: steps.length })}</span>
               </div>
               {groups.map((g) => (
                 <section key={g} className="builder-group">
@@ -285,12 +284,12 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
           <ol className="builder-list">
             {steps.map((s, i) => {
               const o = s.control && s.kind ? (options[s.kind] ?? []).find((x) => x.id === picked[s.control as string]) : null;
-              return (
+              // what is picked, not the steps again: they stand at the top
+              return o ? (
                 <li key={s.key} className={i === at ? "is-current" : ""}>
-                  {s.label}
-                  {o ? `: ${o.name}` : ""}
+                  {s.label}: {o.name}
                 </li>
-              );
+              ) : null;
             })}
           </ol>
         </aside>

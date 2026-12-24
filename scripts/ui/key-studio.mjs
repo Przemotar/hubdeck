@@ -64,12 +64,16 @@ try {
   win.on("pageerror", (e) => (errors++, console.log("page error:", e.message)));
   await win.setViewportSize({ width: 1280, height: 800 });
   await sleep(2500);
+  // What's new lies over everything on a test copy's first start: closed first
+  const gotIt = win.getByRole("button", { name: "Got it", exact: true });
+  if (await gotIt.count()) (await gotIt.first().click(), await sleep(600));
   const key = win.locator('g.dk-ctl[data-kind="keys"][data-index="6"]').first();
   const box = await key.locator(".dk-hov").first().boundingBox();
   await win.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await sleep(800);
 
   // the Look panel's "Full editor" opens the editor on the whole window
+  await win.locator("details.more-looks > summary").first().click();
   await win.getByRole("button", { name: "Full editor" }).click();
   await sleep(1200);
   const studio = win.getByRole("region", { name: "Key editor" });
@@ -139,7 +143,7 @@ try {
   // a moving look plays in the big preview
   await studio.getByRole("tab", { name: "Extras", exact: true }).click();
   await sleep(400);
-  await studio.getByRole("radiogroup", { name: "Motion" }).getByRole("radio", { name: "Pulse" }).click();
+  await studio.getByRole("radiogroup", { name: "Motion" }).getByRole("radio", { name: "Breath" }).click();
   await sleep(1200);
   const f1 = await big.innerHTML();
   await sleep(700);
@@ -203,7 +207,8 @@ try {
   await big.focus();
   await win.keyboard.press("Escape");
   await sleep(800);
-  check("Escape closes the editor and the deck is back", !(await studio.isVisible()) && (await key.isVisible()));
+  check("Escape closes the editor and the deck is back", !(await studio.isVisible()) && (await key.isVisible()), `editor ${await studio.isVisible()}, key ${await key.isVisible()}, panel ${await win.locator(".inspector .insp-head").count()}`);
+  await win.locator("details.more-looks > summary").first().click();
   await win.getByRole("button", { name: "Full editor" }).click();
   await sleep(800);
   await studio.getByRole("button", { name: "Done", exact: true }).click();

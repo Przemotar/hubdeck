@@ -39,9 +39,9 @@ pub struct Watch {
 }
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
-/// Each entity's last on/off told to the engine.
-type Known = HashMap<String, bool>;
-/// Tells the engine an entity's new state when its on/off changed.
+/// Each entity's last state told to the engine.
+type Known = HashMap<String, String>;
+/// Tells the engine an entity's new state: its on/off (a key that toggles it) and its words (a look's rule).
 type Tell<'a> = &'a dyn Fn(&mut Known, &str, &str);
 
 /// `http://homeassistant.local:8123/` -> `ws://homeassistant.local:8123/api/websocket`.
@@ -87,15 +87,21 @@ pub fn apply(event: &Value, states: &mut HashMap<String, String>) -> Vec<(String
 /// Run the watcher (its own thread): settings and the entities on screen come on `rx`.
 pub fn run(engine: Sender<Msg>, rx: Receiver<Watch>, poll_agent: ureq::Agent) {
     let mut watch = Watch::default();
-    let mut known: HashMap<String, bool> = HashMap::new();
+    let mut known: Known = HashMap::new();
     let mut retry = RETRY_FIRST;
     let mut polling_since: Option<Instant> = None;
     let mut last_poll = Instant::now() - POLL;
-    let tell = |known: &mut HashMap<String, bool>, entity: &str, state: &str| {
-        let on = super::homeassistant::is_on(state);
-        if known.insert(entity.to_string(), on) != Some(on) {
-            let _ = engine.send(Msg::IntegrationState { key: format!("ha:{entity}"), on });
+    let tell = |known: &mut Known, entity: &str, state: &str| {
+        let before = known.insert(entity.to_string(), state.to_string());
+        if before.as_deref() == Some(state) {
+            return;
         }
+        let key = super::rules::ha_key(entity);
+        let on = super::homeassistant::is_on(state);
+        if before.is_none_or(|b| super::homeassistant::is_on(&b) != on) {
+            let _ = engine.send(Msg::IntegrationState { key: key.clone(), on });
+        }
+        let _ = engine.send(Msg::IntegrationValue { key, value: state.to_string() });
     };
     let error = |message: String| {
         let _ = engine.send(Msg::IntegrationError { source: "Home Assistant".into(), message });

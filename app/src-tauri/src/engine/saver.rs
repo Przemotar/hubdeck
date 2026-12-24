@@ -83,24 +83,16 @@ pub fn scene(id: &str) -> Option<super::profile::Effects> {
     use super::profile::{Effects, Layer};
     let l = |kind: &str| Layer { kind: kind.into(), react: Some(false), ..Layer::default() };
     let layers = match id {
-        // the northern lights over a starry night sky
-        "aurora" => vec![Layer { density: Some(60), ..l("scene") }, Layer { strength: Some(85), ..l("aurora") }],
-        // koi in clear water, the light of the surface on the bottom
-        "aquarium" => vec![l("aquarium"), Layer { strength: Some(45), ..l("caustics") }],
-        "lava" => vec![Layer { strength: Some(80), ..l("lava") }],
-        // a fire along the bottom, embers rising out of it
-        "fire" => vec![Layer { strength: Some(80), ..l("fire") }, Layer { density: Some(60), ..l("embers") }],
-        "snowfall" => vec![Layer { tint: Some("#1c2a48".into()), density: Some(40), ..l("scene") }, Layer { density: Some(65), ..l("snow") }],
-        "fireflies" => vec![Layer { tint: Some("#14301c".into()), density: Some(30), ..l("scene") }, Layer { density: Some(70), ..l("fireflies") }],
-        "neon" => vec![Layer { strength: Some(80), ..l("neonrain") }, Layer { tint: Some("#7a3ad0".into()), strength: Some(35), density: Some(30), ..l("mist") }],
-        // Halloween's haunted night without its presses
-        "haunted" => vec![
-            Layer { tint: Some("#6a3aa0".into()), density: Some(45), ..l("scene") },
-            l("haunt"),
-            Layer { tint: Some("#9a7ae0".into()), strength: Some(50), density: Some(30), wind: Some(15), ..l("mist") },
-            l("bats"),
-            l("ghost"),
-        ],
+        // each is the preset of the same subject (the owner's word, 2026-12-22 and -23: presets only): a saved
+        // one, a key's and "Next" show those
+        "aurora" => vec![l("auroraspruce")],
+        "neon" => vec![l("tokyorain")],
+        "snowfall" => vec![l("frostpane")],
+        "haunted" => vec![l("hollowhill")],
+        "aquarium" => vec![l("reef")],
+        "lava" => vec![l("lavalamp")],
+        "fire" => vec![l("hearth")],
+        "fireflies" => vec![l("summernight")],
         _ => return None,
     };
     Some(Effects { layers, ..Effects::default() })
@@ -109,6 +101,12 @@ pub fn scene(id: &str) -> Option<super::profile::Effects> {
 /// The colour of `id` for the dial and the lights; None = the deck's light colour.
 pub fn color(id: &str) -> Option<&'static str> {
     SCENES.iter().find(|(s, _)| *s == id).map(|(_, c)| *c).filter(|c| !c.is_empty())
+}
+
+/// The colour of a preset as the screensaver: the lights it brings, else its first layer's own.
+pub fn tint_of(fx: &super::profile::Effects) -> Option<String> {
+    let first = fx.stack().into_iter().next()?;
+    fx.lights.as_ref().and_then(|l| l.first().cloned()).or_else(|| Some(first.tint.unwrap_or_else(|| super::canvas::default_tint(super::canvas::base_kind(&first.kind)).to_string())))
 }
 
 /// Seconds since the app's clock started (the weather dial and the nudges move with it), from nought again
@@ -164,6 +162,16 @@ mod tests {
         assert_eq!(preset("aurora"), None);
         let fx = super::super::profile::Effects { layers: vec![super::super::profile::Layer { kind: "koi".into(), ..Default::default() }], ..Default::default() };
         assert!(still(&fx).layers.iter().all(|l| l.react == Some(false)));
+    }
+
+    #[test]
+    fn a_preset_lights_the_deck_in_its_own_colour() {
+        use super::super::profile::{Effects, Layer};
+        let fx = Effects { layers: vec![Layer { kind: "hearth".into(), ..Layer::default() }], ..Effects::default() };
+        assert_eq!(tint_of(&fx).as_deref(), Some("#ff8a1e"));
+        // a profile's own look brings the colours it was saved with
+        assert_eq!(tint_of(&Effects { lights: Some(vec!["#123456".into()]), ..fx }).as_deref(), Some("#123456"));
+        assert_eq!(tint_of(&Effects::default()), None);
     }
 
     #[test]

@@ -64,7 +64,13 @@ pub fn run(params: &Value, event: InputEvent) -> Result<(), String> {
                     if let Some(engine) = ENGINE.get() {
                         let message = match result {
                             Ok(input) if matches!(command, Command::Read) => Msg::IntegrationFeedback(format!("Input code {input}")),
-                            Ok(input) => Msg::IntegrationFeedback(input_label(input)),
+                            Ok(input) => {
+                                // a turn goes through its list; the source picked by a key stands alone
+                                let (inputs, step) = if let Command::Cycle { inputs, delta } = &command { (inputs.as_slice(), delta.signum()) } else { (&[][..], 1) };
+                                let at = inputs.iter().position(|i| *i == input);
+                                let names = if at.is_some() { inputs.iter().map(|i| input_label(*i)).collect() } else { vec![input_label(input)] };
+                                Msg::InputChosen(super::exec::Picked { names, at: at.unwrap_or(0), step })
+                            }
                             Err(message) => Msg::IntegrationError { source: "Monitor input".into(), message },
                         };
                         let _ = engine.send(message);

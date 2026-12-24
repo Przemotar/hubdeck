@@ -244,7 +244,7 @@ fn binding_schema() -> Value {
             "badge": {"type": "string", "maxLength": 3, "description": "Keys: a small badge at the top right (a count, !, NEW); only when the user asks for one."},
             "badgeColor": {"type": "string", "description": "The badge's #rrggbb (default red)."},
             "ring": {"type": "string", "description": "Keys: a frame inside the edge in this #rrggbb."},
-            "pattern": {"type": "string", "enum": crate::engine::render::PATTERNS, "description": "Keys: a pattern over the background in the label's color."},
+            "pattern": {"type": "string", "enum": crate::engine::render::PATTERNS, "description": "Keys: a pattern over the background in the label's color: stripes or hex; the others are hardly seen on the deck."},
             "skin": {"type": "string", "enum": crate::engine::render::SKINS, "description": "Keys: a whole style drawn over the key's look: film (old film, paper and ink), glitch (a broken screen, red and cyan split), neon (a glowing sign), glass (a glass keycap). Its motions: film, glitch, flicker or sparks, glass shine."},
             "patternOpacity": {"type": "integer", "minimum": 5, "maximum": 100, "description": "How strongly the pattern shows (%); default 18."},
             "font": {"type": "string", "description": "Keys: the label's own font, a family on this computer; leave out for the deck's font."},
@@ -253,10 +253,10 @@ fn binding_schema() -> Value {
             "labelDx": {"type": "integer", "minimum": -36, "maximum": 36},
             "labelDy": {"type": "integer", "minimum": -36, "maximum": 36},
             "rules": {"type": "array", "description": "Keys: looks by conditions, in order; while one holds, its look's fields win (only when the user asks for it). A label may hold {cpu} {ram} {gpu} {cpuTemp} {gpuTemp} {time} {date} {song} {artist} {app}.", "items": {"type": "object", "required": ["when", "look"], "properties": {
-                "when": {"type": "object", "description": "{kind: metric, metric: cpu|ram|gpu|cpuTemp|gpuTemp, above: number} | {kind: playing} | {kind: micMuted} | {kind: appFront, app: \"obs64.exe\"} | {kind: time, from: \"22:00\", to: \"06:00\"}"},
-                "look": {"type": "object", "description": "The look fields that win while it holds (bg, fg, ring, badge, motion…)."}
+                "when": {"type": "object", "description": "{kind: metric, metric: cpu|ram|gpu|cpuTemp|gpuTemp, above: number} | {kind: playing} | {kind: micMuted} | {kind: appFront, app: \"obs64.exe\"} | {kind: time, from: \"22:00\", to: \"06:00\"} | {kind: homeAssistant, entity: \"binary_sensor.front_door\", op: is|isNot|above|below, value: \"on\"}"},
+                "look": {"type": "object", "description": "The look fields that win while it holds (icon, label, bg, fg, ring, badge, motion…)."}
             }}},
-            "motion": {"type": "string", "enum": crate::engine::render::MOTIONS, "description": "Keys: built-in motion: slide (the pattern moves; needs a pattern), pulse (the background breathes), shine (a light passes over). In lookOn it moves only while on. Only when the user asks for motion."},
+            "motion": {"type": "string", "enum": crate::engine::render::MOTIONS, "description": "Keys: built-in motion: pulse (a light in the key's colour breathes behind the icon), shine (a glint runs over the deck), sparks (sparks fly up from behind the icon), sweep (a light runs round the edge); the others only for keys that have them. In lookOn it moves only while on. Only when the user asks for motion."},
             "led": {"type": "string", "description": "Knob or fader LED #rrggbb."},
             "ledEffect": {"type": "string", "description": "static, breathing, strobe, blink, cycling, random, wave, water, rainbow."},
             "ledSpeed": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -598,62 +598,60 @@ pub fn call_tool(api: &dyn Api, name: &str, args: &Value) -> Result<Vec<Value>, 
 
 // ---------- the deck assistant's own server (`--mcp-assistant`) ----------
 
-const ASSISTANT_INSTRUCTIONS: &str = "HubDeck's deck assistant tools. You work in drafts only: create_profile always makes a draft, and the other changing tools work on drafts, never on the user's own profiles or deck-wide settings. Propose ideas with propose_idea (one call per idea; HubDeck makes a draft of its sketch at once), offer answers with offer_choices, remember the user's taste with remember. Put only checked shortcuts on keys (list_shortcuts); shortcuts that close, quit or delete go on a hold.";
+/// The builder's tools that write a profile or the deck's settings directly: in the talk everything goes through one tool, on trial.
+const NOT_IN_THE_TALK: [&str; 13] = [
+    "activate_profile",
+    "set_deck_lights",
+    "design_guide",
+    "create_profile",
+    "update_profile",
+    "set_control",
+    "clear_control",
+    "add_page",
+    "delete_page",
+    "set_lights",
+    "try_on_deck",
+    "preview_control",
+    "propose_idea",
+];
 
-/// The draft is a new version of one of the user's own profiles (owner's pick 1a, 2026-10-14).
-fn version_of_schema() -> Value {
-    json!({"type": "string", "description": "When this draft is a new version of one of the user's own profiles (they asked to change or extend that deck): its id (list_profiles). Use this then puts the draft's controls and lights into that profile (a backup is made first), keeping its name and apps, and it stays their deck. Leave out for a new deck."})
+/// The scenes behind the keys, for the talk (the window draws them; one it does not know changes nothing).
+const SCENES: &str = "winter-aurora (northern lights over spruces), winter-frost-pane (frost on a window), christmas-first-star, christmas-gingerbread, newyear-midnight, japan-tokyo-rain (a neon city in rain), japan-koi-up (a dark koi pond), japan-sakura-up (cherry blossom), calm-aquarium, calm-fireplace, calm-lava-lamp, calm-summer-night (fireflies), space-nebula, matrix-rain (falling code), neon-synthwave, neon-circuit, clockwork, music-spectrum (moves to the music)";
+
+/// The one tool that changes the deck.
+fn change_tool() -> Value {
+    let way = json!({"type": "object", "required": ["name"], "properties": {
+        "name": {"type": "string", "description": "What this way does, in the user's language, up to 5 words: it stands on the bar over the deck (\"Darker, 4 keys fewer\")."},
+        "set": {"type": "object", "additionalProperties": binding_schema(), "description": format!("Control id -> its new binding, only those that change. {}", CONTROL_HELP.replace("(add_page first)", "(one the deck has, or one from this way's pages)"))},
+        "clear": {"type": "array", "items": {"type": "string"}, "description": "Controls to empty (their hold and double press go, too)."},
+        "allKeys": {"type": "object", "description": "Look fields for every key at once, e.g. {labelSize: 15} for bigger labels."},
+        "scene": {"type": "string", "description": format!("A living scene behind the keys, or \"none\" to take it off; leave out to leave it as it is. {SCENES}.")},
+        "edge": {"type": "string", "description": "The edge's light #rrggbb; a scene brings its own colours."},
+        "pages": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}}, "required": ["id", "name"]}, "description": "Pages to add; a key of one is <page id>/keys.N."},
+        "panel": {"type": "object", "description": "One picture across all 15 keys: {kind: \"picture\", image: <name>}, {kind: \"clock\"} or {kind: \"graph\", metric: \"cpu\"|\"ram\"|\"gpu\"}."}
+    }});
+    tool(
+        "change_deck",
+        "Change the deck",
+        "Put a change on the user's deck at once, on trial: they feel it on the real keys and press Keep, Another way (the next of your ways) or Undo. Every way is a whole answer to the request, made from their deck as it is now, best first. A mistake in any way comes back with the reason and nothing goes on the deck. Calling it again replaces what is on trial and builds on it.",
+        json!({
+            "profile": {"type": "string", "description": "Which deck (list_profiles); leave out for the one in front of them."},
+            "newDeck": {"type": "object", "properties": {"name": {"type": "string"}, "apps": {"type": "array", "items": {"type": "string"}, "description": "Programs it comes up with (Photoshop.exe)."}}, "required": ["name"], "description": "Instead of profile: a new, empty deck, filled by each way's set."},
+            "ways": {"type": "array", "items": way, "minItems": 1, "maxItems": 4}
+        }),
+        &["ways"],
+        false,
+    )
 }
 
-/// Tools the assistant gets: the builder's, without the ones that change the user's own deck,
-/// and its own (ideas, answers, taste, shortcut packs).
+const ASSISTANT_INSTRUCTIONS: &str =
+    "HubDeck's deck tools. change_deck is the one that changes something, always on trial on the user's deck; the others look things up, ask (offer_choices) or remember (remember).";
+
+/// Tools the assistant gets: the builder's that look things up or make pictures, the one that changes the deck, and its own
+/// (answers, taste, shortcut packs).
 pub fn assistant_tools() -> Vec<Value> {
-    let mut list: Vec<Value> = tools()
-        .into_iter()
-        .filter(|t| !matches!(t["name"].as_str(), Some("activate_profile" | "set_deck_lights")))
-        .map(|mut t| {
-            if t["name"] == "create_profile" {
-                if let Some(props) = t["inputSchema"]["properties"].as_object_mut() {
-                    props.remove("replace");
-                    props.remove("draft");
-                    props.insert("versionOf".into(), version_of_schema());
-                }
-                t["description"] = json!(format!(
-                    "Create a draft profile in one call (always a draft: the user tries it and picks it with Use this). Everything is checked first; the reasons come back. {CONTROL_HELP}"
-                ));
-            }
-            t
-        })
-        .collect();
-    let binding =
-        json!({"type": "object", "properties": {"action": {"type": "string"}, "params": {"type": "object"}, "label": {"type": "string"}, "icon": {"type": "string"}}, "required": ["action"]});
-    let deck = json!({
-        "type": "object",
-        "description": "The whole deck sketched for the attached modules: keys (up to 15, from the top left, row by row), dial, knobs (up to 3 a knobs module; with two, up to 6), rollers (up to 2 a module), faders (up to 5 a module), edge (#rrggbb).",
-        "properties": {
-            "keys": {"type": "array", "items": binding.clone()},
-            "dial": binding.clone(),
-            "knobs": {"type": "array", "items": binding.clone()},
-            "rollers": {"type": "array", "items": binding.clone()},
-            "faders": {"type": "array", "items": binding},
-            "edge": {"type": "string"}
-        }
-    });
-    list.push(tool(
-        "propose_idea",
-        "Propose an idea",
-        "Propose one idea for this person, as soon as you have it (one call per idea; do not wait to have them all). HubDeck makes a draft of its deck sketch at once and shows it as a card with a picture of their deck, Try and Pick. Returns the draft id and the controls left out, with why: fix those in the draft with set_control if they matter.",
-        json!({
-            "title": {"type": "string", "description": "Short, specific: \"Spotify mixer\", \"Rider debug desk\"."},
-            "app": {"type": "string", "description": "The program it is for (Spotify.exe), or \"\" for a whole-desk idea."},
-            "pitch": {"type": "string", "description": "One line: what it does for them."},
-            "extras": {"type": "array", "items": {"type": "string"}, "description": "One or two things that make it special."},
-            "deck": deck,
-            "versionOf": version_of_schema()
-        }),
-        &["title", "pitch", "deck"],
-        false,
-    ));
+    let mut list: Vec<Value> = tools().into_iter().filter(|t| !t["name"].as_str().is_some_and(|n| NOT_IN_THE_TALK.contains(&n))).collect();
+    list.push(change_tool());
     list.push(tool(
         "offer_choices",
         "Offer answers",
@@ -669,14 +667,6 @@ pub fn assistant_tools() -> Vec<Value> {
         json!({"text": {"type": "string"}}),
         &["text"],
         false,
-    ));
-    list.push(tool(
-        "tried",
-        "What they touched",
-        "Which controls the user pressed or turned while the last draft was on their deck for a try, in order: what they reached for (and what they did not) tells you what to keep, move or drop.",
-        json!({}),
-        &[],
-        true,
     ));
     list.push(tool(
         "key_usage",
@@ -697,7 +687,7 @@ pub fn assistant_tools() -> Vec<Value> {
     list.push(tool(
         "list_app_states",
         "The user's own apps",
-        "The apps the user connected (Settings > Connections > Your apps) with the actions their manifests offer, and what each reports now (by name, like launcher.1). Show an item on a key with core.state (params.name = app.id, or app.* on the dial to count what waits), call an app action with core.http or core.state's url, open a link with core.launch.",
+        "The apps the user connected (Services, plugins > Your apps) with the actions their manifests offer, and what each reports now (by name, like launcher.1). Show an item on a key with core.state (params.name = app.id, or app.* on the dial to count what waits), call an app action with core.http or core.state's url, open a link with core.launch.",
         json!({}),
         &[],
         true,
@@ -724,14 +714,6 @@ pub fn assistant_tools() -> Vec<Value> {
         "Used by Claude Code itself to ask the user before a command or a web fetch; never call it yourself.",
         json!({"tool_name": {"type": "string"}, "input": {"type": "object"}, "tool_use_id": {"type": "string"}}),
         &["tool_name", "input"],
-        false,
-    ));
-    list.push(tool(
-        "make_tour",
-        "Make a personal tour",
-        "Only when they ask what HubDeck can do: HubDeck makes a tour draft at once from their own apps (real icons) and games (covers), with pages for live values, looks, control, animations, a picture across the keys and integrations. Then show it with try_on_deck and walk them through it.",
-        json!({"language": {"type": "string", "description": "pl or en: the language of its labels (the user's)."}}),
-        &[],
         false,
     ));
     list.push(tool(
@@ -794,20 +776,6 @@ fn test_address(url: &str) -> Result<Vec<Value>, String> {
     Ok(text(&json!({"status": code, "answer": start, "cut": answer.chars().count() > 2000})))
 }
 
-/// The draft `id` (refused for the user's own profiles), with its apps.
-fn draft_apps(api: &dyn Api, id: &str) -> Result<Vec<String>, String> {
-    let id = seg(id)?;
-    let listed = api.call("GET", "/api/profiles", None)?;
-    let draft = listed["profiles"].as_array().into_iter().flatten().find(|p| p["id"] == id).map(|p| p["draft"].as_bool() == Some(true));
-    match draft {
-        None => Err(format!("no profile {id}")),
-        Some(false) => Err(format!(
-            "{id} is one of the user's own profiles: in this talk you change only drafts. Make a draft with create_profile (you can copy what you need from get_profile); the user picks it with Use this."
-        )),
-        Some(true) => Ok(api.call("GET", &format!("/api/profiles/{id}"), None)?["apps"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).map(str::to_string).collect()),
-    }
-}
-
 /// The packs that fit `app` (a name or a program), or the list of apps with packs.
 fn shortcut_packs(app: Option<&str>) -> Value {
     let packs = super::shortcuts::packs();
@@ -824,48 +792,19 @@ fn shortcut_packs(app: Option<&str>) -> Value {
     })
 }
 
-/// Run one of the assistant's tools: changes only in drafts, closing shortcuts only on a hold.
+/// Run one of the assistant's tools: a change goes on trial, closing shortcuts only on a hold.
 pub fn assistant_call(api: &dyn Api, name: &str, args: &Value) -> Result<Vec<Value>, String> {
-    let apps_of = |v: &Value| v["apps"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).map(str::to_string).collect::<Vec<_>>();
     match name {
-        "activate_profile" | "set_deck_lights" => Err(format!("{name} is not available to the deck assistant")),
-        "create_profile" => {
-            let mut a = args.clone();
-            if let Some(o) = a.as_object_mut() {
-                o.remove("replace");
-                o.insert("draft".into(), json!(true));
-                o.insert("assistant".into(), json!(true));
-            }
-            let apps = apps_of(&a);
-            for (control, b) in a["controls"].as_object().into_iter().flatten() {
-                super::guard::check_json(control, b, &apps)?;
-            }
-            call_tool(api, name, &a)
-        }
-        "update_profile" | "set_control" | "clear_control" | "add_page" | "delete_page" | "set_lights" => {
-            let id = args.get("id").or_else(|| args.get("profile")).and_then(Value::as_str).ok_or("profile is missing")?;
-            let apps = draft_apps(api, id)?;
-            if name == "set_control" {
-                super::guard::check_json(arg(args, "control")?, args.get("binding").unwrap_or(&Value::Null), &apps)?;
-            }
-            call_tool(api, name, args)
-        }
-        "try_on_deck" => {
-            if let Some(id) = args.get("id").and_then(Value::as_str).filter(|i| !i.is_empty()) {
-                draft_apps(api, id)?;
-            }
-            call_tool(api, name, args)
-        }
-        "propose_idea" => Ok(text(&api.call("POST", "/api/assistant/idea", Some(args))?)),
+        _ if NOT_IN_THE_TALK.contains(&name) => Err(format!("{name} is not available here: change_deck puts a change on the user's deck, on trial")),
+        "change_deck" => Ok(text(&api.call("POST", "/api/assistant/change", Some(args))?)),
+        "get_profile" => Ok(text(&api.call("GET", &format!("/api/assistant/deck/{}", seg(arg(args, "id")?)?), None)?)),
         "offer_choices" => Ok(text(&api.call("POST", "/api/assistant/choices", Some(args))?)),
         "remember" => Ok(text(&api.call("POST", "/api/assistant/remember", Some(args))?)),
-        "make_tour" => Ok(text(&api.call("POST", "/api/assistant/tour", Some(args))?)),
         "permission_prompt" => Ok(vec![json!({"type": "text", "text": permission(api, args).to_string()})]),
         "list_shortcuts" => Ok(text(&shortcut_packs(args.get("app").and_then(Value::as_str)))),
         "test_address" => test_address(arg(args, "url")?),
         "list_app_states" => Ok(text(&api.call("GET", "/api/states", None)?)),
         "hubdeck_state" => Ok(text(&api.call("GET", "/api/hubdeck", None)?)),
-        "tried" => Ok(text(&api.call("GET", "/api/try/touched", None)?)),
         "key_usage" => Ok(text(&api.call("GET", &format!("/api/presses/{}", seg(arg(args, "profile")?)?), None)?)),
         "connect_app" => {
             let url = arg(args, "url")?;
@@ -1289,29 +1228,19 @@ mod tests {
     }
 
     #[test]
-    fn the_deck_assistant_changes_only_drafts_and_holds_closing_shortcuts() {
+    fn in_the_talk_one_tool_changes_the_deck() {
         let names: Vec<String> = assistant_tools().iter().filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
-        assert!(!names.iter().any(|n| n == "activate_profile" || n == "set_deck_lights"));
-        assert!(names.iter().any(|n| n == "propose_idea") && names.iter().any(|n| n == "list_shortcuts"));
-        let create = assistant_tools().into_iter().find(|t| t["name"] == "create_profile").unwrap();
-        assert!(create["inputSchema"]["properties"].get("replace").is_none());
+        assert!(!names.iter().any(|n| NOT_IN_THE_TALK.contains(&n.as_str())));
+        assert!(["change_deck", "list_shortcuts", "get_profile", "offer_choices"].iter().all(|n| names.iter().any(|x| x == n)));
         let api = Drafts { calls: Mutex::new(Vec::new()) };
-        let media = json!({"action": "core.media", "params": {"command": "playPause"}});
-        assert!(assistant_call(&api, "set_control", &json!({"profile": "mine", "control": "keys.0", "binding": media})).unwrap_err().contains("own profiles"));
-        assert!(assistant_call(&api, "set_control", &json!({"profile": "d1", "control": "keys.0", "binding": media})).is_ok());
-        // the shipped shortcut packs are Windows and macOS data
-        #[cfg(any(windows, target_os = "macos"))]
-        {
-            let end = json!({"action": "core.hotkey", "params": {"keys": "Alt+Shift+F6"}});
-            assert!(assistant_call(&api, "set_control", &json!({"profile": "d1", "control": "keys.1", "binding": end})).unwrap_err().contains("hold"), "Spotify's log out on a press");
-            assert!(assistant_call(&api, "set_control", &json!({"profile": "d1", "control": "keys.1:hold", "binding": end})).is_ok());
+        for no in NOT_IN_THE_TALK {
+            assert!(assistant_call(&api, no, &json!({"id": "d1", "profile": "d1", "name": "X"})).is_err(), "{no}");
         }
-        assert!(assistant_call(&api, "try_on_deck", &json!({"id": "mine"})).is_err());
-        assert!(assistant_call(&api, "activate_profile", &json!({"id": "d1"})).is_err());
-        assistant_call(&api, "create_profile", &json!({"name": "X", "replace": "mine"})).unwrap();
-        let sent = api.calls.lock().unwrap().iter().rev().find(|(m, p, _)| m == "POST" && p == "/api/profiles").and_then(|c| c.2.clone()).unwrap();
-        assert!(sent.get("replace").is_none() && sent["draft"] == true && sent["assistant"] == true, "{sent}");
-        assert!(assistant_call(&api, "create_profile", &json!({"name": "X", "controls": {"keys.0": {"action": "core.run", "params": {"command": "x"}}}})).is_err());
+        assert!(api.calls.lock().unwrap().is_empty());
+        assistant_call(&api, "change_deck", &json!({"ways": [{"name": "Darker", "scene": "none"}]})).unwrap();
+        assistant_call(&api, "get_profile", &json!({"id": "mine"})).unwrap();
+        let sent: Vec<String> = api.calls.lock().unwrap().iter().map(|c| c.1.clone()).collect();
+        assert_eq!(sent, ["/api/assistant/change", "/api/assistant/deck/mine"]);
         #[cfg(any(windows, target_os = "macos"))]
         {
             let spotify = assistant_call(&api, "list_shortcuts", &json!({"app": "Spotify.exe"})).unwrap();

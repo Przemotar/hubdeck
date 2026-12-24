@@ -167,7 +167,7 @@ fn hide(hwnd: isize) {
 }
 
 #[cfg(windows)]
-fn show_off_screen(w: &tauri::WebviewWindow) {
+pub fn show_off_screen(w: &tauri::WebviewWindow) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos};
     let Ok(raw) = w.hwnd() else { return };
@@ -178,7 +178,7 @@ fn show_off_screen(w: &tauri::WebviewWindow) {
 }
 
 #[cfg(not(windows))]
-fn show_off_screen(w: &tauri::WebviewWindow) {
+pub fn show_off_screen(w: &tauri::WebviewWindow) {
     let _ = w.set_position(tauri::PhysicalPosition::new(-20000, -20000));
     let _ = w.show();
 }

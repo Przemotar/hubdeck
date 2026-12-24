@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, markPluginNew, type CatalogPlugin } from "../engine";
 import { localizeError, t, useLanguage, type Key } from "../i18n";
 import { Icon } from "./Icon";
-import { askUninstall } from "./Panels";
+import { askUninstall, PluginLetter } from "./Panels";
 
 /** The system this window runs on, as the catalog names systems. */
 const HERE = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent) ? "macOS" : "Windows";
@@ -24,7 +24,7 @@ const SORTS: Record<Sort, (a: CatalogPlugin, b: CatalogPlugin) => number> = {
 /** The plugin catalog as its own tab (owner's pick A, 2026-10-18): free Stream Deck plugins from
  * Elgato Marketplace, OpenAction and GitHub that install here with one click; filters on the left,
  * search and sort above the cards. */
-export function PluginsTab({ onClose, onInstalled, onUse }: { onClose: () => void; onInstalled: () => void; onUse: (pluginId: string) => void }) {
+export function PluginsTab({ onInstalled, onUse }: { onInstalled: () => void; onUse: (pluginId: string) => void }) {
   useLanguage();
   const [list, setList] = useState<CatalogPlugin[] | "loading" | "offline">("loading");
   const [installed, setInstalled] = useState<Set<string>>(new Set());
@@ -75,17 +75,9 @@ export function PluginsTab({ onClose, onInstalled, onUse }: { onClose: () => voi
   const count = (pred: (p: CatalogPlugin) => boolean, skip: "source" | "category") => all.filter((p) => pred(p) && passes(p, skip)).length;
   const toggleSource = (s: string) => setSources((now) => (now.has(s) ? new Set([...now].filter((x) => x !== s)) : new Set([...now, s])));
   return (
-    <div className="settings-page plugins-tab">
-      <header className="settings-head">
-        <button className="tool ghost" onClick={onClose}>
-          <Icon name="chevron-left" />
-          {t("settings.back")}
-        </button>
-        <h2>{t("topbar.plugins")}</h2>
-        <span className="grow" />
-      </header>
+    <div className="plugins-tab">
       <div className="settings-body">
-        <aside className="settings-nav plugins-filters" aria-label={t("pluginsTab.filters")}>
+        <aside className="settings-nav plugins-filters has-ticks" aria-label={t("pluginsTab.filters")}>
           <fieldset>
             <legend>{t("pluginsTab.source")}</legend>
             {SOURCES.map((s) => (
@@ -185,34 +177,54 @@ function PluginCard({ plugin: p, installed, state, onInstall, onUse, onUninstall
   const { lang } = useLanguage();
   // in the window's language, not the system's (a Polish system wrote "maj 2024" in English)
   const updated = p.updated ? new Date(`${p.updated}T12:00:00`).toLocaleDateString(lang === "en" ? "en-GB" : lang, { month: "short", year: "numeric" }) : null;
+  const [broken, setBroken] = useState(!p.icon);
+  const [open, setOpen] = useState(false);
+  const tried = p.tried && (p.tried.includes(HERE) ? t("pluginsTab.tried") : t("pluginsTab.triedOn", { os: p.tried }));
   return (
-    <li className="card plugin-card">
-      <div className="row">
-        <img className="catalog-icon" src={p.icon} alt="" loading="lazy" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
+    <li className={`card plugin-card${open ? " is-open" : ""}`}>
+      <div className="plugin-card-head">
+        {broken ? (
+          <PluginLetter name={p.name} />
+        ) : (
+          <img className="catalog-icon" src={p.icon} alt="" loading="lazy" onError={() => setBroken(true)} />
+        )}
         <div className="grow plugin-card-name">
           <strong>{p.name}</strong>
           {p.author && <span className="help">{t("plugins.byAuthor", { author: p.author })}</span>}
         </div>
+        {tried && (
+          <span className="plugin-tried" title={tried}>
+            <Icon name="check" />
+          </span>
+        )}
       </div>
       {p.description && <p className="help plugin-card-about">{p.description}</p>}
-      {SETUP[p.id] && <p className="help plugin-card-setup">{t(SETUP[p.id])}</p>}
-      <div className="plugin-card-tags">
-        <span className="pill">{t(`pluginsTab.src.${p.source}` as Key)}</span>
-        {p.popular ? <span className="pill">{t("pluginsTab.popElgato", { n: p.popular })}</span> : p.stars ? <span className="pill">{t("pluginsTab.stars", { n: p.stars })}</span> : null}
-        {/* tried on another system says which (owner, 2026-10-23 on the Mac: "Tried" on a plugin
-            tried only on Windows) */}
-        {p.tried ? <span className="pill is-ok">{p.tried.includes(HERE) ? t("pluginsTab.tried") : t("pluginsTab.triedOn", { os: p.tried })}</span> : p.source === "github" && <span className="pill">{t("pluginsTab.notTried")}</span>}
-        {p.dial && <span className="pill">{t("pluginsTab.dialTag")}</span>}
-      </div>
-      {/* systems and date on a line of their own: next to the buttons they broke into four lines */}
-      <span className="help plugin-card-meta">{[p.systems.join(" · "), updated && t("pluginsTab.updated", { date: updated })].filter(Boolean).join(" — ")}</span>
+      {/* what it needs before it works is said before it is installed */}
+      {SETUP[p.id] && (open || installed) && <p className="help plugin-card-setup">{t(SETUP[p.id])}</p>}
+      {open && (
+        <>
+          <div className="plugin-card-tags">
+            <span className="pill">{t(`pluginsTab.src.${p.source}` as Key)}</span>
+            {p.popular ? <span className="pill">{t("pluginsTab.popElgato", { n: p.popular })}</span> : p.stars ? <span className="pill">{t("pluginsTab.stars", { n: p.stars })}</span> : null}
+            {/* tried on another system says which (owner, 2026-10-23 on the Mac: "Tried" on a plugin
+                tried only on Windows) */}
+            {tried ? <span className="pill is-ok">{tried}</span> : p.source === "github" && <span className="pill">{t("pluginsTab.notTried")}</span>}
+            {p.dial && <span className="pill">{t("pluginsTab.dialTag")}</span>}
+          </div>
+          <span className="help plugin-card-meta">{[p.systems.join(" · "), updated && t("pluginsTab.updated", { date: updated })].filter(Boolean).join(", ")}</span>
+          {p.repository && (
+            <button className="link align-start" onClick={() => api.openLink(p.repository).catch(() => {})}>
+              {t("plugins.source")}
+            </button>
+          )}
+        </>
+      )}
       <div className="row plugin-card-foot">
+        <button type="button" className="link plugin-more" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          {t("pluginsTab.details")}
+          <Icon name={open ? "chevron-down" : "chevron-right"} />
+        </button>
         <span className="grow" />
-        {p.repository && (
-          <button className="link" onClick={() => api.openLink(p.repository).catch(() => {})}>
-            {t("plugins.source")}
-          </button>
-        )}
         {installed ? (
           <>
             <span className="pill is-ok">{t("plugins.isInstalled")}</span>
@@ -227,7 +239,7 @@ function PluginCard({ plugin: p, installed, state, onInstall, onUse, onUninstall
             </button>
           </>
         ) : (
-          <button className="tool small primary" disabled={state === "installing"} onClick={onInstall}>
+          <button className="tool small" disabled={state === "installing"} onClick={onInstall}>
             <Icon name="download" />
             {state === "installing" ? t("plugins.installing") : t("plugins.install")}
           </button>

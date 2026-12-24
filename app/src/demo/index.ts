@@ -4,6 +4,8 @@
 // and the owner's modules, so the UI can be designed and screenshotted without hardware.
 // `&touch=keys.1` (or dial, knobs.0...) presses that control once after start, which selects it.
 // `&lang=pl`: the window in Polish.
+import dialStyles from "./dialStyles.json";
+import materials from "./materials.json";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { DeckSnapshot } from "../deck";
@@ -34,24 +36,19 @@ const UPDATE = {
 const withTests = new URLSearchParams(location.search).get("tests") !== "off";
 const profiles = new Map<string, Profile>((fixture.profiles as unknown as Profile[]).filter((p) => withTests || !p.name.startsWith("Test:")).map((p) => [p.id, p]));
 
-// the tour in the browser demo: the parts of a deck for the demo's kit (screenshots, flows)
-const tour = { draft: "demo-everyday", focus: "games", kit: "dialKnobs", mac: false, call: "discord", music: "Spotify", games: 12, rollers: true, stops: [] as { id: string; keep: boolean; look: number; looks: number; controls: string[]; tryControl: string | null; tasks?: string[]; faces?: string[] }[] };
-function tourView(focus: string) {
+// the first minutes in the browser demo: the steps of the demo's kit (screenshots, flows)
+const tourStop = (id: string) => ({ id, keep: true, look: 0, looks: 3, controls: [] as string[], tryControl: null });
+const tour = { draft: "demo-everyday", focus: "games", kit: "dialKnobs", mac: false, call: "discord", music: "Spotify", games: 12, rollers: true, steps: [] as object[], stops: ["volume", "mute", "music", "apps", "dial"].map(tourStop) };
+function tourView() {
   const faders = demoParam("kit") === "faders";
-  tour.focus = focus;
   tour.kit = faders ? "faders" : "dialKnobs";
-  const part = (id: string, looks: number, tryControl: string | null) => ({ id, keep: true, look: 0, looks, controls: tryControl ? [tryControl] : [], tryControl });
-  tour.stops = [
-    part("volume", 2, faders ? "faders.4" : "knobs.2"),
-    part(focus === "games" ? "games" : focus === "streaming" ? "streaming" : focus === "calls" ? "work" : focus === "music" ? "player" : "extras", 1, "keys.14"),
-    part("mute", 1, "keys.5"),
-    part("music", faders ? 1 : 2, faders ? "keys.8" : "dial"),
-    part("apps", 1, "keys.0"),
-    { ...part("gestures", 1, "keys.5"), tasks: ["keys.5:hold", faders ? "keys.6:double" : "knobs.2:double", ...(faders ? [] : ["dial:hold"])] },
-    ...(faders ? [] : [{ ...part("dial", 8, "dial"), faces: ["nowPlaying", "pet", "clock", "pomodoro", "weather", "timer", "cpu", "volume"] }]),
-    part("superAnimations", 1, "keys.9"),
-    part("superSaver", 1, null),
-    part("superRainbow", 1, null),
+  const step = (id: string, stop = "", control: string | null = null, label = "", instead: number[] = [], on = "", others: string[] = []) => ({ id, on, stop, control, label, others, instead });
+  tour.steps = [
+    step("sound", "volume", faders ? "faders.4" : "knobs.2", "System", faders ? [1] : [1, 2], faders ? "faders" : "knobs", ["Discord", "Spotify"]),
+    step("mic", "mute", "keys.5", "Mic", [1, 2]),
+    step("apps", "apps", "keys.0", "Chrome"),
+    step("look"),
+    ...(faders ? [] : [step("rest", "dial")]),
   ];
   return tour;
 }
@@ -116,7 +113,7 @@ for (const [id, name, exe] of [["demo-ready-firefox", "Firefox", "firefox.exe"],
 }
 
 const state = (): EngineState => ({
-  profiles: [...profiles.values()].map((p) => ({ id: p.id, name: p.name, apps: p.apps, inBar: p.inBar ?? p.apps.length === 0, ready: ready.has(p.id), switchIn: ready.get(p.id) ?? true })),
+  profiles: [...profiles.values()].map((p) => ({ id: p.id, name: p.name, apps: p.apps, inBar: p.inBar ?? p.apps.length === 0, ready: ready.has(p.id), switchIn: ready.get(p.id) ?? true, keys: Array.from({ length: 15 }, (_, i) => { const l = p.controls[`keys.${i}`]?.look; return l ? (l.iconColor ?? l.bg ?? "#8b7cf6") : null; }) })),
   active,
   fallback: fixture.profiles[0].id,
   home: fixture.profiles[0].id,
@@ -196,7 +193,9 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     else delete p.controls[control as string];
     changed();
   },
-  preview_svg: ({ screen, look }) => (fixture.previews as Record<string, string>)[`${screen}|${sortedJson(look)}`] ?? fallbackSvg(screen as string, look as never),
+  icon_pictures: ({ names }) => (fixture.iconPictures as [string, string][]).filter(([n]) => (names as string[]).includes(n)),
+  preview_svg: ({ screen, look }) =>
+    (fixture.previews as Record<string, string>)[`${screen}|${sortedJson(look)}`]?.replace(/"@(\d+)@"/g, (_, i) => `"${(fixture.pictures as string[])[Number(i)]}"`) ?? fallbackSvg(screen as string, look as never),
   image_thumb: () => null,
   pet_preview: () => [],
   // the dialog plugin's confirm: the browser's own question, answered with the button's label
@@ -204,10 +203,17 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     const ok = typeof buttons === "object" && buttons && "ok" in buttons ? String((buttons as { ok: unknown }).ok) : "Ok";
     return buttons ? (window.confirm(String(message)) ? ok : "Cancel") : (window.alert(String(message)), ok);
   },
+  dial_styles: () => dialStyles,
+  changes: () => [],
+  tip_get: () => demoParam("tip") || null,
+  tip_answer: () => null,
+  icon_materials: () => materials,
   deck_fonts: () => ["Arial", "Meiryo", "Segoe UI", "Yu Gothic"],
   dock_hidden: () => false,
+  motion_get: () => ({ page: true, kind: "cards", speed: 100, around: true, song: true, songSeconds: 3, songColours: true, moments: { on: true, call: true, shot: true, claude: false, download: true, timer: true, song: true } }),
+  motion_set: () => null,
   screens_get: () => ({ brightness: 100, blankAfterMinutes: 0, blankWhenLocked: true }),
-  integrations_get: () => ({ obsUrl: "ws://127.0.0.1:4455", obsPasswordSet: true, haUrl: "http://homeassistant.local:8123", haTokenSet: true, streamlabsUrl: "ws://127.0.0.1:59650", streamlabsTokenSet: false }),
+  integrations_get: () => ({ obsUrl: "ws://127.0.0.1:4455", obsPasswordSet: true, obsConnected: true, haUrl: "http://homeassistant.local:8123", haTokenSet: true, streamlabsUrl: "ws://127.0.0.1:59650", streamlabsTokenSet: false }),
   plugins_list: () => [
     { id: "com.example.weather", name: "Weather", version: "1.2.0", actions: 3, status: "running", connected: true, restarts: 0, permissions: ["network"], cpu: 0.4, memoryMb: 18, held: false },
     { id: "com.example.meters", name: "Hardware meters", version: "2.0.3", actions: 6, status: "running", connected: true, restarts: 0, permissions: ["processes"], cpu: 34.5, memoryMb: 212, held: false },
@@ -289,7 +295,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   diagnostics_save: () => null,
   engine_redraw: () => null,
   apps_list: () => [
-    { exe: "obs64.exe", path: "", title: "OBS 31.0.2 - Profile: Untitled", lastSeen: Date.now(), running: true, icon: "" },
+    { exe: "obs64.exe", name: "OBS Studio", path: "", title: "OBS 31.0.2 - Profile: Untitled", lastSeen: Date.now(), running: true, icon: "" },
     { exe: "Discord.exe", path: "", title: "Discord", lastSeen: Date.now() - 60_000, running: true, icon: "" },
     { exe: "Photoshop.exe", path: "", title: "Adobe Photoshop", lastSeen: Date.now() - 3_600_000, running: false, icon: "" },
   ],
@@ -377,7 +383,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
       rules: "",
       chosenModel: null,
       chosenEffort: null,
-      defaultModel: "claude-opus-5-5",
+      defaultModel: "claude-opus-5-6",
       defaultEffort: null,
       power: false,
     };
@@ -422,16 +428,17 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   claude_connect: ({ on }) => Boolean(on),
   tour_suggest: () => ({ focus: "games", games: 12, obs: true, call: "discord", music: "Spotify", kit: FADERS_KIT ? "faders" : "dialKnobs", mac: false }),
   // the tour's deck: Everyday desk stands in for it on the drawing; Exit and Throw away go back
-  tour_start: ({ focus }) => {
+  tour_start: () => {
     const made = () => {
       beforeTour ??= active;
       active = "demo-everyday";
       changed();
-      return tourView(focus as string);
+      return tourView();
     };
     // `&slowtour`: as long as a real first tour takes, to see the making steps
     return demoParam("slowtour") !== undefined && demoParam("slowtour") !== null ? new Promise((done) => setTimeout(() => done(made()), 4000)) : made();
   },
+  tour_scene: () => tour,
   tour_set: ({ stop, keep, look }) => {
     const s = tour.stops.find((x) => x.id === stop);
     if (s && keep !== null && keep !== undefined) s.keep = keep as boolean;
@@ -439,7 +446,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     return tour;
   },
   tour_sound: () => null,
-  tour_saver: () => null,
+  tour_stage: () => null,
   tour_highlight: () => null,
   // key pages: made, renamed and shown like the engine does
   page_create: ({ profile, name, from }) => {
@@ -478,9 +485,19 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   tour_done: () => demoParam("tourdone") === "1",
   nudge_get: () => (demoParam("nudge") === "unused" ? { subject: "unused:knobs.2", kind: "unused", exe: "knobs.2", name: "Music", hours: 0, deck: "My deck · dial and knobs", since: "2026-10-13" } : null),
   presses_counting: () => false,
-  // `&insights=ask`: the question about the weekly report; `on`: switched on
-  insights_get: () => ({ available: !!demoParam("insights"), on: demoParam("insights") === "on", ask: demoParam("insights") === "ask", sent: null }),
-  insights_report: () => ({ schema: 1, version: "0.2.8", os: "windows", osVersion: "11", arch: "x86_64", language: "en", days: 7, modules: { base: 1, keys: 1, dial: 1, knobs: 1, rollers: 1 }, profiles: 4, presets: ["winter-aurora", "neon-circuit"], layers: ["auroraspruce", "circuit", "snow"], savers: ["aurora"], shown: { "winter-aurora": { minutes: 1840, picked: 1 }, "neon-circuit": { minutes: 95, picked: 1 } }, saverMinutes: { aurora: 210 }, features: ["autoSwitch"], actions: { "core.launch": { set: 9, used: 41, failed: 1 }, "core.volume": { set: 3, used: 66, failed: 0 } }, errors: { "engine/spotify.rs:412": 3 }, crashes: 0, install: "made when you say yes" }),
+  // `&insights=ask`: the question about the weekly report; `on`: switched on; `more`: whether it may say more
+  insights_get: () => ({ available: !!demoParam("insights"), on: demoParam("insights") === "on", ask: demoParam("insights") === "ask", wider: demoParam("insights") !== "more", askWider: demoParam("insights") === "more", sent: null }),
+  insights_wider: () => null,
+  insights_place: () => null,
+  // `&letter=due`: the author's card comes by itself; `&letter=fail`: a message does not go through
+  letter_due: () => demoParam("letter") === "due",
+  letter_shown: () => null,
+  letter_never: () => null,
+  letter_send: () => {
+    if (demoParam("letter") === "fail") throw new Error("offline");
+    return null;
+  },
+  insights_report: () => ({ schema: 1, version: "0.2.8", os: "windows", osVersion: "11", arch: "x86_64", language: "en", days: 7, modules: { base: 1, keys: 1, dial: 1, knobs: 1, rollers: 1 }, profiles: 4, presets: ["winter-aurora", "neon-circuit"], layers: ["auroraspruce", "circuit", "snow"], savers: ["aurora"], shown: { "winter-aurora": { minutes: 1840, picked: 1 }, "neon-circuit": { minutes: 95, picked: 1 } }, saverMinutes: { aurora: 210 }, features: ["autoSwitch"], actions: { "core.launch": { set: 9, used: 41, failed: 1, minutes: 1610, dialMinutes: 0 }, "core.volume": { set: 3, used: 66, failed: 0, minutes: 240, dialMinutes: 1935 } }, places: { deck: 22, look: 9, settings: 3 }, errors: { "engine/spotify.rs:412": 3 }, crashes: 0, install: "made when you say yes" }),
   tour_finish: ({ keep }) => {
     if (!keep && beforeTour) active = beforeTour;
     beforeTour = null;
@@ -494,12 +511,12 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   },
   // README pictures put the real catalog here (scripts/ui/readme-shots.mjs), else six samples
   sd_catalog: () => (window as unknown as { __DEMO_CATALOG__?: unknown[] }).__DEMO_CATALOG__ ?? [
-    { id: "com.fredemmott.audiooutputswitch", name: "Audio Switcher", author: "Fred Emmott", description: "StreamDeck plugin for setting active audio devices", repository: "https://github.com/fredemmott/StreamDeck-AudioSwitcher", icon: `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" rx="8" fill="#2a2a33"/><circle cx="18" cy="18" r="8" fill="#8b7cf6"/></svg>')}`, aiAssisted: false, source: "elgato", popular: 10, stars: 281, updated: "2024-05-13", systems: ["macOS", "Windows"], category: "Audio", dial: false, tried: "Windows" },
-    { id: "de.perdoctus.streamdeck.homeassistant", name: "Home Assistant", author: "Christoph Giesche", description: "Control your Home Assistant devices from StreamDeck", repository: "https://github.com/cgiesche/streamdeck-homeassistant", icon: `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" rx="8" fill="#2a2a33"/><circle cx="18" cy="18" r="8" fill="#8b7cf6"/></svg>')}`, aiAssisted: false, source: "elgato", popular: 28, stars: 1059, updated: "2026-10-16", systems: ["macOS", "Windows"], category: "Smart home", dial: true, tried: "Windows" },
-    { id: "me.amankhanna.oadiscord", name: "Discord", author: "nekename", description: "An OpenAction plugin for controlling the Discord desktop client", repository: "https://github.com/OpenActionPlugins/discord", icon: `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" rx="8" fill="#2a2a33"/><circle cx="18" cy="18" r="8" fill="#8b7cf6"/></svg>')}`, aiAssisted: false, source: "openaction", popular: null, stars: 40, updated: "2026-09-01", systems: ["Windows", "macOS"], category: "Communication", dial: false, tried: "Windows" },
-    { id: "com.moeilijk.hwinfo", name: "HWiNFO", author: "moeilijk", description: "Show HWiNFO sensor readings on your keys", repository: "https://github.com/moeilijk/hwinfo-streamdeck", icon: `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" rx="8" fill="#2a2a33"/><circle cx="18" cy="18" r="8" fill="#8b7cf6"/></svg>')}`, aiAssisted: false, source: "openaction", popular: null, stars: 262, updated: "2026-10-16", systems: ["Windows"], category: "Monitoring", dial: false, tried: "Windows" },
-    { id: "com.refractored.mystreamtimer", name: "My Stream Timer", author: "Refractored LLC", description: "Start and control My Stream Timer app timers or independent file timers.", repository: "https://github.com/jamesmontemagno/MyStreamTimer", icon: `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" rx="8" fill="#2a2a33"/><circle cx="18" cy="18" r="8" fill="#8b7cf6"/></svg>')}`, aiAssisted: false, source: "github", popular: null, stars: 104, updated: "2026-10-18", systems: ["macOS", "Windows"], category: "Productivity", dial: false, tried: null },
-    { id: "de.shells.osc", name: "Send OSC Command", author: "shells", description: "Send OpenSoundControl messages to any device or application", repository: "https://github.com/shells-dw/streamdeck-osc", icon: `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" rx="8" fill="#2a2a33"/><circle cx="18" cy="18" r="8" fill="#8b7cf6"/></svg>')}`, aiAssisted: false, source: "github", popular: null, stars: 38, updated: "2026-10-16", systems: ["Windows", "macOS"], category: "Developer", dial: true, tried: null },
+    { id: "com.fredemmott.audiooutputswitch", name: "Audio Switcher", author: "Fred Emmott", description: "StreamDeck plugin for setting active audio devices", repository: "https://github.com/fredemmott/StreamDeck-AudioSwitcher", icon: "", aiAssisted: false, source: "elgato", popular: 10, stars: 281, updated: "2024-05-13", systems: ["macOS", "Windows"], category: "Audio", dial: false, tried: "Windows" },
+    { id: "de.perdoctus.streamdeck.homeassistant", name: "Home Assistant", author: "Christoph Giesche", description: "Control your Home Assistant devices from StreamDeck", repository: "https://github.com/cgiesche/streamdeck-homeassistant", icon: "", aiAssisted: false, source: "elgato", popular: 28, stars: 1059, updated: "2026-10-16", systems: ["macOS", "Windows"], category: "Smart home", dial: true, tried: "Windows" },
+    { id: "me.amankhanna.oadiscord", name: "Discord", author: "nekename", description: "An OpenAction plugin for controlling the Discord desktop client", repository: "https://github.com/OpenActionPlugins/discord", icon: "", aiAssisted: false, source: "openaction", popular: null, stars: 40, updated: "2026-09-01", systems: ["Windows", "macOS"], category: "Communication", dial: false, tried: "Windows" },
+    { id: "com.moeilijk.hwinfo", name: "HWiNFO", author: "moeilijk", description: "Show HWiNFO sensor readings on your keys", repository: "https://github.com/moeilijk/hwinfo-streamdeck", icon: "", aiAssisted: false, source: "openaction", popular: null, stars: 262, updated: "2026-10-16", systems: ["Windows"], category: "Monitoring", dial: false, tried: "Windows" },
+    { id: "com.refractored.mystreamtimer", name: "My Stream Timer", author: "Refractored LLC", description: "Start and control My Stream Timer app timers or independent file timers.", repository: "https://github.com/jamesmontemagno/MyStreamTimer", icon: "", aiAssisted: false, source: "github", popular: null, stars: 104, updated: "2026-10-18", systems: ["macOS", "Windows"], category: "Productivity", dial: false, tried: null },
+    { id: "de.shells.osc", name: "Send OSC Command", author: "shells", description: "Send OpenSoundControl messages to any device or application", repository: "https://github.com/shells-dw/streamdeck-osc", icon: "", aiAssisted: false, source: "github", popular: null, stars: 38, updated: "2026-10-16", systems: ["Windows", "macOS"], category: "Developer", dial: true, tried: null },
   ],
   sd_catalog_install: ({ id }) => id,
   sd_stream_deck: () => [

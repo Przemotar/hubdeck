@@ -23,6 +23,10 @@ app/public/looks/*
 !app/public/looks/music-spectrum.*
 !app/public/looks/halloween-hill.*
 !app/public/looks/halloween-hollow.*
+!app/public/looks/calm-aquarium.*
+!app/public/looks/calm-fireplace.*
+!app/public/looks/calm-lava-lamp.*
+!app/public/looks/calm-summer-night.*
 !app/public/looks/clockwork.*
 !app/public/looks/newyear-midnight.*
 !app/public/looks/christmas-gingerbread.*
@@ -31,7 +35,6 @@ app/public/looks/*
 !app/public/looks/winter-aurora.*
 !app/public/looks/winter-frost-pane.*
 !app/public/looks/S-*
-!app/public/looks/saver-*
 !app/public/looks/wn-*
 !app/public/looks/L-light.*
 !app/public/looks/L-holo.*
@@ -45,3 +48,21 @@ app/src-tauri/src/engine/shaders/trials.json
 
 # the render folders of look-check.py runs inside preset trials (session 38): pictures redone every pass
 private/ab/**/check*/
+private/reports/2026-12-22-tla/strona*/*.mp4
+private/reports/2026-12-22-tla/strona*/*.jpg
+*.stackdump
+private/reports/2026-12-22-tla/nowe/*.mp4
+private/reports/2026-12-22-tla/nowe/*.jpg
+
+# raw frames of the mockup of What is new (session 74: 217 MB went in with one git add)
+private/ab/*/co-nowego/robocze/
+private/ab/session74/village/out/
+private/ab/session74/film-en/raw/
+private/ab/session74/film-en/film/
+private/ab/session74/film-en/kadry/
+private/ab/session74/film-en/okna/
+private/ab/session74/co-nowego/podglad/
+private/ab/*/co-nowego/makieta/film/
+private/ab/session74/co-nowego-2/d.html
+private/ab/session74/co-nowego-2/dane.js
+private/ab/session74/co-nowego-2/img*/

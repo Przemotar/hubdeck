@@ -34,6 +34,30 @@ pub fn main_hidden() -> bool {
     HIDDEN_NOW.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// When the main window was last asked whether it is seen (ms of this run, 0 = ask), and what it said.
+static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether the main window is open on the screen (one hidden by its X counts as closed: `is_visible` stayed true for it on the
+/// test copy). Asking the window goes through the main thread and waits for it, so the answer holds for half a second; the engine
+/// asked for every picture. Opening and hiding it counts at once.
+pub fn main_open(app: &AppHandle) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    if main_hidden() {
+        return false;
+    }
+    // even: seen, odd: not
+    let now = (START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1) * 2;
+    let was = SEEN.load(SeqCst);
+    if was != 0 && now.saturating_sub(was) < 1000 {
+        return was.is_multiple_of(2);
+    }
+    let open = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false));
+    // shown while it was asked: the next picture asks again
+    let _ = SEEN.compare_exchange(was, now + u64::from(!open), SeqCst, SeqCst);
+    open
+}
+
 /// How long a closed window keeps what was open in it before its web view is freed.
 const KEEP_HIDDEN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
@@ -104,6 +128,7 @@ pub fn show_main(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        SEEN.store(0, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -162,7 +187,13 @@ fn on_menu(app: &AppHandle, id: &str) {
                 }
             }
         }
-        "quit" => app.exit(0),
+        "quit" => {
+            // the windows of his desks are not left in the taskbar with nothing to bring them back
+            if let Some(engine) = app.try_state::<Engine>() {
+                engine.desks_back();
+            }
+            app.exit(0);
+        }
         other => {
             if let Some(profile) = other.strip_prefix("profile:")
                 && let Some(engine) = app.try_state::<Engine>()
@@ -236,7 +267,9 @@ pub fn autostart_set(app: AppHandle, on: bool) -> Result<bool, String> {
 
 /// Rebuild the menu and tooltip if the profiles, the active one, pause or autostart changed.
 pub fn refresh(app: &AppHandle) {
-    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
+    if app.tray_by_id(TRAY_ID).is_none() {
+        return;
+    }
     let Some(engine) = app.try_state::<Engine>() else { return };
     let state = engine.lock().state();
     let paused = app.state::<Deck>().is_paused();
@@ -251,6 +284,15 @@ pub fn refresh(app: &AppHandle) {
         }
         *shown = signature;
     }
+    // the menu can be changed on the main thread only. Posted there, not waited for: a thread that waited here while it held a lock
+    // the main thread wanted stood for good, and the window with it (2026-12-23, the end of the first minutes)
+    let main = app.clone();
+    let _ = app.run_on_main_thread(move || show(&main, &state, paused, autostart, update));
+}
+
+/// Puts the menu and the tooltip on the tray; on the main thread.
+fn show(app: &AppHandle, state: &crate::engine::EngineState, paused: bool, autostart: bool, update: Option<String>) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
     let active_name = state.profiles.iter().find(|p| Some(&p.id) == state.active.as_ref()).map(|p| p.name.clone()).unwrap_or_default();
     let build = || -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         let mut profiles = SubmenuBuilder::new(app, "Profile");

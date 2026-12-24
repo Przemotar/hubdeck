@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- The see-through page over each monitor on which a part of the screen is picked for a key (src-tauri/src/engine/cutpick.rs). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HubDeck</title>
+<style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;cursor:crosshair;user-select:none;font:600 15px/1.35 "Segoe UI",system-ui,sans-serif;color:#fff}
+#veil{position:fixed;inset:0;background:rgba(7,8,12,.34)}
+#over,#box{position:fixed;display:none;box-sizing:border-box;pointer-events:none}
+#over{border:2px solid #a99bff;border-radius:8px;box-shadow:0 0 0 1px rgba(0,0,0,.55)}
+#over b{position:absolute;left:10px;top:10px;max-width:calc(100% - 20px);padding:4px 10px;border-radius:7px;background:#1b1826;color:#e8e4ff;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#box{border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.7),0 0 0 99999px rgba(7,8,12,.5)}
+#tip{position:fixed;left:50%;top:28px;transform:translateX(-50%);display:flex;gap:16px;align-items:center;max-width:calc(100vw - 48px);box-sizing:border-box;padding:12px 12px 12px 20px;border-radius:14px;background:#16141f;border:1px solid #3a3550;box-shadow:0 14px 44px rgba(0,0,0,.5);cursor:default}
+#tip.low{top:auto;bottom:28px}
+#tip span{min-width:0}
+#tip small{display:block;font-weight:400;font-size:13px;color:#b9b3cf}
+button{font:inherit;font-size:14px;color:#e8e4ff;background:#2a263a;border:0;border-radius:9px;min-height:38px;padding:0 14px;cursor:pointer;white-space:nowrap}
+button:hover{background:#38324f}
+</style>
+</head>
+<body>
+<div id="veil"></div>
+<div id="over"><b></b></div>
+<div id="box"></div>
+<div id="tip" role="dialog" aria-live="polite"><span><span id="say"></span><small id="more"></small></span><button id="no" type="button"></button></div>
+<script>
+{
+const $ = (i) => document.getElementById(i), call = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
+const WORDS = {
+  en: ["Draw a box round what the key should show", "Over any window. Esc: back without a change.", "Cancel", "That much is small on a key: words in it will be hard to read."],
+  pl: ["Obrysuj myszą to, co ma pokazywać klawisz", "W dowolnym oknie. Esc: powrót bez zmian.", "Anuluj", "To dużo jak na jeden klawisz: napisy będą nieczytelne."],
+  ja: ["キーに表示する部分をマウスで囲んでください", "どのウィンドウでも選べます。Esc で戻ります。", "キャンセル", "キーには広すぎます。文字は読みにくくなります。"],
+};
+let under = [], words = WORDS.en, from = null, on = -1, box = null;
+// the screen's own points: what the program's side counts in
+const k = () => window.devicePixelRatio || 1;
+const lay = (e, x, y, w, h) => Object.assign(e.style, { display: "block", left: `${x / k()}px`, top: `${y / k()}px`, width: `${w / k()}px`, height: `${h / k()}px` });
+const at = (x, y) => under.findIndex((u) => x >= u.x && x < u.x + u.w && y >= u.y && y < u.y + u.h);
+const show = (i) => { on = i; const u = under[i]; if (!u) return void ($("over").style.display = "none"); $("over").firstChild.textContent = u.app; lay($("over"), u.x, u.y, u.w, u.h); };
+const cancel = () => call("cut_cancel");
+addEventListener("pointermove", (e) => {
+  const x = e.clientX * k(), y = e.clientY * k();
+  // the words make room for what lies under them
+  if (!from) return $("tip").classList.toggle("low", e.clientY < 130 && !e.target.closest("#tip")), show(at(x, y));
+  const u = under[from.on], cx = Math.max(u.x, Math.min(u.x + u.w, x)), cy = Math.max(u.y, Math.min(u.y + u.h, y));
+  box = [Math.min(from.x, cx), Math.min(from.y, cy), Math.abs(cx - from.x), Math.abs(cy - from.y)]; lay($("box"), ...box);
+  $("more").textContent = Math.max(box[2], box[3]) / k() > 420 ? words[3] : words[1];
+});
+addEventListener("pointerdown", (e) => {
+  if (e.target.closest("#tip")) return; if (e.button !== 0) return cancel();
+  const x = e.clientX * k(), y = e.clientY * k(), i = at(x, y); if (i < 0) return;
+  show(i); from = { x, y, on: i }; box = null; $("veil").style.display = "none"; document.body.setPointerCapture?.(e.pointerId);
+});
+addEventListener("pointerup", async () => {
+  if (!from) return; const { on: index } = from, b = box; from = box = null;
+  if (b) await call("cut_done", { index, x: b[0], y: b[1], w: b[2], h: b[3] });
+  // a click, or a box too small to be one: still here
+  $("box").style.display = "none"; $("veil").style.display = "";
+});
+addEventListener("contextmenu", (e) => e.preventDefault());
+addEventListener("keydown", (e) => e.key === "Escape" && cancel());
+$("no").onclick = cancel;
+// once it lies in its place: where the windows are beside it, and their programs' names
+const ready = () => call("cut_ready").then(() => call("cut_screen")).then((s) => { under = s.under ?? []; });
+call("cut_screen").then((s) => {
+  words = WORDS[(s.language ?? "").slice(0, 2)] ?? WORDS.en; document.documentElement.lang = (s.language ?? "en").slice(0, 2);
+  $("say").textContent = words[0]; $("more").textContent = words[1]; $("no").textContent = words[2];
+  setTimeout(ready, 60); setTimeout(ready, 500);
+}, cancel);
+}
+</script>
+</body>
+</html>

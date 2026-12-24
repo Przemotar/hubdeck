@@ -30,6 +30,8 @@ enum Cmd {
     Request(Request),
     /// Entities shown on screen; their states are polled.
     Watch(Vec<String>),
+    /// How bright a light is now, told once ([`Msg::LightLevel`]).
+    Level(String),
     /// Read every entity for the window's lists (`names`).
     List,
     Settings {
@@ -39,6 +41,21 @@ enum Cmd {
 }
 
 static WORKER: OnceLock<Sender<Cmd>> = OnceLock::new();
+
+/// Ask how bright a light is; the answer comes as [`Msg::LightLevel`], or none when Home Assistant does not say.
+pub fn level(entity: &str) {
+    if let Some(tx) = WORKER.get() {
+        let _ = tx.send(Cmd::Level(entity.to_string()));
+    }
+}
+
+/// A light's brightness, 0..=1, from its state; one that is off is at 0.
+fn brightness(state: &Value) -> Option<f32> {
+    if state["state"] == "off" {
+        return Some(0.0);
+    }
+    state["attributes"]["brightness"].as_f64().map(|b| (b / 255.0) as f32)
+}
 
 /// The token is read on the worker's thread: the store can wait for the user (`secrets.rs`).
 pub fn start(engine: Sender<Msg>, url: String) {
@@ -64,7 +81,8 @@ pub fn list() {
 }
 
 /// The entities in `/api/states`, by the lists the window offers: `ha.any` (everything),
-/// `ha.light`, `ha.scene` (scenes and scripts); the label is the entity's name in Home Assistant.
+/// `ha.light`, `ha.scene` (scenes and scripts); the label is the entity's name in Home Assistant. `ha.states` has each
+/// one's state now instead, for a look's rule: a door says "on", not "open", and nobody guesses that.
 pub fn entity_lists(states: &Value) -> Vec<(&'static str, Vec<super::names::Name>)> {
     let all: Vec<super::names::Name> = states
         .as_array()
@@ -77,7 +95,8 @@ pub fn entity_lists(states: &Value) -> Vec<(&'static str, Vec<super::names::Name
         })
         .collect();
     let of = |domains: &[&str]| all.iter().filter(|n| domains.contains(&domain(&n.value))).cloned().collect::<Vec<_>>();
-    vec![("ha.light", of(&["light"])), ("ha.scene", of(&["scene", "script"])), ("ha.any", all.clone())]
+    let now = states.as_array().into_iter().flatten().filter_map(|s| Some(super::names::Name { value: s["entity_id"].as_str()?.to_string(), label: s["state"].as_str()?.to_string() }));
+    vec![("ha.states", now.collect()), ("ha.light", of(&["light"])), ("ha.scene", of(&["scene", "script"])), ("ha.any", all.clone())]
 }
 
 pub fn watch(entities: Vec<String>) {
@@ -147,7 +166,7 @@ fn run(engine: Sender<Msg>, mut url: String, mut token: Option<String>, rx: Rece
         match rx.recv() {
             Ok(Cmd::Request(r)) => {
                 let Some(tok) = token.clone() else {
-                    error(super::secrets::missing("homeassistant", "set the Home Assistant address and token in the profile panel under Connections"));
+                    error(super::secrets::missing("homeassistant", "set the Home Assistant address and token under Services, plugins"));
                     continue;
                 };
                 match service_call(&r) {
@@ -173,6 +192,16 @@ fn run(engine: Sender<Msg>, mut url: String, mut token: Option<String>, rx: Rece
                 token = t;
                 super::names::forget("ha.");
                 tell_watcher(&url, &token, &watched);
+            }
+            Ok(Cmd::Level(entity)) => {
+                let Some(tok) = token.clone() else { continue };
+                let response = agent.get(format!("{}/api/states/{entity}", url.trim_end_matches('/'))).header("Authorization", format!("Bearer {tok}")).call();
+                if let Ok(mut response) = response
+                    && let Ok(v) = response.body_mut().read_json::<Value>()
+                    && let Some(level) = brightness(&v)
+                {
+                    let _ = engine.send(Msg::LightLevel { entity, level });
+                }
             }
             Ok(Cmd::List) => {
                 let Some(tok) = token.clone() else { continue };
@@ -204,6 +233,15 @@ mod tests {
         assert_eq!(service_call(&Request::Service { service: "climate.set_temperature".into(), data: json!({"temperature": 21}) }).unwrap().0, "climate/set_temperature");
         assert!(service_call(&Request::Service { service: "nodot".into(), data: Value::Null }).is_err());
         assert!(is_on("on") && is_on("open") && !is_on("off") && !is_on("unavailable"));
+    }
+
+    #[test]
+    fn a_lights_brightness_from_its_state() {
+        assert_eq!(brightness(&json!({"state": "on", "attributes": {"brightness": 51}})), Some(0.2));
+        assert_eq!(brightness(&json!({"state": "off", "attributes": {}})), Some(0.0));
+        // a lamp that is only on or off, or one that does not answer
+        assert_eq!(brightness(&json!({"state": "on", "attributes": {}})), None);
+        assert_eq!(brightness(&json!({"state": "unavailable"})), None);
     }
 
     #[test]

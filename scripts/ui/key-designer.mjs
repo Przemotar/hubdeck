@@ -78,7 +78,7 @@ try {
   const preview = () => win.locator(".look .preview").first().innerHTML();
 
   // the editor opens on its templates, drawn with the key's own heart and label
-  await win.getByText("Edit look", { exact: false }).first().click();
+  await win.locator("details.more-looks > summary").first().click();
   await sleep(1200);
   const tiles = win.getByRole("listbox", { name: "Templates" }).getByRole("option");
   check("six templates, drawn with the key's own label", (await tiles.count()) === 6 && /Lubię to/.test(await tiles.first().innerHTML()), `${await tiles.count()}`);
@@ -140,9 +140,9 @@ try {
   l = await look();
   check("Stripes at 40 % are kept", l.pattern === "stripes" && l.patternOpacity === 40, JSON.stringify(l));
   check("the preview draws the stripes", /stroke-opacity="0.4"/.test(await preview()));
-  await win.getByRole("radiogroup", { name: "Motion" }).getByRole("radio", { name: "Move pattern" }).click();
+  await win.getByRole("radiogroup", { name: "Motion" }).getByRole("radio", { name: "Edge light" }).click();
   await sleep(700);
-  check("Move pattern is kept", (await look()).motion === "slide");
+  check("Edge light is kept", (await look()).motion === "sweep");
   // the deck's own picture moves: two shots of the key in the window's mirror half a second apart
   const keyBox = { x: box.x, y: box.y, width: box.width, height: box.height };
   const a1 = await win.screenshot({ clip: keyBox });

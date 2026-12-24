@@ -54,6 +54,18 @@ fn with_recent<T>(f: impl FnOnce(&mut Vec<AppInfo>) -> T) -> T {
     f(list)
 }
 
+/// Full path of a process's program ([`super::wins`]).
+#[cfg(windows)]
+pub fn path_of_pid(pid: u32) -> Option<String> {
+    platform::path_of(pid)
+}
+
+/// The programs with a window now ([`super::wins`]).
+#[cfg(not(windows))]
+pub fn running_now() -> Vec<AppInfo> {
+    platform::running()
+}
+
 /// Programs that are part of Windows itself and never a useful profile target.
 fn ignored(exe: &str) -> bool {
     let e = exe.to_lowercase();
@@ -364,6 +376,36 @@ mod platform {
     }
 }
 
+/// Where a program is now whose folder carries its version (Slack's `app-4.51.180`, Discord's `app-1.0.9180`): each update makes a
+/// new folder and drops the old one, and the key said "not found" and did nothing (seen on the owner's deck, 2026-12-23). The newest
+/// folder beside it that differs in its numbers alone and has the same program; None while the path itself is there.
+pub fn moved(path: &str) -> Option<String> {
+    let path = std::path::Path::new(path.trim().trim_matches('"'));
+    if !path.is_absolute() || path.exists() {
+        return None;
+    }
+    let bare = |s: &str| s.chars().filter(|c| !c.is_ascii_digit() && *c != '.').collect::<String>().to_lowercase();
+    let version = |s: &str| s.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u64>().ok()).collect::<Vec<_>>();
+    let parts: Vec<_> = path.components().collect();
+    for i in (1..parts.len().saturating_sub(1)).rev() {
+        let name = parts[i].as_os_str().to_str()?;
+        if version(name).len() < 2 {
+            continue;
+        }
+        let (parent, rest): (std::path::PathBuf, std::path::PathBuf) = (parts[..i].iter().collect(), parts[i + 1..].iter().collect());
+        let newest = std::fs::read_dir(parent)
+            .ok()?
+            .flatten()
+            .filter_map(|d| Some((d.file_name().to_str()?.to_string(), d.path().join(&rest))))
+            .filter(|(n, file)| bare(n) == bare(name) && file.is_file())
+            .max_by_key(|(n, _)| version(n));
+        if let Some((_, file)) = newest {
+            return file.to_str().map(str::to_string);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,5 +466,22 @@ mod tests {
         assert!(uri.starts_with("data:image/png;base64,"));
         assert!(uri.len() < 12_000, "small enough to send for every app");
         assert_eq!(icon(""), None);
+    }
+
+    #[test]
+    fn a_program_that_updated_itself_is_found_in_its_new_folder() {
+        let dir = std::env::temp_dir().join(format!("hubdeck-moved-{}", std::process::id()));
+        let at = |v: &str| dir.join(v).join("slack.exe");
+        for v in ["app-4.9.300", "app-4.53.292", "app-4.53.304"] {
+            std::fs::create_dir_all(dir.join(v)).unwrap();
+            std::fs::write(at(v), "").unwrap();
+        }
+        std::fs::create_dir_all(dir.join("app-5.0.0")).unwrap(); // half an update: nothing in it yet
+        let s = |p: std::path::PathBuf| p.to_str().unwrap().to_string();
+        assert_eq!(super::moved(&s(at("app-4.51.180"))), Some(s(at("app-4.53.304"))), "the newest by number, not by letters");
+        assert_eq!(super::moved(&s(at("app-4.53.292"))), None, "it is still there");
+        assert_eq!(super::moved(&s(dir.join("app-4.51.180").join("other.exe"))), None);
+        assert_eq!(super::moved("slack.exe"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

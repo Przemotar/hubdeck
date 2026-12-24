@@ -65,9 +65,9 @@
 .dk-front text {
   font-family: var(--dk-font);
 }
-/* the engine's key and dial pictures name "IBM Plex Sans"; inline they get the bundled font */
+/* the engine's key and dial pictures name "Outfit"; inline they get the bundled font */
 .dk-front svg svg text {
-  font-family: "IBM Plex Sans", var(--dk-font);
+  font-family: "Outfit", "IBM Plex Sans", var(--dk-font);
 }
 
 /* the edge light: a thin colored line with a weak, steady glow (owner's pick B "subtle", 2026-10-11) */
@@ -284,60 +284,6 @@
   fill: #ffd8a8;
   font-size: 13px;
   font-weight: 600;
-}
-
-/* LED chips under the deck */
-.dk-strip {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  max-width: 100%;
-}
-.dk-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--dk-chip);
-  box-shadow: inset 0 0 0 1px var(--dk-ln);
-  color: var(--dk-tx3);
-  font: inherit;
-  font-size: 12.5px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.dk-chip.is-static {
-  cursor: default;
-}
-.dk-chip:not(.is-static):hover {
-  color: var(--dk-tx2);
-}
-.dk-chip:focus-visible {
-  outline: 2px solid var(--dk-acc);
-  outline-offset: 2px;
-}
-.dk-chip.is-selected {
-  box-shadow: inset 0 0 0 1px var(--dk-acc);
-  color: var(--dk-tx2);
-}
-.dk-chip i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  box-shadow: 0 0 8px 1px currentColor, inset 0 0 0 1px rgba(0, 0, 0, 0.2);
-  flex: none;
-}
-.dk-chip.is-static i {
-  box-shadow: 0 0 8px 1px rgba(160, 120, 255, 0.6);
-}
-.dk-chip b {
-  color: var(--dk-tx);
-  font-weight: 500;
-  font-size: 12px;
 }
 
 /* modules the user owns that are not attached */

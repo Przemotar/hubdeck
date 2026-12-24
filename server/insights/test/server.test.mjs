@@ -39,10 +39,19 @@ before(async () => {
     bindings: { DASHBOARD_KEY: KEY },
   }));
   db = await mf.getD1Database("INSIGHTS");
-  const sql = readFileSync(at("migrations/0001_start.sql"), "utf8").replace(/^--.*$/gm, "");
+  const sql = ["0001_start", "0002_feedback"].map((f) => readFileSync(at(`migrations/${f}.sql`), "utf8")).join("\n").replace(/^--.*$/gm, "");
   for (const s of sql.split(";").map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
 });
 after(() => mf?.dispose());
+
+test("how long an action stands on the deck and which places of the window are opened", async () => {
+  const D = "7d1f3b1c-0000-4000-8000-00000000000d";
+  assert.equal((await call("POST", "/v1/usage", report(D, { test: true, actions: { "core.launch": { set: 1, used: 0, failed: 0, minutes: 90, dialMinutes: 5 } }, places: { look: 4, deck: 9, "Secret Anna": 3, somewhere: 2 } }))).status, 200);
+  const { json } = await stats("?test");
+  assert.deepEqual(json.actions, [{ name: "core.launch", installs: 1, usedBy: 0, used: 0, failed: 0, minutes: 90, dialMinutes: 5 }]);
+  assert.deepEqual(json.places, [{ name: "deck", installs: 1, times: 9 }, { name: "look", installs: 1, times: 4 }]);
+  assert.equal((await call("DELETE", `/v1/usage/${D}`)).status, 200);
+});
 
 test("a week's reports: the newest one counts, each installation once", async () => {
   assert.equal((await call("POST", "/v1/usage", report(A))).status, 200);
@@ -57,7 +66,8 @@ test("a week's reports: the newest one counts, each installation once", async ()
     { name: "none", installs: 1, shownBy: 1, minutes: 60, picked: 0 },
   ]);
   assert.deepEqual(json.saverMinutes, [{ name: "fire", installs: 2, minutes: 60 }]);
-  assert.deepEqual(json.actions, [{ name: "core.launch", installs: 2, usedBy: 2, used: 32, failed: 1 }]);
+  assert.deepEqual(json.actions, [{ name: "core.launch", installs: 2, usedBy: 2, used: 32, failed: 1, minutes: 0, dialMinutes: 0 }]);
+  assert.deepEqual(json.places, [], "reports of older versions hold none");
   assert.deepEqual(json.errors, [{ name: "engine/spotify.rs:412", version: "0.2.8", installs: 2, times: 6 }]);
   assert.equal(json.weeks.length, 1);
 });
@@ -128,4 +138,56 @@ test("the nightly clean-up keeps its promise", async () => {
   assert.equal((await db.prepare("SELECT count(*) n FROM reports WHERE install = 'old'").first()).n, 0);
   assert.equal((await db.prepare("SELECT count(*) n FROM crashes WHERE place = 'old'").first()).n, 0);
   assert.equal((await db.prepare("SELECT count(*) n FROM reports WHERE install = ?").bind(A).first()).n, 1);
+});
+
+test("a message from the author's card: kept as written, read only with the key, from where the reader stopped", async () => {
+  const say = (more) => call("POST", "/v1/feedback", { schema: 1, version: "0.3.0", os: "windows", osVersion: "11", arch: "x86_64", ...more });
+  assert.equal((await say({ kind: "missing", text: "  Zażółć\ngęślą <b>jaźń</b> \u202e ", contact: "ala@example.com" })).status, 200);
+  assert.equal((await say({ kind: "made up", text: "x".repeat(9000) })).status, 200);
+  assert.equal((await say({ kind: "like", text: "   " })).status, 400, "nothing written");
+  assert.equal((await call("POST", "/v1/feedback", { text: "no version" })).status, 400);
+  const get = (q, key = KEY) => call("GET", `/v1/feedback${q}`, undefined, { authorization: `Bearer ${key}` });
+  assert.equal((await get("", "wrong")).status, 401);
+  const { messages } = (await get("")).json;
+  assert.equal(messages.length, 2);
+  assert.deepEqual({ ...messages[0], day: "" }, { id: 1, day: "", version: "0.3.0", os: "windows 11", kind: "missing", text: "Zażółć\ngęślą <b>jaźń</b>", contact: "ala@example.com" });
+  assert.equal(messages[1].kind, "");
+  assert.equal(messages[1].text.length, 4000);
+  assert.deepEqual((await get("?after=1")).json.messages.map((m) => m.id), [2]);
+});
+
+test("messages stop at the day's limit and go after a year", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const add = (d) => db.prepare("INSERT INTO feedback (day, version, os, kind, text, contact) VALUES (?, '0.3.0', 'linux', '', 'x', '')").bind(d);
+  await db.batch([add("2020-01-01"), ...Array.from({ length: 300 }, () => add(today))]);
+  assert.equal((await call("POST", "/v1/feedback", { schema: 1, version: "0.3.0", os: "linux", text: "one more" })).status, 429);
+  const worker = await mf.getWorker();
+  await worker.scheduled({ cron: "23 3 * * *" });
+  assert.equal((await db.prepare("SELECT count(*) n FROM feedback WHERE day = '2020-01-01'").first()).n, 0);
+});
+
+test("a day's reports add up in their week, the setup is the newest one's", async () => {
+  const E = "7d1f3b1c-0000-4000-8000-00000000000e", day = (more) => report(E, { test: true, daily: true, days: 1, places: { deck: 2 }, start: "assistant", programs: { spotify: 2, other: 5, "Secret Anna": 1, anna: 1 }, ...more });
+  await db.prepare("DELETE FROM reports WHERE json_extract(body, '$.test') = 1").run();
+  assert.equal((await call("POST", "/v1/usage", day())).status, 200);
+  assert.equal((await call("POST", "/v1/usage", day({ modules: { base: 1 }, programs: { chrome: 1 }, actions: { "core.volume": { set: 1, used: 3, failed: 0 } } }))).status, 200);
+  const { json } = await stats("?test");
+  const of = (list, name) => json[list].find((x) => x.name === name);
+  assert.equal(json.installs, 1);
+  assert.deepEqual([of("actions", "core.launch").used, of("actions", "core.volume").used, of("places", "deck").times, of("presets", "neon-circuit").minutes], [12, 3, 4, 1200]);
+  assert.deepEqual([json.programs, json.starts, json.modules.map((m) => m.name)], [[{ name: "chrome", installs: 1 }], [{ name: "assistant", installs: 1 }], ["base"]]);
+  const { body } = await db.prepare("SELECT body FROM reports WHERE install = ?").bind(E).first(), kept = JSON.parse(body);
+  assert.deepEqual([kept.days, kept.reports, kept.errors["engine/spotify.rs:412"], kept.actions["core.launch"].set], [2, 2, 6, 0]);
+  // an older HubDeck's weekly report still takes the week's place
+  assert.equal((await call("POST", "/v1/usage", report(E, { test: true }))).status, 200);
+  assert.equal(JSON.parse((await db.prepare("SELECT body FROM reports WHERE install = ?").bind(E).first()).body).actions["core.launch"].used, 12);
+  assert.equal((await call("DELETE", `/v1/usage/${E}`)).status, 200);
+});
+
+test("a program's name passes only when it is on the list", async () => {
+  const F = "7d1f3b1c-0000-4000-8000-00000000000f";
+  await call("POST", "/v1/usage", report(F, { test: true, daily: true, programs: { spotify: 2, other: 5, anna: 1, "C:\\Users\\Anna\\x.exe": 1 }, start: "Anna" }));
+  const kept = JSON.parse((await db.prepare("SELECT body FROM reports WHERE install = ?").bind(F).first()).body);
+  assert.deepEqual([kept.programs, kept.start], [{ spotify: 2, other: 5 }, undefined]);
+  await call("DELETE", `/v1/usage/${F}`);
 });

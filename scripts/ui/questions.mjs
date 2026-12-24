@@ -48,6 +48,12 @@ const settings = async (page, section) => {
   await page.locator(".settings-nav-item", { hasText: section }).first().click();
   await sleep(400);
 };
+// the places of the new window (1.0): plugins have a place of their own in the rail, profiles behind the profile's name
+const plugins = async (page, tab) => {
+  await page.locator('[data-place="services"]').click();
+  await page.locator("button.tab", { hasText: tab }).first().click();
+  await sleep(600);
+};
 /** Ask by `trigger`, check the question names `expect`, answer with `answer` (Cancel or Escape). */
 async function question(page, name, trigger, expect, { answer = "Cancel", changes = [] } = {}) {
   // from before the click: a change made without a question counts too
@@ -87,6 +93,7 @@ try {
     page,
     "Delete profile",
     async () => {
+      await page.locator(".sh-profile").click();
       const row = page.locator("li.prow", { hasText: "Night focus" }).first();
       await row.hover();
       await row.getByRole("button", { name: "Delete", exact: true }).click();
@@ -97,7 +104,7 @@ try {
 
   // 3. Uninstall a plugin, naming the key that uses it
   page = await open();
-  await settings(page, "Plugins");
+  await plugins(page, "Installed plugins");
   await question(page, "Uninstall", () => page.locator("li.card", { hasText: "Weather" }).getByRole("button", { name: "Uninstall" }).click(), ["Uninstall Weather?", "Everyday desk", "Key 5"]);
 
   // 3b. Uninstall from the catalog's card of an installed plugin (owner's pick 1a, 2026-10-23: he
@@ -109,8 +116,7 @@ try {
   });
   await catalogPage.goto(`${base}?demo`);
   await catalogPage.locator(".dk-ctl").first().waitFor();
-  await catalogPage.getByRole("button", { name: "Plugins", exact: true }).first().click();
-  await sleep(600);
+  await plugins(catalogPage, "Plugin catalog");
   await question(catalogPage, "Uninstall (catalog card)", () => catalogPage.locator("li.plugin-card", { hasText: "Weather" }).getByRole("button", { name: "Uninstall" }).click(), ["Uninstall Weather?", "Everyday desk", "Key 5"]);
   if (shots) await catalogPage.locator("li.plugin-card", { hasText: "Weather" }).screenshot({ path: path.join(shots, "catalog-card-installed.png") });
   await catalogPage.close();
@@ -128,15 +134,16 @@ try {
   page = await open("&icons=pack:neon-shapes");
   await page.locator("g.dk-ctl").filter({ hasNot: page.locator('circle[r="88"]') }).nth(2).click({ force: true });
   await sleep(400);
-  await page.getByRole("button", { name: "Change icon" }).first().click();
+  await page.getByRole("button", { name: "Icon or picture" }).first().click();
   await sleep(500);
   await question(page, "Remove icon pack", () => page.getByRole("button", { name: "Remove this pack" }).click(), ["Remove this icon pack?"]);
   await page.close();
 
   // 7. Import a profile that runs a script: Keep it or Remove it (Remove deletes the copy)
   page = await open("&runs=1");
-  // Import sits in the profile's own settings: the active tab of the top bar opens them
-  await page.locator("button.tab.is-active").first().click();
+  // Import sits in the profile's own settings: a press on the profile in use, in the list of profiles
+  await page.locator(".sh-profile").click();
+  await page.locator("li.prow.is-active .prow-main").first().click();
   await sleep(500);
   await question(page, "Import that runs things", () => page.getByRole("button", { name: /^Import/ }).first().click(), ["This profile runs things on your computer", "backup-photos.ps1"], { answer: "Remove it", changes: ["profile_delete"] });
   await page.close();

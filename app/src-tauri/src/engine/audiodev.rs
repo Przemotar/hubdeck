@@ -1,7 +1,7 @@
 //! The default speakers and microphone: list them and make one the default. Windows has no public
 //! call for setting the default; every tool (SoundSwitch, EarTrumpet, NirCmd) uses the same
 //! undocumented `IPolicyConfig` interface of the audio service, and so do we. Linux asks the
-//! PulseAudio/PipeWire server through `pactl`.
+//! PulseAudio/PipeWire server through `pactl`, a Mac Core Audio (`macos/audiodev.m`).
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,6 +14,26 @@ pub struct Device {
 /// Active output (`input` false) or input devices.
 pub fn list(input: bool) -> Result<Vec<Device>, String> {
     platform::list(input)
+}
+
+/// The devices as [`list`] gives them, for whoever asks every second: which one is the default is asked each time, all the rest
+/// (every device's name from its property store, 38 ms of processor time a second on the owner's PC, 2026-12-23) only when the
+/// default is one not seen yet, and every 15 s. Empty when the system does not say.
+pub fn now(input: bool) -> Vec<Device> {
+    type Kept = Option<(std::time::Instant, Vec<Device>)>;
+    static KEPT: [std::sync::Mutex<Kept>; 2] = [const { std::sync::Mutex::new(None) }; 2];
+    let mut kept = KEPT[usize::from(input)].lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, devices)) = kept.as_mut()
+        && at.elapsed() < std::time::Duration::from_secs(15)
+        && let Some(default) = platform::default_id(input)
+        && devices.iter().any(|d| d.id == default)
+    {
+        devices.iter_mut().for_each(|d| d.default = d.id == default);
+        return devices.clone();
+    }
+    let devices = list(input).unwrap_or_default();
+    *kept = Some((std::time::Instant::now(), devices.clone()));
+    devices
 }
 
 /// The device a saved value names: its system id (what Stream Deck's Audio Switcher keeps, and
@@ -73,12 +93,18 @@ pub fn plain(name: &str) -> String {
     out
 }
 
-/// Make the device `name` names (see [`find`]) the default for every role.
-pub fn set_default(input: bool, name: &str) -> Result<String, String> {
+/// Devices by name and which of them is the default now: what a switch chose from.
+pub type Chosen = (Vec<String>, usize);
+
+/// Make the device `name` names (see [`find`]) the default for every role; returns the one before it and it.
+pub fn set_default(input: bool, name: &str) -> Result<Chosen, String> {
     let devices = list(input)?;
     let d = find(&devices, name).ok_or_else(|| format!("no {} device named {name:?}", if input { "input" } else { "output" }))?;
     platform::set_default(&d.id)?;
-    Ok(d.name.clone())
+    Ok(match devices.iter().find(|o| o.default && o.id != d.id) {
+        Some(before) => (vec![before.name.clone(), d.name.clone()], 1),
+        None => (vec![d.name.clone()], 0),
+    })
 }
 
 /// Of two devices, the one to make the default: `b` while `a` is the default now, else `a`.
@@ -88,16 +114,18 @@ pub fn pick_between<'a>(devices: &'a [Device], a: &str, b: &str) -> Result<&'a D
     Ok(if first.default { second } else { first })
 }
 
-/// A press of a key with two devices: switch to the other one; returns its name.
-pub fn switch_between(input: bool, a: &str, b: &str) -> Result<String, String> {
+/// A press of a key with two devices: switch to the other one.
+pub fn switch_between(input: bool, a: &str, b: &str) -> Result<Chosen, String> {
     let devices = list(input)?;
     let d = pick_between(&devices, a, b)?;
     platform::set_default(&d.id)?;
-    Ok(d.name.clone())
+    let names: Vec<String> = [a, b].iter().filter_map(|n| find(&devices, n)).map(|d| d.name.clone()).collect();
+    let at = names.iter().position(|n| *n == d.name).unwrap_or(0);
+    Ok((names, at))
 }
 
-/// Make the next (or previous) device the default; returns its name.
-pub fn cycle(input: bool, step: i32) -> Result<String, String> {
+/// Make the next (or previous) device the default.
+pub fn cycle(input: bool, step: i32) -> Result<Chosen, String> {
     let devices = list(input)?;
     if devices.is_empty() {
         return Err(if input {
@@ -108,9 +136,9 @@ pub fn cycle(input: bool, step: i32) -> Result<String, String> {
         .into());
     }
     let now = devices.iter().position(|d| d.default).unwrap_or(0) as i32;
-    let next = &devices[(now + step).rem_euclid(devices.len() as i32) as usize];
-    platform::set_default(&next.id)?;
-    Ok(next.name.clone())
+    let next = (now + step).rem_euclid(devices.len() as i32) as usize;
+    platform::set_default(&devices[next].id)?;
+    Ok((devices.into_iter().map(|d| d.name).collect(), next))
 }
 
 #[cfg(windows)]
@@ -147,6 +175,32 @@ mod platform {
 
     fn err(e: windows::core::Error) -> String {
         e.message().to_string()
+    }
+
+    thread_local! {
+        /// One enumerator a thread, for [`default_id`].
+        static ENUMERATOR: std::cell::RefCell<Option<IMMDeviceEnumerator>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// The default device's id.
+    pub fn default_id(input: bool) -> Option<String> {
+        ENUMERATOR.with_borrow_mut(|kept| {
+            // SAFETY: COM calls on a thread the engine initialised for COM; the string is freed.
+            unsafe {
+                if kept.is_none() {
+                    *kept = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok();
+                }
+                let id = kept.as_ref()?.GetDefaultAudioEndpoint(if input { eCapture } else { eRender }, eConsole).and_then(|d| d.GetId());
+                let Ok(id) = id else {
+                    // the audio service may have started again: a new one next time
+                    *kept = None;
+                    return None;
+                };
+                let s = id.to_string().ok();
+                CoTaskMemFree(Some(id.0 as *const c_void));
+                s
+            }
+        })
     }
 
     pub fn list(input: bool) -> Result<Vec<Device>, String> {
@@ -200,6 +254,12 @@ mod platform {
         parse(&json, default.trim(), input)
     }
 
+    /// The default device's id.
+    pub fn default_id(input: bool) -> Option<String> {
+        let id = pactl(&[if input { "get-default-source" } else { "get-default-sink" }]).ok()?;
+        Some(id.trim().to_string()).filter(|id| !id.is_empty())
+    }
+
     pub fn set_default(id: &str) -> Result<(), String> {
         pactl(&[if id_is_source(id)? { "set-default-source" } else { "set-default-sink" }, id]).map(|_| ())
     }
@@ -234,12 +294,98 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::ffi::{CStr, CString, c_char};
+
+    use super::Device;
+
+    unsafe extern "C" {
+        fn mh_audio_devices(input: i32) -> *mut c_char;
+        fn mh_audio_set_default(input: i32, uid: *const c_char) -> i32;
+        fn mh_free(p: *mut c_char);
+    }
+
+    /// A headset may be one device that both plays and hears, under one uid: which of the two is meant goes before it.
+    const SIDES: [&str; 2] = ["out:", "in:"];
+
+    pub fn list(input: bool) -> Result<Vec<Device>, String> {
+        // SAFETY: a malloc'd, NUL-ended string from the helper or NULL, copied, then freed by it
+        let text = unsafe {
+            let p = mh_audio_devices(i32::from(input));
+            if p.is_null() {
+                return Err("Core Audio did not name its devices".into());
+            }
+            let text = CStr::from_ptr(p).to_string_lossy().into_owned();
+            mh_free(p);
+            text
+        };
+        Ok(parse(&text, input))
+    }
+
+    pub(super) fn parse(text: &str, input: bool) -> Vec<Device> {
+        text.lines()
+            .filter_map(|l| {
+                let mut parts = l.split('\t');
+                let (uid, name, default) = (parts.next()?, parts.next()?, parts.next()?);
+                Some(Device { id: format!("{}{uid}", SIDES[usize::from(input)]), name: if name.is_empty() { uid } else { name }.to_string(), default: default == "1" })
+            })
+            .collect()
+    }
+
+    pub fn default_id(input: bool) -> Option<String> {
+        list(input).ok()?.into_iter().find(|d| d.default).map(|d| d.id)
+    }
+
+    pub fn set_default(id: &str) -> Result<(), String> {
+        let (input, uid) = id.strip_prefix(SIDES[1]).map(|u| (1, u)).or_else(|| id.strip_prefix(SIDES[0]).map(|u| (0, u))).ok_or("not a sound device of this Mac")?;
+        let uid = CString::new(uid).map_err(|e| e.to_string())?;
+        // SAFETY: a NUL-terminated string we own, alive for the call.
+        match unsafe { mh_audio_set_default(input, uid.as_ptr()) } {
+            0 => Ok(()),
+            1 => Err("this device is not connected now".into()),
+            e => Err(format!("macOS did not switch the device ({e})")),
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    #[test]
+    fn a_line_is_a_device() {
+        let all = super::platform::parse("BuiltInMic\tMikrofon\t1\nUSB:1\t\t0\nbroken\n", true);
+        assert_eq!(all.iter().map(|d| (d.id.as_str(), d.name.as_str(), d.default)).collect::<Vec<_>>(), [("in:BuiltInMic", "Mikrofon", true), ("in:USB:1", "USB:1", false)]);
+    }
+
+    /// `cargo test -p hubdeck this_macs_devices -- --ignored --nocapture`: each one is made the default for a moment, then the one before.
+    #[test]
+    #[ignore]
+    fn this_macs_devices() {
+        for input in [false, true] {
+            let all = super::list(input).unwrap();
+            let own = all.iter().find(|d| d.default).expect("a default device").clone();
+            for d in &all {
+                println!("input {input}: {d:?}");
+                super::platform::set_default(&d.id).unwrap();
+                assert_eq!(super::platform::default_id(input).as_deref(), Some(d.id.as_str()));
+            }
+            super::platform::set_default(&own.id).unwrap();
+            assert_eq!(super::platform::default_id(input), Some(own.id));
+        }
+        assert!(super::platform::set_default("out:gone").is_err());
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod platform {
     use super::Device;
 
     pub fn list(_input: bool) -> Result<Vec<Device>, String> {
         Err("switching audio devices is not available on this system yet".into())
+    }
+
+    pub fn default_id(_input: bool) -> Option<String> {
+        None
     }
 
     pub fn set_default(_id: &str) -> Result<(), String> {
@@ -353,5 +499,27 @@ mod tests {
         let current = super::list(false).unwrap().into_iter().find(|d| d.default).expect("a default output");
         super::platform::set_default(&current.id).expect("IPolicyConfig works");
         assert!(super::list(false).unwrap().iter().any(|d| d.default && d.id == current.id));
+    }
+
+    /// Reads only: `cargo test -p hubdeck the_quick_look -- --ignored --nocapture`, what [`super::now`] says beside the whole list.
+    #[test]
+    #[ignore]
+    #[cfg(windows)]
+    fn the_quick_look_says_what_the_list_says() {
+        crate::engine::volume::init_thread();
+        for input in [false, true] {
+            let all = super::list(input).unwrap();
+            for _ in 0..3 {
+                assert_eq!(super::now(input), all);
+            }
+            let time = |f: &dyn Fn()| (0..20).map(|_| (std::time::Instant::now(), f()).0.elapsed()).min().unwrap();
+            println!(
+                "{} devices, the default {:?}; the list {:?}, the quick look {:?}",
+                all.len(),
+                all.iter().find(|d| d.default).map(|d| &d.name),
+                time(&|| drop(super::list(input))),
+                time(&|| drop(super::now(input)))
+            );
+        }
     }
 }

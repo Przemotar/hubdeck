@@ -122,12 +122,12 @@ pub fn pomodoro_of(params: &serde_json::Value) -> Pomodoro {
 /// `show`: `time`, `timeDate`, `date`; `hours`: `24` or `12`.
 pub fn clock_text(now: chrono::NaiveDateTime, show: &str, hours: &str) -> (String, Option<String>) {
     let time = if hours == "12" { now.format("%-I:%M%p").to_string() } else { now.format("%H:%M").to_string() };
-    let date = now.format("%a %-d %b").to_string();
+    let date = super::localize::date(now, "%a %-d %b");
     match show {
-        "date" => (now.format("%a %-d").to_string(), Some(now.format("%B %Y").to_string())),
+        "date" => (super::localize::date(now, "%a %-d"), Some(super::localize::date(now, "%B %Y"))),
         "timeDate" => (time, Some(date)),
         "seconds" => (if hours == "12" { now.format("%-I:%M:%S").to_string() } else { now.format("%H:%M:%S").to_string() }, Some(date)),
-        "week" => (now.format("Week %V").to_string(), Some(now.format("Day %-j of %Y").to_string())),
+        "week" => (super::localize::date(now, "Week %V"), Some(super::localize::date(now, "Day %-j of %Y"))),
         _ => (time, None),
     }
 }
@@ -193,7 +193,7 @@ fn city(zone: &str) -> &'static str {
 }
 
 /// The time now in `zone`; None for the computer's own time ("" or a zone this version does not know).
-fn in_zone(zone: &str, now: chrono::DateTime<chrono::Utc>) -> Option<chrono::NaiveDateTime> {
+pub fn in_zone(zone: &str, now: chrono::DateTime<chrono::Utc>) -> Option<chrono::NaiveDateTime> {
     zone.parse::<chrono_tz::Tz>().ok().map(|tz| now.with_timezone(&tz).naive_local())
 }
 
@@ -219,7 +219,7 @@ pub fn world_clock(now: chrono::DateTime<chrono::Utc>, local: chrono::NaiveDateT
         return (main, Some(with_day(format!("{} {}", clock_text(other, "time", hours).0, city(zone2)), other, there.unwrap_or(local))));
     }
     match there {
-        Some(t) if show == "timeDate" || show == "seconds" => (main, Some(format!("{} · {}", city(zone), t.format("%a %-d")))),
+        Some(t) if show == "timeDate" || show == "seconds" => (main, Some(format!("{} · {}", city(zone), super::localize::date(t, "%a %-d")))),
         Some(t) if !matches!(show, "date" | "week") => (main, Some(with_day(city(zone).to_string(), t, local))),
         _ => (main, line),
     }

@@ -107,7 +107,7 @@ status). The deck assistant can do it too (`connect_app`), for addresses on this
 
 ## 6. A prompt to add this to your app (for Claude Code in the app's repo)
 
-> Add a HubDeck integration to this app, following https://github.com/<owner>/hubdeck/blob/main/docs/APP-CONTRACT.md:
+> Add a HubDeck integration to this app, following https://github.com/Przemotar/hubdeck/blob/main/docs/APP-CONTRACT.md:
 > serve on the app's existing local port (or a new one on 127.0.0.1 only) `GET /hubdeck/status`
 > with one item per <session / job / thing worth seeing>, using the shared states (waiting when
 > it needs the user, working, done, error, idle, offline), `GET /hubdeck/events` as Server-Sent

@@ -1,7 +1,7 @@
 """Adds a trial scene to the app as a built-in preset kind, at every place a kind is named: canvas.rs
 (tint, KINDS, GPU_KINDS, WARM, the shader, presses, moving, BACKDROP_KINDS, HELD_PRESS), engine.ts (the
 kind's type, GPU_KINDS, the scene group, NAMED_KINDS, its controls, tint, the preset, its season),
-Panels.tsx (the kind list, its cost), DeckLook.tsx (the icon) and the names in en/pl/ja. Each place sits
+panels/fx.tsx (the kind list, its cost), DeckLook.tsx (the icon) and the names in en/pl/ja. Each place sits
 after Tokyo Rain's, as Tokyo Rain was built in from a trial slot (2026-10-30).
 
     python -I scripts/ui/add-preset-kind.py <spec.json>
@@ -65,7 +65,7 @@ s = s.replace('    id: "japan-tokyo-rain",\n    layers: [{ kind: "tokyorain" }],
 if spec.get("season"):
     s = s.replace('  snowfall: "winter",\n', f'  snowfall: "winter",\n  "{spec["preset"]}": "{spec["season"]}",\n', 1)
 p.write_text(s, encoding="utf-8", newline="\n")
-edit("app/src/components/Panels.tsx", [
+edit("app/src/components/panels/fx.tsx", [
     ('  "tokyorain",\n', f'  "tokyorain",\n  "{k}",\n', 1),
     ("  tokyorain: { ms: 1.9, moves: true },\n", f"  tokyorain: {{ ms: 1.9, moves: true }},\n  {k}: {{ ms: {spec['ms']}, moves: true }},\n", 1),
 ])

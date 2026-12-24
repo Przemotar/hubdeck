@@ -441,6 +441,7 @@ pub fn start(data_dir: &Path, engine: Sender<Msg>) {
         return;
     }
     std::thread::Builder::new().name("plugin-server".into()).spawn(move || serve(listener, engine)).expect("spawn plugin server");
+    super::sdapps::watch(monitored, send_raw);
     let host = HOST.get().expect("just set");
     for p in host.plugins.read().unwrap_or_else(|e| e.into_inner()).iter() {
         launch(p, port);
@@ -652,6 +653,8 @@ pub struct PluginInfo {
     pub memory_mb: Option<u64>,
     /// Stopped on the Plugins page.
     pub held: bool,
+    /// It brings a ready layout for 15 keys (`sdprofiles.rs`).
+    pub layout: bool,
 }
 
 /// CPU and memory of the plugin processes, refreshed on each call (the page asks every 2 s).
@@ -685,6 +688,7 @@ pub fn list() -> Vec<PluginInfo> {
                 cpu: pids.get(&p.manifest.id).and_then(|pid| sys.process(*pid)).map(|pr| pr.cpu_usage()),
                 memory_mb: pids.get(&p.manifest.id).and_then(|pid| sys.process(*pid)).map(|pr| pr.memory() / 1_048_576),
                 held: held.contains(&p.manifest.id),
+                layout: p.manifest.sd.as_ref().is_some_and(|sd| sd.layout.is_some()),
             }
         })
         .collect()
@@ -844,7 +848,7 @@ fn connection(stream: TcpStream, engine: Sender<Msg>) -> Result<(), String> {
     let _line = Line { host, who: who.clone(), tx, engine: engine.clone() };
     if sd_dir.is_some() {
         let _ = ws
-            .send(Message::text(json!({"event": "deviceDidConnect", "device": super::sdplugins::DEVICE, "deviceInfo": {"name": "HubDeck", "size": {"columns": 5, "rows": 3}, "type": 7}}).to_string()));
+            .send(Message::text(json!({"event": "deviceDidConnect", "device": super::sdplugins::DEVICE, "deviceInfo": {"name": "HubDeck", "size": {"columns": 5, "rows": 3}, "type": super::sdprofiles::device_type(&who)}}).to_string()));
     }
     // tell it about the controls it already has on screen
     for (context, (plugin, action, settings)) in host.visible.lock().unwrap_or_else(|e| e.into_inner()).iter() {
@@ -912,6 +916,14 @@ pub fn send_to(plugin: &str, message: Value) {
     if let Some(message) = message {
         host.outbox.lock().unwrap_or_else(|e| e.into_inner()).send(plugin, &message.to_string());
     }
+}
+
+/// The connected plugins that ask about programs, and which.
+fn monitored() -> Vec<super::sdapps::Asks> {
+    let Some(host) = HOST.get() else { return Vec::new() };
+    let plugins = host.plugins.read().unwrap_or_else(|e| e.into_inner());
+    let outbox = host.outbox.lock().unwrap_or_else(|e| e.into_inner());
+    plugins.iter().filter(|p| outbox.has(&p.manifest.id)).filter_map(|p| p.manifest.sd.as_ref().filter(|sd| !sd.monitors.is_empty()).map(|sd| (p.manifest.id.clone(), sd.monitors.clone()))).collect()
 }
 
 /// A message already in a Stream Deck plugin's words.

@@ -48,6 +48,13 @@ pub struct Inputs<'a> {
     /// before the first picture. Effects use it to settle on icons, light pictures that hide
     /// what is under them, and keep off labels.
     pub mask: &'a [u8],
+    /// Which mask (and `icons`) this is: another number for another one, 0 = not known. A mask the card has already is not sent again.
+    pub mask_id: u64,
+    /// Which picture stands on the panel before this layer, in the same way (`under` and `over` start from it).
+    pub panel_id: u64,
+    /// Which keys have something on them, a bit each: a scene is calm behind an icon and whole on a key without one (`filled` in the
+    /// shaders' prelude).
+    pub filled: f32,
     /// The layer's pace, 0.25..4 (1 = its own); `t` and `dt` already run at it.
     pub speed: f32,
     /// How much of it, 0.25..4 (1 = its own amount).
@@ -1545,7 +1552,7 @@ impl Opts {
 }
 
 /// Each kind's own colour (`engine.ts` `FX_TINT`).
-fn default_tint(kind: &str) -> &'static str {
+pub(super) fn default_tint(kind: &str) -> &'static str {
     match kind {
         "fog" => "#7a4fc0",
         "embers" | "burst" => "#ff7a1a",
@@ -1594,6 +1601,10 @@ fn default_tint(kind: &str) -> &'static str {
         "hollowhill" => "#ff8a2a",
         "lanternhollow" => "#ffa03a",
         "tokyorain" => "#ff3c9a",
+        "reef" => "#2aa8e0",
+        "hearth" => "#ff8a1e",
+        "lavalamp" => "#ff5a2a",
+        "summernight" => "#d8e860",
         "clockwork" => "#e6b45a",
         "midnightriver" => "#ffcf6b",
         "gingerbread" => "#ffb26b",
@@ -1685,6 +1696,10 @@ pub const KINDS: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "reef",
+    "hearth",
+    "lavalamp",
+    "summernight",
     "clockwork",
     "midnightriver",
     "gingerbread",
@@ -1775,8 +1790,29 @@ pub const GPU_KINDS: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "reef",
+    "hearth",
+    "lavalamp",
+    "summernight",
     "clockwork",
     "clockworkdial",
+    "aurorasprucedial",
+    "circuitdial",
+    "firststardial",
+    "frostpanedial",
+    "fujidial",
+    "gingerbreaddial",
+    "hearthdial",
+    "koidial",
+    "lavalampdial",
+    "matrixdial",
+    "midnightriverdial",
+    "nebuladial",
+    "reefdial",
+    "spectrumdial",
+    "summernightdial",
+    "synthwavedial",
+    "tokyoraindial",
     "midnightriver",
     "gingerbread",
     "christmastree",
@@ -2000,6 +2036,8 @@ struct OnGpu {
     /// When a layer on a lost card was last made again (its own clock: the look at a watched file above
     /// is every 0.7 s, and sharing one kept a watched look from ever being made again, 2026-12-16).
     remade: f32,
+    /// The deck's "down" the scene's kept state was worked out for ([`KEEPS`]).
+    kept_for: Option<(i32, i32)>,
     /// An upright copy (`<kind>-up`): its CPU part places things as the deck stands.
     up: bool,
 }
@@ -2016,8 +2054,29 @@ const WARM: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "reef",
+    "hearth",
+    "lavalamp",
+    "summernight",
     "clockwork",
     "clockworkdial",
+    "aurorasprucedial",
+    "circuitdial",
+    "firststardial",
+    "frostpanedial",
+    "fujidial",
+    "gingerbreaddial",
+    "hearthdial",
+    "koidial",
+    "lavalampdial",
+    "matrixdial",
+    "midnightriverdial",
+    "nebuladial",
+    "reefdial",
+    "spectrumdial",
+    "summernightdial",
+    "synthwavedial",
+    "tokyoraindial",
     "midnightriver",
     "gingerbread",
     "christmastree",
@@ -2093,27 +2152,59 @@ const BIG_OF_A_SEASON: [(&str, Days); 4] = [("hollowhill", ((10, 1), (11, 5))), 
 /// not, and gives nothing back when the program is let go (RTX 3060 Ti, 2026-12-17: all four took 219 MB of the
 /// warm-up). Out of its season one is folded in the window; picked then, it compiles in 0.5-2 s.
 fn in_season(kind: &str, today: (u32, u32)) -> bool {
+    let kind = kind.strip_suffix("dial").unwrap_or(kind);
     BIG_OF_A_SEASON.iter().find(|(k, _)| *k == kind).is_none_or(|(_, (from, to))| super::saver::between(*from, *to, today))
 }
 
-pub fn warm_up() {
+/// Compiles the programs of `kinds` that can be; how many.
+fn warm<'a>(kinds: impl Iterator<Item = &'a str>) -> usize {
+    kinds.filter(|k| WARM.contains(k) && in_season(k, super::saver::today()) && OnGpu::compile_ahead(k)).count()
+}
+
+/// A while after the start: only the scenes the profiles and the screensaver wear (`worn`, the dial's too). The others wait for
+/// somebody to look at scenes ([`warm_rest`]): the owner, 2026-12-23: why load them all. Where Windows has
+/// no Vulkan driver a scene takes seconds to minutes to compile, so there all of them start at once, as before.
+pub fn warm_up(worn: Vec<String>) {
     if super::gpu_guard::shaky() {
         return;
     }
     std::thread::Builder::new()
         .name("shader warm-up".into())
-        .spawn(|| {
+        .spawn(move || {
             // after the start's own work: the deck's first pictures, the window
             std::thread::sleep(std::time::Duration::from_secs(10));
+            // no scene worn: the card is not even opened (its driver alone holds some 270 MB)
+            if worn.is_empty() {
+                return;
+            }
             if !super::gpu::compiles_ahead() {
                 log::info!("living deck: scenes are not compiled ahead on this card");
                 return;
             }
             let started = std::time::Instant::now();
-            let n = WARM.iter().filter(|k| in_season(k, super::saver::today()) && OnGpu::new(k).is_some()).count();
+            let n = if super::gpu::on_dx12() { warm(WARM.iter().copied()) } else { warm(worn.iter().map(String::as_str)) };
             if n > 0 {
                 log::info!("living deck: {n} scene programs compiled ahead in {} ms", started.elapsed().as_millis());
             }
+        })
+        .ok();
+}
+
+/// Somebody opened a place where scenes are picked: all the others are compiled now, once, so the first pick does not hold the deck.
+pub fn warm_rest() {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if super::gpu_guard::shaky() || DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("shader warm-up".into())
+        .spawn(|| {
+            if !super::gpu::compiles_ahead() {
+                return;
+            }
+            let started = std::time::Instant::now();
+            let n = warm(WARM.iter().copied());
+            log::info!("living deck: scenes are being picked, {n} programs ready after {} ms", started.elapsed().as_millis());
         })
         .ok();
 }
@@ -2142,7 +2233,24 @@ pub fn trials() -> Vec<(String, String)> {
     found
 }
 
-fn shader_dir() -> Option<std::path::PathBuf> {
+/// A scene's own picture: its size and its pixels as the state's cells, row by row (2026-12-21, for a
+/// board rendered in Blender under several lights). The state is f32 on the card, and a driver may change
+/// the bits of a NaN or a denormal, so the alpha is kept in 1..=126, where neither can occur: the
+/// scene reads `unpack4x8unorm(bitcast<u32>(now[y * width + x]))`, its alpha as `(a * 255 - 1) / 125`.
+type Picture = ((u32, u32), Vec<u32>);
+
+fn scene_picture(file: &[u8]) -> Option<Picture> {
+    let img = image::load_from_memory(file).ok()?.into_rgba8();
+    let cells = img.pixels().map(|p| u32::from_le_bytes([p[0], p[1], p[2], 1 + (u32::from(p[3]) * 125 / 255) as u8])).collect();
+    Some((img.dimensions(), cells))
+}
+
+/// The picture of a look being tried: `x-<name>.png` beside its `x-<name>.wgsl`.
+fn trial_picture(wgsl: &std::path::Path) -> Option<Picture> {
+    scene_picture(&std::fs::read(wgsl.with_extension("png")).ok()?)
+}
+
+pub(super) fn shader_dir() -> Option<std::path::PathBuf> {
     if let Some(d) = std::env::var_os("HUBDECK_SHADER_DIR") {
         return Some(d.into());
     }
@@ -2227,6 +2335,17 @@ fn moon_place(keys: &[KeyPlace], mask: &[u8]) -> [f32; 4] {
 
 impl OnGpu {
     fn new(kind: &str) -> Option<Self> {
+        Self::make(kind, false).flatten()
+    }
+
+    /// The scene's program compiled and kept, nothing else made: a whole layer for each of them kept its
+    /// pictures and buffers for good, on a deck that never wore it (2026-12-23: 194 MB, 513 in the gate against 414 for 0.2.9).
+    fn compile_ahead(kind: &str) -> bool {
+        Self::make(kind, true).is_some()
+    }
+
+    /// The layer; with `ahead` its program alone (`Some(None)`).
+    fn make(kind: &str, ahead: bool) -> Option<Option<Self>> {
         if left_out().contains(&kind) {
             log::info!("living deck: {kind} is left out, it is too big for DirectX 12 (no Vulkan driver here)");
             return None;
@@ -2296,7 +2415,7 @@ impl OnGpu {
             "synthwave" => ("synthwave", include_str!("shaders/synthwave.wgsl"), (1, 1)),
             "ink" => ("ink", include_str!("shaders/ink.wgsl"), (1, 1)),
             "nebula" => ("nebula", include_str!("shaders/nebula.wgsl"), (1, 1)),
-            "spectrum" => ("spectrum", include_str!("shaders/spectrum.wgsl"), (1, 1)),
+            "spectrum" => ("spectrum", include_str!("shaders/spectrum.wgsl"), SPECTRUM_STATE),
             "circuit" => ("circuit", include_str!("shaders/circuit.wgsl"), (1, 1)),
             "orbit" => ("orbit", include_str!("shaders/orbit.wgsl"), (1, 1)),
             "vinyl" => ("vinyl", include_str!("shaders/vinyl.wgsl"), (1, 1)),
@@ -2307,18 +2426,45 @@ impl OnGpu {
             "lanternhollow" => ("lanternhollow", include_str!("shaders/lanternhollow.wgsl"), (1, 1)),
             // Tokyo Rain, made by the skill's agent and kept from its trial slot (owner, 2026-10-30)
             "tokyorain" => ("tokyorain", include_str!("shaders/tokyorain.wgsl"), (1, 1)),
+            // Aquarium: a reef in the late light, once a screensaver, a preset with a press since the owner's word of 2026-12-23
+            "reef" => ("reef", include_str!("shaders/reef.wgsl"), (1, 1)),
+            // Fireplace: a stone hearth with a kettle and a cat, once a screensaver, a preset with a press since the owner's word of 2026-12-23
+            "hearth" => ("hearth", include_str!("shaders/hearth.wgsl"), (1, 1)),
+            // Lava Lamp: the inside of the lamp from very near, once a screensaver, a preset with a press since the owner's word of 2026-12-23
+            "lavalamp" => ("lavalamp", include_str!("shaders/lavalamp.wgsl"), (1, 1)),
+            // Summer Night: a meadow after dusk with fireflies, once a screensaver, a preset with a press since the owner's word of 2026-12-23
+            "summernight" => ("summernight", include_str!("shaders/summernight.wgsl"), (1, 1)),
             // the show-piece (owner, 2026-12-17): the watch runs by itself at the windows' edges, the dial gets its balance
             "clockwork" => ("clockwork", include_str!("shaders/clockwork.wgsl"), (1, 1)),
             // its balance on the dial (`dialscene.rs`); not a layer anybody picks
             "clockworkdial" => ("clockworkdial", include_str!("shaders/clockworkdial.wgsl"), (1, 1)),
+            // each scene's own on the dial, made with its new version (owner, 2026-12-22: a dial for every preset)
+            "aurorasprucedial" => ("aurorasprucedial", include_str!("shaders/aurorasprucedial.wgsl"), (1, 1)),
+            "circuitdial" => ("circuitdial", include_str!("shaders/circuitdial.wgsl"), (1, 1)),
+            "firststardial" => ("firststardial", include_str!("shaders/firststardial.wgsl"), (1, 1)),
+            "frostpanedial" => ("frostpanedial", include_str!("shaders/frostpanedial.wgsl"), (1, 1)),
+            "fujidial" => ("fujidial", include_str!("shaders/fujidial.wgsl"), (1, 1)),
+            "gingerbreaddial" => ("gingerbreaddial", include_str!("shaders/gingerbreaddial.wgsl"), (W as u32, H as u32)),
+            "hearthdial" => ("hearthdial", include_str!("shaders/hearthdial.wgsl"), (1, 1)),
+            "koidial" => ("koidial", include_str!("shaders/koidial.wgsl"), (1, 1)),
+            "lavalampdial" => ("lavalampdial", include_str!("shaders/lavalampdial.wgsl"), (1, 1)),
+            "matrixdial" => ("matrixdial", include_str!("shaders/matrixdial.wgsl"), (1, 1)),
+            "midnightriverdial" => ("midnightriverdial", include_str!("shaders/midnightriverdial.wgsl"), (W as u32, H as u32)),
+            "nebuladial" => ("nebuladial", include_str!("shaders/nebuladial.wgsl"), (1, 1)),
+            "reefdial" => ("reefdial", include_str!("shaders/reefdial.wgsl"), (1, 1)),
+            "spectrumdial" => ("spectrumdial", include_str!("shaders/spectrumdial.wgsl"), SPECTRUM_STATE),
+            "summernightdial" => ("summernightdial", include_str!("shaders/summernightdial.wgsl"), (1, 1)),
+            "synthwavedial" => ("synthwavedial", include_str!("shaders/synthwavedial.wgsl"), (1, 1)),
+            "tokyoraindial" => ("tokyoraindial", include_str!("shaders/tokyoraindial.wgsl"), (1, 1)),
             // Midnight over the River, New Year's Eve: a first version and a fresh maker's second pass; a written show of 48 s, the town turns its windows out for the great willow (session 51, 2026-12-15)
             "midnightriver" => ("midnightriver", include_str!("shaders/midnightriver.wgsl"), (1, 1)),
             // Gingerbread Village, Christmas: a first version and a fresh maker's second pass; skaters, a snowman, a cookie moon somebody eats (session 51, 2026-12-15)
-            "gingerbread" => ("gingerbread", include_str!("shaders/gingerbread.wgsl"), (1, 1)),
+            // 480 x 272 pixels, three rays each, three numbers a ray, and a line for the turn they were worked out for (`KEEPS`)
+            "gingerbread" => ("gingerbread", include_str!("shaders/gingerbread.wgsl"), (1440, 817)),
             // The Tree in the Room, Christmas: a context-free maker's close-up, pulled back over two passes on the owner's words (owner, 2026-11-28)
             "christmastree" => ("christmastree", include_str!("shaders/christmastree.wgsl"), (1, 1)),
             // Frost Pane, winter: made by Gemini 4 Neon in the open round, its first version picked blind over its second (owner, 2026-11-28)
-            "frostpane" => ("frostpane", include_str!("shaders/frostpane.wgsl"), (1, 1)),
+            "frostpane" => ("frostpane", include_str!("shaders/frostpane.wgsl"), (W as u32, H as u32)),
             // Aurora over the Spruces, winter: a context-free maker's scene after one judge+improve pass, picked blind (owner, 2026-11-28)
             "auroraspruce" => ("auroraspruce", include_str!("shaders/auroraspruce.wgsl"), (1, 1)),
             // First Star Window, Christmas: made by a context-free maker in the open round and picked
@@ -2338,15 +2484,9 @@ impl OnGpu {
                 "mushrooms" => include_str!("shaders/upright/mushrooms.wgsl"),
                 "leaves" => include_str!("shaders/upright/leaves.wgsl"),
                 "woodland" => include_str!("shaders/upright/woodland.wgsl"),
-                "fuji" => include_str!("shaders/upright/fuji.wgsl"),
                 "sakura" => include_str!("shaders/upright/sakura.wgsl"),
-                "koi" => include_str!("shaders/upright/koi.wgsl"),
-                "matrix" => include_str!("shaders/upright/matrix.wgsl"),
-                "synthwave" => include_str!("shaders/upright/synthwave.wgsl"),
-                // drawn for both turns already (2026-12-16)
-                "circuit" => include_str!("shaders/circuit.wgsl"),
-                "nebula" => include_str!("shaders/upright/nebula.wgsl"),
-                "spectrum" => include_str!("shaders/upright/spectrum.wgsl"),
+                // one drawing for both turns (2026-12-16, the others 2026-12-23)
+                "circuit" | "fuji" | "koi" | "matrix" | "synthwave" | "nebula" | "spectrum" => body,
                 _ => return None,
             }
         } else {
@@ -2361,8 +2501,19 @@ impl OnGpu {
         };
         let file = shader_dir().map(|d| d.join(format!("{file_name}.wgsl"))).filter(|f| f.is_file());
         let own = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+        if ahead {
+            let compiles = |code: &str| super::gpu::ShaderLayer::compile_ahead(kind, code);
+            return (own.as_deref().is_some_and(compiles) || (!body.is_empty() && compiles(body))).then_some(None);
+        }
+        // a look from the folder may bring its own picture
+        let picture = file.as_ref().and_then(|f| trial_picture(f));
+        let state = picture.as_ref().map_or(state, |p| p.0);
         let source = file.as_ref().and_then(|f| Some((f.clone(), std::fs::metadata(f).ok()?.modified().ok()?, state)));
-        let layer = super::gpu::ShaderLayer::new(kind, own.as_deref().unwrap_or(body), state)?;
+        // a file from the folder that this build cannot compile (the folder is newer than the build, 2026-12-23) gives way to the program's own
+        let layer = own.and_then(|code| super::gpu::ShaderLayer::new(kind, &code, state)).or_else(|| (!body.is_empty()).then(|| super::gpu::ShaderLayer::new(kind, body, state)).flatten())?;
+        if let Some((_, cells)) = &picture {
+            layer.upload_state(0, cells);
+        }
         let cpu = match kind {
             "springs" => Cpu::Springs { d: [0.0; 15], v: [0.0; 15] },
             "liquid" => Cpu::Liquid { level: [0.0; 15], tilt: [0.0; 15], spin: [0.0; 15], slosh: [0.0; 15] },
@@ -2376,17 +2527,15 @@ impl OnGpu {
             "eyes" => Cpu::Eyes { pairs: [Pair::default(); 4], seed: 0x2f6e_2b1d, look: None, spots_for: None, spots: Vec::new() },
             "spider" => Cpu::Spider { state: Spin::Waiting(0.3), key: 0, len: 0.0, want: 0.0, seed: 0x51ed_270b, called: false },
             "webs" => Cpu::Webs { places_for: None },
-            // Fuji's upright copy hears presses: a press shakes petals off the branch above the key
-            "fuji" if up => Cpu::Bursts { list: Vec::new() },
-            "batburst" | "ghostrise" | "domino" | "firework" | "shockwave" | "magnet" | "bloom" | "koi" | "matrix" | "code" | "synthwave" | "ink" | "nebula" | "circuit" | "orbit" | "impasto"
-            | "hollowhill" | "lanternhollow" | "tokyorain" | "clockwork" | "clockworkdial" | "midnightriver" | "gingerbread" | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => {
-                Cpu::Bursts { list: Vec::new() }
-            }
+            "batburst" | "ghostrise" | "domino" | "firework" | "shockwave" | "magnet" | "bloom" | "koi" | "fuji" | "matrix" | "code" | "synthwave" | "ink" | "nebula" | "circuit" | "orbit"
+            | "impasto" | "hollowhill" | "lanternhollow" | "tokyorain" | "reef" | "hearth" | "lavalamp" | "summernight" | "clockwork" | "clockworkdial" | "midnightriver" | "gingerbread"
+            | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => Cpu::Bursts { list: Vec::new() },
             // a look being tried gets the last presses too (`aux[0..3]`), so a press's answer is
             // tried without building
             k if k.starts_with("x-") => Cpu::Bursts { list: Vec::new() },
             // the music studio: the spectrum of what plays (`beat::bands`) and the last presses
-            "spectrum" | "vinyl" => Cpu::Music { list: Vec::new() },
+            "spectrum" | "spectrumdial" | "vinyl" => Cpu::Music { list: Vec::new() },
+            k if k.ends_with("dial") => Cpu::Bursts { list: Vec::new() },
             "chain" => Cpu::Chain { start: None, keys: [0.0; 4], n: 0, seed: 0x6a09_e667 },
             "relief" | "gold" | "chrome" | "crystal" => Cpu::Material { index: ["relief", "gold", "chrome", "crystal"].iter().position(|k| *k == kind).unwrap_or(0) as f32, photos_for: None },
             _ => Cpu::None,
@@ -2395,7 +2544,7 @@ impl OnGpu {
         // falling leaves and petals settle on the icons' tops, never on a label (a leaf resting on
         // "Song sorter" hid its letters, 2026-10-27)
         layer.icons_only = matches!(cpu, Cpu::Material { .. }) || SETTLE_ON_ICONS.contains(&kind);
-        Some(Self { layer, kind, pressed: None, t: 0.0, placed_for: None, cpu, source, checked: 0.0, remade: 0.0, up })
+        Some(Some(Self { layer, kind, pressed: None, t: 0.0, placed_for: None, cpu, source, checked: 0.0, remade: 0.0, kept_for: None, up }))
     }
 }
 
@@ -2422,14 +2571,19 @@ impl Effect for OnGpu {
             self.checked = input.t;
             let now = std::fs::metadata(file).and_then(|m| m.modified()).ok();
             if let Some(now) = now.filter(|now| now != time) {
-                let (file, state) = (file.clone(), *state);
+                let picture = trial_picture(file);
+                let (file, state) = (file.clone(), picture.as_ref().map_or(*state, |p| p.0));
                 self.source = Some((file.clone(), now, state));
                 match std::fs::read_to_string(&file).ok().and_then(|code| super::gpu::ShaderLayer::new(self.kind, &code, state)) {
                     Some(mut fresh) => {
+                        if let Some((_, cells)) = &picture {
+                            fresh.upload_state(0, cells);
+                        }
                         fresh.icons_only = self.layer.icons_only;
                         fresh.aux = self.layer.aux;
                         self.layer = fresh;
                         self.placed_for = None;
+                        self.kept_for = None;
                         if let Cpu::Cover { version } = &mut self.cpu {
                             *version = None;
                         }
@@ -2440,7 +2594,7 @@ impl Effect for OnGpu {
             }
         }
         self.layer.aux[15] = input.light;
-        self.layer.aux[14] = [if input.moving { 1.0 } else { 0.0 }, if input.left { 1.0 } else { 0.0 }, 0.0, 0.0];
+        self.layer.aux[14] = [if input.moving { 1.0 } else { 0.0 }, if input.left { 1.0 } else { 0.0 }, input.filled, 0.0];
         if let Some(busy) = self.step_cpu(input) {
             return busy;
         }
@@ -2464,8 +2618,8 @@ impl Effect for OnGpu {
             // the lamp drifts, the stars twinkle; the finish moves only with grain
             "light" | "scene" => true,
             "aurora" | "aquarium" | "lava" | "fire" | "frames" | "holo" | "haunt" | "candle" | "carved" | "slime" | "spectral" => true,
-            "storks" | "goldlight" | "lanterns" | "ukiyo" | "woodland" | "fuji" | "hollowhill" | "lanternhollow" | "tokyorain" | "clockwork" | "clockworkdial" | "midnightriver" | "gingerbread"
-            | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => true,
+            "storks" | "goldlight" | "lanterns" | "ukiyo" | "woodland" | "fuji" | "hollowhill" | "lanternhollow" | "tokyorain" | "reef" | "hearth" | "lavalamp" | "summernight" | "clockwork"
+            | "clockworkdial" | "midnightriver" | "gingerbread" | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => true,
             // fog, neon rain and the pool's light move all the time: they fell to the grain's rule
             // below and moved only above the middle amount (neon rain as a screensaver: 4.9 pictures
             // a second on the owner's deck, 2026-10-26)
@@ -2479,7 +2633,7 @@ impl Effect for OnGpu {
             "stone" => false,
             // still glass, unless the deck's light moves (the lamp) or its sheen slides
             "glass" => true,
-            k if k.starts_with("x-") => true,
+            k if k.starts_with("x-") || k.ends_with("dial") => true,
             _ => input.density > 1.0,
         }
     }
@@ -2553,7 +2707,7 @@ impl Effect for OnGpu {
             Cpu::Bursts { list } | Cpu::Music { list } => {
                 if let Some(k) = input.keys.get(key) {
                     list.push((k.x + k.w / 2.0, k.y + k.h / 2.0, t));
-                    if list.len() > presses_kept(self.kind, self.up).1 {
+                    if list.len() > presses_kept(self.kind).1 {
                         list.remove(0);
                     }
                 }
@@ -2977,10 +3131,10 @@ impl OnGpu {
             Cpu::Bursts { list } => {
                 // the koi swim all the time and stay gathered at a press for a while; a look being
                 // tried moves all the time and steps its state every frame
-                let moves = self.kind == "koi" || (up && self.kind == "fuji") || ALWAYS_MOVING.contains(&self.kind);
+                let moves = self.kind.ends_with("dial") || MADE_WITH_ITS_DIAL.contains(&self.kind) || ALWAYS_MOVING.contains(&self.kind);
                 let trying = self.kind.starts_with("x-");
                 let held = trying || HELD_PRESS.contains(&self.kind);
-                let (seconds, slots) = presses_kept(self.kind, up);
+                let (seconds, slots) = presses_kept(self.kind);
                 list.retain(|b| t - b.2 < seconds);
                 // the newest press first: scenes that show one press read `aux[0]`, and the oldest there
                 // kept a second press on the same key from playing again (owner, 2026-10-30)
@@ -2988,8 +3142,14 @@ impl OnGpu {
                 for i in 0..slots {
                     aux[i] = list.iter().rev().nth(i).map_or([0.0; 4], |b| [b.0, b.1, b.2, 1.0]);
                 }
-                if trying {
+                if trying || STEPS.contains(&self.kind) {
                     self.layer.step(input, 1);
+                } else if KEEPS.contains(&self.kind) {
+                    let way = (input.down.0.round() as i32, input.down.1.round() as i32);
+                    if self.kept_for != Some(way) {
+                        self.layer.step(input, 1);
+                        self.kept_for = Some(way);
+                    }
                 }
                 Some(moves || held || !list.is_empty())
             }
@@ -3058,6 +3218,14 @@ pub struct Canvas {
     busy: bool,
     /// The keys' content cover of the last picture ([`Inputs::mask`]).
     mask: Vec<u8>,
+    /// Which mask it is, and which picture stands on the panel ([`Inputs::mask_id`], [`Inputs::panel_id`]).
+    mask_id: u64,
+    panel_id: u64,
+    /// The keys' backgrounds of the last picture and their number; its content and icons.
+    base: Option<(Kept, u64)>,
+    content: Option<(Kept, Option<Kept>)>,
+    /// The keys with something on them, a bit each.
+    filled: u16,
     /// The last whole picture, kept only for a page turn.
     last_picture: Vec<u8>,
     /// The deck's one light this frame ([`Inputs::light`]).
@@ -3067,10 +3235,8 @@ pub struct Canvas {
     /// How rarely each key is pressed ([`Inputs::rare`]), and whether it was told.
     rare: [f32; 15],
     rare_set: bool,
-    /// The soft shadow behind the icons and labels on a scene ([`shadow_of`]), as the pixels it
-    /// touches: the pixel and how much of it stays (0..255); and the content it was made from.
-    halo: Vec<(u32, u16)>,
-    halo_for: Option<u64>,
+    /// The soft shadow behind the icons and labels on a scene ([`shadow_of`]) and their ground on a light one.
+    halo: super::calm::Keys,
     /// The halo's time since the costs were last read.
     halo_spent: std::time::Duration,
     /// Frames stepped so far (one in 24 draws its layers each alone, for the frame cost).
@@ -3112,6 +3278,10 @@ const BACKDROP_KINDS: &[&str] = &[
     "hollowhill",
     "lanternhollow",
     "tokyorain",
+    "reef",
+    "hearth",
+    "lavalamp",
+    "summernight",
     "clockwork",
     "clockworkdial",
     "midnightriver",
@@ -3122,20 +3292,32 @@ const BACKDROP_KINDS: &[&str] = &[
     "firststar",
 ];
 /// The scenes that were made as looks being tried and keep a press for 4 s, as they did there.
-const HELD_PRESS: &[&str] = &["hollowhill", "lanternhollow", "tokyorain", "clockwork", "clockworkdial", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
+const HELD_PRESS: &[&str] = &[
+    "hollowhill",
+    "lanternhollow",
+    "tokyorain",
+    "reef",
+    "hearth",
+    "lavalamp",
+    "summernight",
+    "clockwork",
+    "clockworkdial",
+    "midnightriver",
+    "gingerbread",
+    "christmastree",
+    "frostpane",
+    "auroraspruce",
+    "firststar",
+];
 
 /// How long a scene is told about a press, in seconds, and about how many of the last presses (`aux[0..n]`,
 /// the newest first). A scene whose answer is longer than this loses it in one picture: Fuji's petals float
 /// 18 s and went out after 4 in their trial slot (2026-12-16).
-fn presses_kept(kind: &str, up: bool) -> (f32, usize) {
+fn presses_kept(kind: &str) -> (f32, usize) {
     match kind {
-        // the petals of a press lie on the lake
-        "fuji" if up => (18.2, 4),
-        // the fans run down
-        "circuit" => (5.2, 4),
-        // the train pays the tooth back for a while after
-        "clockwork" | "clockworkdial" => (18.2, 4),
-        "koi" => (8.0, 3),
+        // judged in trial slots with this memory: the petals of a press lie on the lake, the train pays the tooth back for a while after
+        k if k.ends_with("dial") || MADE_WITH_ITS_DIAL.contains(&k) => (18.2, 4),
+        "clockwork" => (18.2, 4),
         k if ALWAYS_MOVING.contains(&k) => (8.0, 3),
         // the scenes made in trial slots keep a press as long as they had there; a look being tried has
         // the longest answer of all, so it is judged as it was made
@@ -3145,73 +3327,106 @@ fn presses_kept(kind: &str, up: bool) -> (f32, usize) {
     }
 }
 
+/// The scenes drawn anew together with one for the dial (owner, 2026-12-22), and the screensavers that became presets (2026-12-23).
+const MADE_WITH_ITS_DIAL: &[&str] =
+    &["auroraspruce", "circuit", "firststar", "frostpane", "fuji", "hearth", "koi", "lavalamp", "matrix", "nebula", "reef", "spectrum", "summernight", "synthwave", "tokyorain"];
+/// Scenes with a `step` of their own, run once a frame: they draw into their state first, then onto the panel.
+const STEPS: &[&str] = &["frostpane", "midnightriverdial", "gingerbreaddial"];
+/// Scenes that work out once what stands still in them (`step`, once for a turn of the deck) and draw only the rest anew:
+/// the village went from 2.4 to 0.6 ms a picture (`scripts/scene-gpu.py`, 2026-12-23).
+const KEEPS: &[&str] = &["gingerbread"];
+/// The spectrum keeps its eased bands in two banks of 24 numbers.
+const SPECTRUM_STATE: (u32, u32) = (48, 1);
+
 /// Scenes that answer presses (their last presses in `aux[0..3]`) and move all the time.
-const ALWAYS_MOVING: &[&str] = &["matrix", "code", "synthwave", "ink", "nebula", "circuit", "orbit", "impasto"];
+const ALWAYS_MOVING: &[&str] = &["code", "ink", "orbit", "impasto"];
 
 /// The shadow behind the content: its cover moved a pixel down and blurred (three box blurs, close to
 /// a gaussian of ~2.2 px), strengthened so the glyph's own edge is dark; 0..255 per pixel.
-fn shadow_of(mask: &[u8], w: usize, h: usize) -> Vec<u32> {
-    let mut down = vec![0u32; w * h];
-    for y in 1..h {
-        for x in 0..w {
-            down[y * w + x] = mask[(y - 1) * w + x] as u32;
+fn shadow_of(mask: &[u8], w: usize, h: usize) -> Vec<u16> {
+    let mut down = vec![0u16; w * h];
+    down[w..].iter_mut().zip(mask).for_each(|(d, m)| *d = u16::from(*m));
+    // a thin line spread wide is next to nothing: Back's arrow stood on the scene bare where a full icon had its dark ground
+    // (owner, 2026-12-22). So the shape is thickened first, and the darker of the two holds.
+    let thick: Vec<u16> = box_blur(down.clone(), w, h, SHADOW_THICKEN).into_iter().map(|v| (v * 7).min(255)).collect();
+    let spread = |mut a: Vec<u16>| {
+        for _ in 0..3 {
+            a = box_blur(a, w, h, SHADOW_SPREAD);
         }
-    }
-    let mut a = down;
-    for _ in 0..3 {
-        a = box_blur(a, w, h, SHADOW_SPREAD);
-    }
-    a.into_iter().map(|v| (v * 18 / 10).min(255)).collect()
+        a
+    };
+    spread(down).into_iter().zip(spread(thick)).map(|(v, t)| (v * 18 / 10).max(t * 9 / 10).min(255)).collect()
 }
+
+/// How far a shape is thickened before its shadow is spread, px.
+const SHADOW_THICKEN: usize = 3;
 
 /// The pixels the content's shadow touches and how much of the scene stays there (0..255), for a
 /// picture of `w` x `h` with this cover.
-pub fn shade(mask: &[u8], w: usize, h: usize) -> Vec<(u32, u16)> {
-    shadow_of(mask, w, h).into_iter().enumerate().filter(|(_, s)| *s > 0).map(|(i, s)| (i as u32, (255 - s * SHADOW_DARKEN / 255) as u16)).collect()
+pub fn shade(mask: &[u8], w: usize, h: usize) -> super::calm::Spots {
+    // only round what is there: on the dial and on most keys that is a small part
+    let Some((x0, y0, cw, ch, mask)) = super::calm::cut(mask, w, h, SHADOW_THICKEN + 3 * SHADOW_SPREAD + 1) else { return Default::default() };
+    // never nought: at the darkest 97 of 255 stay
+    let stays: Vec<u8> = shadow_of(&mask, cw, ch).into_iter().map(|s| if s == 0 { 0 } else { (255 - u32::from(s) * SHADOW_DARKEN / 255) as u8 }).collect();
+    super::calm::Spots::of(&stays, cw, (x0, y0), w)
 }
 
-/// Darkens a picture (RGBA) by [`shade`].
-pub fn cast(picture: &mut [u8], shade: &[(u32, u16)]) {
-    for &(i, keep) in shade {
-        let k = keep as u32;
-        for c in &mut picture[i as usize * 4..i as usize * 4 + 3] {
-            *c = (*c as u32 * k / 255) as u8;
+super::calm::faster! {
+/// One box blur of `r` px each way (rows, then columns); for numbers up to 4095 and `r` up to 7, whose sums stay within 16 bits.
+/// A multiplication in place of each division, and many pixels at a time: a row's neighbours are the same row moved by
+/// one, two..., and the columns go side by side with a running sum (one after another they jump through the memory, 2026-12-23).
+pub(super) fn box_blur(a: Vec<u16>, w: usize, h: usize, r: usize) -> Vec<u16> {
+    // how many are summed at `i` of `n`, as 65536ths, a hair over, so that a sum of equals gives them back
+    let share = |i: usize, n: usize| (65536 / ((i + r).min(n - 1) - i.saturating_sub(r) + 1) as u32 + 1) as u16;
+    let part = |sum: u16, share: u16| ((u32::from(sum) * u32::from(share)) >> 16) as u16;
+    let mut b = a;
+    // a row or a column of one is its own blur
+    if w > 1 && r > 0 {
+        let shares: Vec<u16> = (0..w).map(|x| share(x, w)).collect();
+        let mut wide = vec![0u16; w + 2 * r];
+        let mut sums = vec![0u16; w];
+        for row in b.chunks_exact_mut(w) {
+            wide[r..r + w].copy_from_slice(row);
+            sums.copy_from_slice(&wide[..w]);
+            for by in 1..=2 * r {
+                sums.iter_mut().zip(&wide[by..by + w]).for_each(|(s, v)| *s += v);
+            }
+            for ((o, s), share) in row.iter_mut().zip(&sums).zip(&shares) {
+                *o = part(*s, *share);
+            }
         }
     }
-}
-
-/// One box blur of `r` px each way (rows, then columns), with a running sum.
-fn box_blur(a: Vec<u32>, w: usize, h: usize, r: usize) -> Vec<u32> {
-    let mut b = vec![0u32; w * h];
+    if h < 2 || r == 0 {
+        return b;
+    }
+    let mut out = vec![0u16; w * h];
+    let mut sums = vec![0u16; w];
+    for y in 0..r.min(h) {
+        sums.iter_mut().zip(&b[y * w..(y + 1) * w]).for_each(|(s, v)| *s += v);
+    }
+    let none = vec![0u16; w];
     for y in 0..h {
-        let row = &a[y * w..(y + 1) * w];
-        let mut sum: u32 = row[..r.min(w)].iter().sum();
-        for x in 0..w {
-            if x + r < w {
-                sum += row[x + r];
-            }
-            if x > r {
-                sum -= row[x - r - 1];
-            }
-            let n = (x + r).min(w - 1) - x.saturating_sub(r) + 1;
-            b[y * w + x] = sum / n as u32;
-        }
-    }
-    let mut out = vec![0u32; w * h];
-    for x in 0..w {
-        let mut sum: u32 = (0..r.min(h)).map(|y| b[y * w + x]).sum();
-        for y in 0..h {
-            if y + r < h {
-                sum += b[(y + r) * w + x];
-            }
-            if y > r {
-                sum -= b[(y - r - 1) * w + x];
-            }
-            let n = (y + r).min(h - 1) - y.saturating_sub(r) + 1;
-            out[y * w + x] = sum / n as u32;
+        let new = if y + r < h { &b[(y + r) * w..(y + r + 1) * w] } else { &none };
+        let old = if y > r { &b[(y - r - 1) * w..(y - r) * w] } else { &none };
+        let share = share(y, h);
+        for (((o, s), new), old) in out[y * w..(y + 1) * w].iter_mut().zip(&mut sums).zip(new).zip(old) {
+            *s = s.wrapping_add(*new).wrapping_sub(*old);
+            *o = part(*s, share);
         }
     }
     out
+}
+}
+
+/// [`box_blur`] as it is said, a pixel at a time: what the quick one is held against.
+#[cfg(test)]
+pub(super) fn plain_blur(a: &[u32], w: usize, h: usize, r: usize) -> Vec<u32> {
+    let mean = |of: &dyn Fn(usize) -> u32, i: usize, n: usize| {
+        let (from, to) = (i.saturating_sub(r), (i + r).min(n - 1));
+        ((from..=to).map(of).sum::<u32>() * (65536 / (to - from + 1) as u32 + 1)) >> 16
+    };
+    let b: Vec<u32> = (0..w * h).map(|i| mean(&|x| a[i / w * w + x], i % w, w)).collect();
+    (0..w * h).map(|i| mean(&|y| b[y * w + i % w], i / w, h)).collect()
 }
 
 /// `#rrggbb` as 0..1 colour.
@@ -3281,13 +3496,17 @@ impl Canvas {
             t: 0.0,
             busy: true,
             mask: Vec::new(),
+            mask_id: 0,
+            panel_id: 0,
+            base: None,
+            content: None,
+            filled: 0,
             last_picture: Vec::new(),
             light: [0.0; 4],
             icons: Vec::new(),
             rare: [1.0; 15],
             rare_set: false,
-            halo: Vec::new(),
-            halo_for: None,
+            halo: super::calm::Keys::default(),
             halo_spent: std::time::Duration::ZERO,
             frames: 0,
         })
@@ -3368,6 +3587,9 @@ impl Canvas {
             tint: o.tint,
             strength: o.strength,
             mask,
+            mask_id: self.mask_id,
+            panel_id: self.panel_id,
+            filled: f32::from(self.filled),
             speed: o.speed,
             density: o.density,
             wind: o.wind,
@@ -3397,6 +3619,7 @@ impl Canvas {
 
     /// The icons alone of this picture (RGBA, premultiplied): their cover is kept ([`Inputs::icons`]).
     pub fn icons(&mut self, rgba: &[u8]) {
+        self.mask_id = new_id();
         self.icons.clear();
         self.icons.extend(rgba.as_chunks::<4>().0.iter().map(|p| p[3]));
     }
@@ -3466,8 +3689,51 @@ impl Canvas {
     /// The keys' content of this picture, drawn on its own (RGBA, premultiplied): its cover is
     /// kept as the mask the effects see.
     pub fn content(&mut self, rgba: &[u8]) {
+        self.content = None;
+        self.mask_id = new_id();
         self.mask.clear();
         self.mask.extend(rgba.as_chunks::<4>().0.iter().map(|p| p[3]));
+        // a look at every third pixel: an icon's thinnest line is two wide and some way long
+        self.filled = (0..15).filter(|k| (0..25).any(|y| (0..26).any(|x| self.mask.get((k / 5 * 99 + y * 3) * W + k % 5 * 100 + x * 3).is_some_and(|m| *m > 40)))).fold(0, |bits, k| bits | 1 << k);
+    }
+
+    /// The keys' content and their icons alone, both kept pictures: while they are the ones of the picture before, nothing is read again.
+    pub fn content_of(&mut self, content: &Kept, icons: Option<&Kept>) {
+        let same = |a: &Kept, b: &Kept| std::sync::Arc::ptr_eq(a, b);
+        if self.content.as_ref().is_some_and(|(c, i)| {
+            same(c, content)
+                && match (i, icons) {
+                    (Some(a), Some(b)) => same(a, b),
+                    (None, None) => true,
+                    _ => false,
+                }
+        }) {
+            return;
+        }
+        self.content(content.data());
+        if let Some(icons) = icons {
+            self.icons(icons.data());
+        }
+        self.content = Some((content.clone(), icons.cloned()));
+    }
+
+    /// [`Self::under`] on a panel that is a copy of this kept picture (the keys' backgrounds).
+    pub fn under_kept(&mut self, panel: &mut [u8], base: &Kept) {
+        if self.base.as_ref().is_none_or(|(b, _)| !std::sync::Arc::ptr_eq(b, base)) {
+            self.base = Some((base.clone(), new_id()));
+        }
+        self.under_same(panel, self.base.as_ref().map_or(0, |b| b.1));
+    }
+
+    /// [`Self::under`] on a panel that holds what it held whenever `id` was said before.
+    pub fn under_same(&mut self, panel: &mut [u8], id: u64) {
+        self.panel_id = id;
+        self.under(panel);
+    }
+
+    /// The dial's scene: something stands on it, or nothing does.
+    pub fn fill(&mut self, on: bool) {
+        self.filled = if on { 0x7fff } else { 0 };
     }
 
     pub fn press(&mut self, key: usize) {
@@ -3491,19 +3757,14 @@ impl Canvas {
 
     /// Draws under the keys' content: `panel` is the RGBA panel with the keys' backgrounds.
     pub fn under(&mut self, panel: &mut [u8]) {
+        // read before the scene goes over it
+        let light = super::calm::light_keys(panel, W, H);
         self.draw(panel, false);
         let halo_at = std::time::Instant::now();
         // a scene behind the icons: a soft shadow of each icon's and label's own shape, made again
         // only when the content changes
         if self.mask.len() == W * H && self.layers.iter().any(|l| BACKDROP_KINDS.contains(&base_kind(&l.kind)) || l.kind.starts_with("x-")) {
-            let print = fingerprint(&self.mask);
-            if self.halo_for != Some(print) {
-                // what each touched pixel keeps, worked out once per content (it was worked out for
-                // all 130 560 pixels every frame: 0.7 ms a frame, session 35's frame cost)
-                self.halo = shade(&self.mask, W, H);
-                self.halo_for = Some(print);
-            }
-            cast(panel, &self.halo);
+            self.halo.lay(&self.mask, self.mask_id, W, H, panel, &light);
         }
         self.halo_spent += halo_at.elapsed();
     }
@@ -3537,6 +3798,8 @@ impl Canvas {
                 };
                 let spent = at.elapsed();
                 drop(inputs);
+                // something is drawn on it now: no picture anybody knows
+                self.panel_id = 0;
                 if drawn {
                     let weight: f32 = layers[i..j].iter().map(|l| l.alone.as_secs_f32().max(1e-4)).sum();
                     for l in &mut layers[i..j] {
@@ -3558,7 +3821,9 @@ impl Canvas {
             l.spent += spent;
             l.alone = spent;
             i += 1;
+            self.panel_id = 0;
         }
+        self.panel_id = 0;
         // the picture as the deck gets it, for a page turn
         if over && layers.iter().any(|l| l.effect.wants_last()) {
             self.last_picture.clear();
@@ -3569,6 +3834,18 @@ impl Canvas {
         self.mask = mask;
     }
 }
+
+/// A picture the renderer keeps while nothing in it changes.
+pub type Kept = std::sync::Arc<resvg::tiny_skia::Pixmap>;
+
+/// A number no picture or mask had before (1 is the dial's black ground, 0 says nothing).
+fn new_id() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(BLACK);
+    LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+/// The number of an all black panel ([`Canvas::under_same`]).
+pub const BLACK: u64 = 1;
 
 /// The screen's "down" in panel coordinates for content turned `rotation` degrees clockwise.
 pub fn down_for(rotation: i32) -> (f32, f32) {
@@ -3583,6 +3860,19 @@ pub fn down_for(rotation: i32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scenes_picture_never_holds_a_number_a_driver_may_change() {
+        let mut png = Vec::new();
+        let img = image::RgbaImage::from_fn(4, 2, |x, y| image::Rgba([255, 128, (y * 255) as u8, (x * 85) as u8]));
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).expect("a png");
+        let ((w, h), cells) = scene_picture(&png).expect("a picture");
+        assert_eq!((w, h, cells.len()), (4, 2, 8));
+        assert!(cells.iter().all(|c| f32::from_bits(*c).is_normal()));
+        let last = cells[7].to_le_bytes();
+        assert_eq!((last[0], last[1], last[2], last[3]), (255, 128, 255, 126));
+        assert_eq!(cells[0].to_le_bytes()[3], 1);
+    }
 
     #[test]
     fn a_layer_left_out_does_not_give_its_options_away() {
@@ -3610,7 +3900,7 @@ mod tests {
         let (start, from) = (private(), std::time::Instant::now());
         for k in WARM {
             let (before, at) = (private(), std::time::Instant::now());
-            let made = OnGpu::new(k).is_some();
+            let made = OnGpu::compile_ahead(k);
             println!("{k:16} {made} {:5} ms {:+.1} MB", at.elapsed().as_millis(), private() - before);
         }
         println!("all {} in {} ms, {:+.1} MB", WARM.len(), from.elapsed().as_millis(), private() - start);
@@ -3807,6 +4097,9 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             strength: 0.6,
             mask: &mask,
+            mask_id: 0,
+            panel_id: 0,
+            filled: 0.0,
             speed: 1.0,
             density: 1.0,
             wind: 0.0,
@@ -3846,6 +4139,74 @@ mod tests {
         }
         std::fs::remove_file(&file).ok();
         assert!(!e.layer.is_stale(), "a watched look is made again too");
+    }
+
+    /// A mask or a panel that is on the card already is not sent again, and the picture is the one it would be with all of it sent:
+    /// alone and in a chain, whatever changes and comes back in between.
+    #[test]
+    fn what_the_card_holds_already_changes_no_picture() {
+        if !crate::engine::gpu::frames_comparable() {
+            return;
+        }
+        let keys = places();
+        let masks: Vec<Vec<u8>> = [7, 11].iter().map(|n| (0..W * H).map(|i| if (i / 9 + i / W / 9) % n < 3 { 255 } else { 0 }).collect()).collect();
+        let panels: Vec<Vec<u8>> = [[0x1b, 0x1a, 0x20, 255], [0x80, 0x20, 0x10, 255]].iter().map(|c: &[u8; 4]| c.repeat(W * H)).collect();
+        let input = |t: f32, mask: usize, ids: (u64, u64)| Inputs {
+            t,
+            dt: 1.0 / 24.0,
+            keys: &keys,
+            down: (0.0, 1.0),
+            tint: [1.0, 1.0, 1.0],
+            strength: 0.8,
+            mask: &masks[mask],
+            mask_id: ids.0,
+            panel_id: ids.1,
+            filled: 0.0,
+            speed: 1.0,
+            density: 1.0,
+            wind: 0.0,
+            light: [240.0, -60.0, 120.0, 1.0],
+            icons: &masks[mask],
+            rare: [0.5; 15],
+            moving: false,
+            left: false,
+        };
+        let make = || ["mist", "caustics"].map(|k| OnGpu::new(k).expect(k));
+        let (mut told, mut plain) = (make(), make());
+        // which mask, which panel, and whether the two are drawn as a chain
+        for (n, (mask, panel, chain)) in [(0, 0, false), (0, 0, false), (1, 0, false), (1, 1, true), (1, 1, true), (0, 1, true), (0, 1, false), (0, 0, true), (0, 0, false)].into_iter().enumerate() {
+            let t = 2.0 + n as f32 * 0.4;
+            let draw = |of: &mut [OnGpu; 2], known: bool| {
+                let ids = if known { (mask as u64 + 10, panel as u64 + 20) } else { (0, 0) };
+                let mut px = panels[panel].clone();
+                for l in of.iter_mut() {
+                    l.step(&input(t, mask, ids));
+                }
+                let (first, second) = (input(t, mask, ids), input(t, mask, (ids.0, 0)));
+                if chain {
+                    assert!(crate::engine::gpu::draw_chain(&[(&of[0].layer, &first), (&of[1].layer, &second)], &mut px, false));
+                } else {
+                    of[0].layer.draw(&first, &mut px, false);
+                    of[1].layer.draw(&second, &mut px, false);
+                }
+                px
+            };
+            let (a, b) = (draw(&mut told, true), draw(&mut plain, false));
+            assert!(a != panels[panel], "picture {n}: something is drawn");
+            assert!(a == b, "picture {n} is another one");
+        }
+    }
+
+    /// The quick blur gives the numbers of the plain one, whatever the size.
+    #[test]
+    fn the_quick_blur_is_the_plain_one() {
+        for (w, h, r) in [(1, 9, 2), (9, 1, 2), (2, 2, 3), (5, 40, 6), (90, 87, 2), (101, 63, 3), (45, 44, 6), (120, 68, 2)] {
+            for top in [255u32, 4095] {
+                let a: Vec<u32> = (0..w * h).map(|i| ((i as u32).wrapping_mul(2_654_435_761) >> 9) % (top + 1)).collect();
+                let quick = box_blur(a.iter().map(|v| *v as u16).collect(), w, h, r);
+                assert!(quick.iter().map(|v| u32::from(*v)).eq(plain_blur(&a, w, h, r)), "{w}x{h}, {r}");
+            }
+        }
     }
 
     /// The clock that stopped (2026-12-15): what a step is worth after days, and the scene told to start anew
@@ -3890,6 +4251,9 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             strength: 0.6,
             mask: &mask,
+            mask_id: 0,
+            panel_id: 0,
+            filled: 0.0,
             speed: 1.0,
             density: 1.0,
             icons: &mask,
@@ -3951,6 +4315,9 @@ mod tests {
                     tint: rgb(default_tint(kind)).unwrap(),
                     strength: 0.6,
                     mask: &mask,
+                    mask_id: 0,
+                    panel_id: 0,
+                    filled: 0.0,
                     speed: 1.0,
                     density: 1.0,
                     wind: 0.0,
@@ -3978,6 +4345,43 @@ mod tests {
             }
             // the same sums in another order may round a level apart; nothing more
             assert!(off < W * H * 48 / 2000, "{kind}-up lying differs from {kind}: {off} values more than 2 apart, the worst {worst}");
+        }
+    }
+
+    /// A scene that keeps what stands still ([`KEEPS`]) draws, after the deck was turned and turned back, what one made anew
+    /// draws there; skipped where there is no card (CI).
+    #[test]
+    fn a_scene_keeps_what_stands_still_for_each_turn_of_the_deck() {
+        if !crate::engine::gpu::frames_comparable() {
+            return;
+        }
+        let keys = places();
+        let base: Vec<u8> = [0x1b, 0x1a, 0x20, 255].repeat(W * H);
+        for kind in KEEPS {
+            let fx = Effects { layers: vec![crate::engine::profile::Layer { kind: kind.to_string(), ..Default::default() }], ..Effects::default() };
+            let picture = |c: &mut Canvas, down: (f32, f32)| {
+                // the same moment of the scene, whenever it is drawn
+                (c.t, c.busy) = (30.0, true);
+                for l in &mut c.layers {
+                    l.t = 30.0;
+                }
+                c.last = std::time::Instant::now();
+                c.step(&keys, down);
+                for l in &mut c.layers {
+                    l.t = 30.0;
+                }
+                let mut panel = base.clone();
+                c.under(&mut panel);
+                panel
+            };
+            let mut turned = Canvas::new(&fx).expect("the scene");
+            for down in [(0.0, 1.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0)] {
+                let here = picture(&mut turned, down);
+                let anew = picture(&mut Canvas::new(&fx).expect("the scene"), down);
+                let off = here.iter().zip(&anew).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+                assert!(off < 200, "{kind}, {down:?}: {off} bytes are not what the scene made anew draws");
+                assert!(here.iter().zip(&base).filter(|(a, b)| a != b).count() > W * H, "{kind} is drawn");
+            }
         }
     }
 
@@ -4134,6 +4538,9 @@ mod tests {
     #[test]
     #[ignore]
     fn fx_film() {
+        // the deck's own look, as a user has it: `HUBDECK_MATERIAL`, `HUBDECK_APP_ICONS`
+        crate::engine::render::set_icon_material(&std::env::var("HUBDECK_MATERIAL").unwrap_or_else(|_| "enamel".into()));
+        crate::engine::render::set_app_icons(&std::env::var("HUBDECK_APP_ICONS").unwrap_or_else(|_| "icon".into()));
         use crate::engine::profile::{Layer, Look};
         use crate::engine::render::{KEY_QUALITY, Renderer, encode_jpeg, panel_tiles};
         use base64::Engine as _;
@@ -4389,16 +4796,86 @@ mod tests {
             for tile in &tiles {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
-                tile.svg.hash(&mut h);
+                tile.svg.svg.hash(&mut h);
                 for l in &tile.layers {
-                    l.hash(&mut h);
-                    total += l.len();
+                    l.svg.hash(&mut h);
+                    total += l.svg.len();
                 }
-                total += tile.svg.len();
+                total += tile.svg.svg.len();
                 std::hint::black_box(h.finish());
             }
         }
         println!("hashing the tiles' SVGs: {:.2} ms ({} KB of SVG a frame)", ms(t) / 20.0, total / 20 / 1024);
+    }
+
+    /// Keys whose action has a state, off (top row) and on, and icons of thin strokes, on HubDeck's own ground and over
+    /// scenes; then the owner's own page (read only), as PNGs: `HUBDECK_SHEET=<dir> cargo test -p hubdeck state_sheet
+    /// -- --ignored`.
+    #[test]
+    #[ignore]
+    fn state_sheet() {
+        use crate::engine::profile::{Binding, Layer, Look, Profile};
+        use crate::engine::render::{PanelGeometry, Renderer, panel_tiles, set_icon_material};
+        set_icon_material("enamel");
+        let dir = std::path::PathBuf::from(std::env::var("HUBDECK_SHEET").expect("HUBDECK_SHEET"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let look = |icon: &str, label: &str, hue: f32| Look {
+            icon: Some(icon.into()),
+            label: Some(label.into()),
+            bg: Some(crate::engine::house::BG.into()),
+            icon_color: Some(crate::engine::house::icon_color(hue)),
+            ..Look::default()
+        };
+        let key = |action: &str, icon: &str, label: &str, hue: f32| -> Binding {
+            let params = if action == "core.audioDevice" { serde_json::json!({"device": "x"}) } else { serde_json::json!({}) };
+            serde_json::from_value(serde_json::json!({"action": action, "params": params, "look": look(icon, label, hue)})).unwrap()
+        };
+        let stateful = [
+            key("core.mic", "mic", "Mikrofon", 20.0),
+            key("obs.record", "circle-dot", "Nagrywaj", 350.0),
+            key("ha.toggle", "lightbulb", "Lampa", 45.0),
+            key("obs.scene", "monitor", "Scena 1", 265.0),
+            key("spotify.like", "heart", "Lubię to", 330.0),
+        ];
+        let thin = [("music", "Muzyka", 330.0), ("undo-2", "Cofnij", 210.0), ("power", "Zasilanie", 0.0), ("download", "Pobrane", 190.0), ("users", "Zespół", 150.0)];
+        let states: Vec<Look> = stateful.iter().map(|b| b.look_for(Some(false))).chain(stateful.iter().map(|b| b.look_for(Some(true)))).chain(thin.iter().map(|(i, l, h)| look(i, l, *h))).collect();
+        let data = std::path::PathBuf::from(std::env::var("APPDATA").unwrap()).join("dev.hubdeck.app");
+        crate::engine::images::init(&data);
+        let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(data.join("settings.json")).unwrap()).unwrap();
+        let id = settings["active"].as_str().unwrap();
+        let own: Profile = serde_json::from_str(&std::fs::read_to_string(data.join("profiles").join(format!("{id}.json"))).unwrap()).unwrap();
+        let mine: Vec<Look> = (0..15).map(|i| own.controls.get(&format!("keys.{i}")).map(|b| b.look_for(None)).unwrap_or_default()).collect();
+        let r = Renderer::default();
+        for (page, looks) in [("states", states), ("mine", mine)] {
+            for fx in ["", "clockwork", "gingerbread", "frostpane"] {
+                let mut looks = looks.clone();
+                let mut canvas = (!fx.is_empty()).then(|| Canvas::new(&Effects { layers: vec![Layer { kind: fx.into(), ..Layer::default() }], ..Effects::default() })).flatten();
+                if !fx.is_empty() && canvas.is_none() {
+                    println!("{fx}: none");
+                    continue;
+                }
+                for step in ["rest", "down", "up"] {
+                    if step != "rest" && page != "states" {
+                        continue;
+                    }
+                    for (i, l) in looks.iter_mut().enumerate() {
+                        if canvas.is_some() {
+                            l.t = l.t.max(0.0001);
+                        }
+                        l.pressed = step == "down" && i % 5 % 2 == 0;
+                        l.sprung = step == "up" && i % 5 % 2 == 0;
+                    }
+                    if let Some(c) = &mut canvas {
+                        for _ in 0..12 {
+                            c.last -= std::time::Duration::from_millis(60);
+                            c.step(&places(), (0.0, 1.0));
+                        }
+                    }
+                    let pm = r.panel_pixmap_with(&panel_tiles(&looks, 0, &PanelGeometry::default()), canvas.as_mut()).unwrap();
+                    pm.save_png(dir.join(format!("{page}-{}-{step}.png", if fx.is_empty() { "plain" } else { fx }))).unwrap();
+                }
+            }
+        }
     }
 
     /// Halloween theme variants for the owner's pick, as frames at 16 a second (3 presses along the

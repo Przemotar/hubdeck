@@ -140,6 +140,7 @@ static MHTap *create(NSArray<NSNumber *> *processes, BOOL others, float gain, in
     }
     MHTap *__unsafe_unretained weak = t;
     AudioDeviceIOBlock block = ^(const AudioTimeStamp *now, const AudioBufferList *in, const AudioTimeStamp *inTime, AudioBufferList *out, const AudioTimeStamp *outTime) {
+        (void)now; (void)inTime; (void)outTime;
         float g = atomic_load(&weak->gain);
         for (UInt32 i = 0; i < out->mNumberBuffers; i++) {
             AudioBuffer *o = &out->mBuffers[i];

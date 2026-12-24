@@ -1,5 +1,53 @@
 # Changelog
 
+## 1.0.0
+
+**HubDeck 1.0: nearly everything you see is new.** The window, the scenes, the icons, the dial and the way you change your deck. And your
+deck now helps without being asked.
+
+### A new window
+- One search finds everything, all the looks are in one place, and there is a light and a dark theme.
+- **A new start**: HubDeck builds your first deck from the programs you use. You try up to five things on it and say what stays.
+- *What else can it do?* shows what is worth knowing. Anything the deck does on its own can be switched off there.
+
+### A new look for the whole deck
+- **Every scene is new**: there are 19, most of them drawn from scratch. They move behind your keys, react when you press, and most reach
+  the dial too. Any of them can be your screensaver.
+- **Every icon is new**: solid enamel, glass or clay, or plain lines if you prefer.
+- **The dial is new**: it looks like machined metal, follows your hand, and a shutter closes when you mute. One switch brings back a plain look.
+- **Mochi**, the little pet for your dial, has been redrawn and dances to your music.
+- Pages slide across the keys, and a new song shows its cover.
+
+### A new way to change it
+- **Change something** sits next to your deck, with looks, ready-made keys and decks for your programs. You try every change on the real deck
+  first, then keep it, see another version or undo it. You can also go back to how things were before any recent change.
+- **The assistant is new.** If you have Claude Code, just say what you want: "darker and fewer keys". It makes two or three versions, and you
+  try them on the keys and pick one.
+
+### Smoother
+- Moving scenes run at 24 frames a second, on the keys and on the dial.
+- Much of the engine that draws the deck was rewritten to get there. It uses about as much of your processor as before.
+
+### What your deck does on its own
+- **The dial shows what matters right now**: a call (press to mute), a screenshot (press to paste), a finished download, a timer, a new song.
+- **When a program starts to play, a free knob becomes its volume** and lights up in its color.
+- **The key you usually press next lights up.** It learns this on your computer, and nothing is sent anywhere.
+- **Hold a key and turn the dial** to set that program's volume or that lamp's brightness.
+
+### New keys
+- **A piece of your screen on a key**, live, even when the window is covered (Windows).
+- **Open windows** as live pictures: press to switch to one, hold to peek at it (on a Mac you see their names). **Desks** put one set of
+  windows away and bring back another (Windows).
+- **Arrange windows**: your screen appears on the keys, and you press where the window should go (Windows).
+- **Someone is here**: one key mutes the computer and hides your windows.
+- **The last things you copied** (Windows), and **your Claude Code sessions**, including the one that is waiting for you.
+
+### Also
+- Home Assistant keys can change their icon, label and color with the state.
+- More Stream Deck plugins work, including ones that draw their own layout.
+- **On a Mac**: scenes run at 24 frames a second there too, also while the Mac is busy. The keys that switch speakers and
+  microphones work, and *Someone is here* hides your programs and brings them back.
+
 ## 0.2.9
 
 - **HubDeck no longer ends again and again on a computer whose graphics driver fails on a scene** (seen with an Intel card, about

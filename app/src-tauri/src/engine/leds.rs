@@ -260,6 +260,33 @@ pub fn edge(profile: Option<&Profile>) -> Option<Lights> {
     Some(Lights { leds: vec![led], speed: p.edge_speed.map(|s| s.min(100)) })
 }
 
+/// The edge asks for the user this long, then it is the preset's again: with a dozen Claude Code sessions one always waits, and the
+/// preset's colour was never to be seen (owner's pick, 2026-12-22). The dial and the keys go on saying it.
+pub const ASKS_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Who waits for the user, and since when the last of them does.
+#[derive(Debug, Default)]
+pub struct Asking {
+    who: std::collections::BTreeSet<String>,
+    since: Option<std::time::Instant>,
+}
+
+impl Asking {
+    /// Whether the edge still asks: `who` waits now; one that was not there before begins it anew.
+    pub fn asks(&mut self, who: std::collections::BTreeSet<String>, now: std::time::Instant) -> bool {
+        if who.iter().any(|w| !self.who.contains(w)) {
+            self.since = Some(now);
+        }
+        self.who = who;
+        !self.who.is_empty() && self.since.is_some_and(|s| now.duration_since(s) < ASKS_FOR)
+    }
+
+    /// The time is over and the lights have not been told: once.
+    pub fn over(&mut self, now: std::time::Instant) -> bool {
+        self.since.take_if(|s| now.duration_since(*s) >= ASKS_FOR).is_some()
+    }
+}
+
 /// What is going on now that the lights react to.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Live {
@@ -388,6 +415,21 @@ pub fn edge_lights(profile: Option<&Profile>, cfg: &LightSettings, live: &Live) 
 mod tests {
     use super::*;
     use crate::engine::profile::Binding;
+
+    #[test]
+    fn the_edge_asks_for_a_while_and_again_for_the_next_one() {
+        let (t, sec) = (std::time::Instant::now(), std::time::Duration::from_secs);
+        let who = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect::<std::collections::BTreeSet<_>>();
+        let mut a = Asking::default();
+        assert!(!a.asks(who(&[]), t));
+        assert!(a.asks(who(&["one"]), t) && a.asks(who(&["one"]), t + sec(9)));
+        assert!(!a.over(t + sec(9)));
+        assert!(!a.asks(who(&["one"]), t + sec(11)), "the preset's colour is back");
+        assert!(a.over(t + sec(11)) && !a.over(t + sec(12)), "told once");
+        assert!(a.asks(who(&["one", "two"]), t + sec(20)), "another one waits");
+        assert!(!a.asks(who(&["two"]), t + sec(31)) && !a.asks(who(&[]), t + sec(32)));
+        assert!(a.asks(who(&["two"]), t + sec(40)), "it was answered and waits again");
+    }
 
     fn with_look(p: &mut Profile, control: &str, look: Look) {
         p.controls.insert(control.into(), Binding { action: "core.volume".into(), params: serde_json::json!({}), look, accel: false, look_on: None, swap_turns: false });

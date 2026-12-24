@@ -4,9 +4,10 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { api, usePreview, type AssistantEvent, type AssistantInfo, type AssistantScan, type EngineView, type Idea, type Look, type Nudge, type Profile, type Taste, type TourSuggestion } from "../engine";
+import { api, usePreview, type AssistantEvent, type AssistantInfo, type AssistantScan, type EngineView, type Idea, type Look, type Nudge, type Profile, type Taste, THEMES, type TourSuggestion } from "../engine";
 import { getLanguage, t, useLanguage, type Key } from "../i18n";
 import { Icon } from "./Icon";
+import { wearScene } from "./LookScenes";
 
 type Line =
   | {
@@ -29,7 +30,7 @@ type Line =
 type Message = Exclude<Line, { who: "work" } | { who: "drafts" } | { who: "remembered" } | { who: "permission" }>;
 
 /** Tools the user does not need to hear about (their result shows by itself). */
-const QUIET_TOOLS = ["offer_choices", "remember", "propose_idea"];
+const QUIET_TOOLS = ["offer_choices", "remember"];
 
 /** The conversation lives outside the panel, so switching tabs keeps it. */
 const talk = {
@@ -136,6 +137,12 @@ function onEvent(e: AssistantEvent) {
     const next: Line = { ...line, ideas: [...(line.ideas ?? []), e.idea], sketches: e.draft ? [...(line.sketches ?? []), [e.idea.title, e.draft]] : line.sketches };
     if (e.draft) talk.knownDrafts = [...talk.knownDrafts, e.draft];
     talk.lines = talk.lines.map((l) => (l === line ? next : l));
+  } else if (e.kind === "change") {
+    // the scenes are the window's: it dresses the ways and puts them on the deck, on trial
+    api.changeTry(e.target, e.ways.map((w) => ({ name: w.name, profile: w.scene && (w.scene === "none" || THEMES.some((th) => th.id === w.scene)) ? wearScene(w.profile, w.scene === "none" ? null : w.scene) : w.profile }))).catch((err) => {
+      talk.lines = [...talk.lines, { who: "error", text: String(err) }];
+      changed();
+    });
   } else if (e.kind === "choices") {
     talk.choices = e.choices;
     talk.multiple = e.multiple;
@@ -164,7 +171,7 @@ function onEvent(e: AssistantEvent) {
     talk.busy = false;
     // drafts made in this turn: shown as pictures of the deck, right in the talk
     api.state().then((st) => {
-      const fresh = st.profiles.filter((p) => p.draft && !talk.knownDrafts.includes(p.id)).map((p) => p.id);
+      const fresh = st.profiles.filter((p) => p.draft && !p.id.startsWith("trial-") && !talk.knownDrafts.includes(p.id)).map((p) => p.id);
       if (!fresh.length) return;
       talk.knownDrafts = [...talk.knownDrafts, ...fresh];
       const end = talk.lines.length && talk.lines[talk.lines.length - 1].who === "assistant" ? talk.lines.length - 1 : talk.lines.length;
@@ -651,7 +658,6 @@ function MiniFace({ screen, look }: { screen: "key" | "dial"; look?: Look }) {
 
 /** What each tool use means to the user, in a few words. */
 const TOOL_WORDS: Record<string, Key> = {
-  design_guide: "assistant.tool.guide",
   list_modules: "assistant.tool.modules",
   list_actions: "assistant.tool.actions",
   list_icons: "assistant.tool.icons",
@@ -659,18 +665,13 @@ const TOOL_WORDS: Record<string, Key> = {
   list_games: "assistant.tool.apps",
   list_profiles: "assistant.tool.profiles",
   get_profile: "assistant.tool.profiles",
-  create_profile: "assistant.tool.draft",
-  set_control: "assistant.tool.change",
-  clear_control: "assistant.tool.change",
-  set_lights: "assistant.tool.lights",
-  add_page: "assistant.tool.change",
+  change_deck: "assistant.tool.change",
+  key_usage: "assistant.tool.usage",
+  hubdeck_state: "assistant.tool.modules",
   add_image: "assistant.tool.picture",
   add_animation: "assistant.tool.picture",
-  preview_control: "assistant.tool.preview",
   app_picture: "assistant.tool.picture",
-  make_tour: "assistant.tool.tour",
   list_shortcuts: "assistant.tool.shortcuts",
-  try_on_deck: "assistant.tool.deck",
 };
 const toolWords = (tools: string[]) => [...new Set(tools.map((n) => t(TOOL_WORDS[n] ?? "assistant.tool.other")))].join(" · ");
 
@@ -923,17 +924,6 @@ function useTourDone(when: unknown): boolean | null {
   return tourDone;
 }
 
-/**
- * The user has set HubDeck up: a tour profile was kept, or there are two profiles of their own (not
- * drafts, not made at once for apps). Profiles then comes first in the left column and is open at
- * start; Get started stays as it is (owner's pick 2a, 2026-10-16; docs/FLOWS.md difference 3).
- */
-export function useSetUp(view: EngineView): boolean {
-  const tourDone = useTourDone(view.state?.profiles.length ?? 0);
-  const own = view.state?.profiles.filter((p) => !p.draft && !p.ready).length ?? 0;
-  return tourDone || own >= 2;
-}
-
 export function AssistantPanel({ view, onTour, onBuild }: { view: EngineView; onTour?: () => void; onBuild?: () => void }) {
   useLanguage();
   useSyncExternalStore(subscribe, () => version);
@@ -956,7 +946,7 @@ export function AssistantPanel({ view, onTour, onBuild }: { view: EngineView; on
     end.current?.scrollIntoView({ block: "end" });
   }, [talk.lines.length, talk.busy]);
   const state = view.state;
-  const drafts = state?.profiles.filter((p) => p.draft) ?? [];
+  const drafts = state?.profiles.filter((p) => p.draft && !p.id.startsWith("trial-")) ?? []; // a change on trial is no draft to keep or throw away
   // the tour was done: its button turns into a row, and examples from the user's own deck show
   const tourDone = useTourDone(state?.profiles.length);
   const [examples, setExamples] = useState<string[]>([]);

@@ -48,6 +48,10 @@ pub struct SdManifest {
     /// Its group's picture in the library, as Stream Deck shows it over the plugin's actions
     /// (`CategoryIcon`, else the plugin's `Icon`), as a data URI.
     pub category_icon: Option<String>,
+    /// The programs it wants to hear of when they start and end (`sdapps.rs`).
+    pub monitors: Vec<String>,
+    /// Its ready layout for 15 keys (`sdprofiles.rs`).
+    pub layout: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -65,6 +69,9 @@ pub struct SdAction {
     /// The manifest's `ShowTitle` (default true): false = the plugin draws the key's title into its
     /// own picture, so HubDeck writes no label over it (HWiNFO, 2026-10-20).
     pub show_title: bool,
+    /// The item of its dial layout that is one picture of the whole touch strip (StarDeck's flight instruments): such a
+    /// plugin draws everything itself, and the picture is shown as it is.
+    pub strip: Option<String>,
     /// A press flips the state of an action with two: not when the manifest says `DisableAutomaticStates`
     /// (the plugin sets it itself, when the thing it stands for has changed).
     pub flips: bool,
@@ -269,6 +276,7 @@ pub fn read(v: &Value, dir: &Path) -> Result<SdManifest, String> {
                         keypad: controllers.contains(&"Keypad"),
                         encoder: controllers.contains(&"Encoder"),
                         inspector: a["PropertyInspectorPath"].as_str().map(str::to_string).filter(|p| !p.is_empty()),
+                        strip: a["Encoder"]["layout"].as_str().and_then(|l| strip_item(dir, l)),
                         flips: a["DisableAutomaticStates"].as_bool() != Some(true),
                         show_title: a["States"].get(0).and_then(|s| s["ShowTitle"].as_bool()).unwrap_or(true),
                         uuid,
@@ -277,8 +285,27 @@ pub fn read(v: &Value, dir: &Path) -> Result<SdManifest, String> {
                 .collect()
         })
         .unwrap_or_default();
+    let monitors = v
+        .get("ApplicationsToMonitor")
+        .and_then(|m| m.get(platform()))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).take(50).collect())
+        .unwrap_or_default();
     let category_icon = [s("CategoryIcon"), s("Icon")].iter().filter(|i| !i.is_empty()).find_map(|i| image_uri(dir, i));
-    Ok(SdManifest { uuid, name: s("Name"), version: s("Version"), author: s("Author"), code_path, node, platforms, actions, inspector, category_icon })
+    Ok(SdManifest {
+        uuid,
+        name: s("Name"),
+        version: s("Version"),
+        author: s("Author"),
+        code_path,
+        node,
+        platforms,
+        actions,
+        inspector,
+        category_icon,
+        monitors,
+        layout: super::sdprofiles::layout_of(v),
+    })
 }
 
 /// The plugin as HubDeck's own manifest: its actions join the library under the plugin's name.
@@ -384,12 +411,12 @@ pub fn info(sd: &SdManifest) -> Value {
         "plugin": {"uuid": sd.uuid, "version": sd.version},
         "devicePixelRatio": 2,
         "colors": {"buttonPressedBackgroundColor": "#303030FF", "buttonPressedBorderColor": "#646464FF", "buttonPressedTextColor": "#969696FF", "disabledColor": "#007AFF59", "highlightColor": "#007AFFFF", "mouseDownColor": "#2EA8FFFF"},
-        "devices": [device()],
+        "devices": [device(&sd.uuid)],
     })
 }
 
-fn device() -> Value {
-    json!({"id": DEVICE, "name": "HubDeck", "size": {"columns": 5, "rows": 3}, "type": 7})
+fn device(plugin: &str) -> Value {
+    json!({"id": DEVICE, "name": "HubDeck", "size": {"columns": 5, "rows": 3}, "type": super::sdprofiles::device_type(plugin)})
 }
 
 /// Where a control sits for the plugin: keys are a 5x3 keypad, the rest encoders.
@@ -466,6 +493,13 @@ pub fn feedback_cover(f: &Value) -> Option<String> {
         let s = v.as_str().or_else(|| v.get("value").and_then(Value::as_str))?;
         s.starts_with("data:image/jpeg;base64,").then(|| s.to_string())
     })
+}
+
+/// The key of a layout's picture that covers the touch strip (200 x 100), when it has one.
+fn strip_item(dir: &Path, layout: &str) -> Option<String> {
+    let l: Value = serde_json::from_slice(&std::fs::read(inside(dir, layout)?).ok()?).ok()?;
+    let item = l["items"].as_array()?.iter().find(|i| i["type"] == "pixmap" && i["rect"][2].as_f64().unwrap_or(0.0) >= 180.0 && i["rect"][3].as_f64().unwrap_or(0.0) >= 90.0)?;
+    item["key"].as_str().map(str::to_string)
 }
 
 /// A `setFeedback` payload: (the big text, the title, a bar 0..1). Layouts name their items freely
@@ -638,8 +672,13 @@ pub fn incoming(plugin: &str, dir: &Path, m: &Value, shown: Option<&(String, Str
                 "feedback {context}: {}",
                 f.as_object().map(|o| o.iter().map(|(k, v)| format!("{k}={}", v.to_string().chars().take(40).collect::<String>())).collect::<Vec<_>>().join(" ")).unwrap_or_default()
             );
-            vec![Incoming::Engine(json!({"event": "sdFeedback", "context": context, "feedback": f}))]
+            // a picture of the whole strip
+            let strip = shown
+                .and_then(|(_, a)| action(a.split_once('/').map_or(a, |(_, u)| u))?.strip)
+                .and_then(|k| f.get(&k).and_then(|v| v.as_str().or_else(|| v["value"].as_str())).filter(|s| s.starts_with("data:image")).map(str::to_string));
+            vec![Incoming::Engine(json!({"event": "sdFeedback", "context": context, "feedback": f, "strip": strip}))]
         }
+        "switchToProfile" => vec![Incoming::Engine(json!({"event": "sdSwitch", "payload": p}))],
         "sendToPropertyInspector" => vec![Incoming::Inspector(context.clone(), json!({"event": "sendToPropertyInspector", "action": m["action"], "context": context, "payload": p}))],
         "logMessage" => vec![Incoming::Engine(json!({"event": "log", "message": p["message"]}))],
         // profiles bundled with plugins, trigger descriptions, resources: not used by HubDeck

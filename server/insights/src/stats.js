@@ -24,8 +24,12 @@ export async function stats(db, recent, since, test) {
     savers: list("savers"),
     features: list("features"),
     modules: db.prepare(`${LAST} SELECT j.key name, count(*) installs FROM last, json_each(last.body, '$.modules') j WHERE j.value > 0 GROUP BY name ORDER BY installs DESC`).bind(recent, t),
-    actions: db.prepare(`${LAST} SELECT j.key name, count(*) installs, sum(json_extract(j.value, '$.used') > 0) usedBy, sum(json_extract(j.value, '$.used')) used, sum(json_extract(j.value, '$.failed')) failed
+    actions: db.prepare(`${LAST} SELECT j.key name, count(*) installs, sum(json_extract(j.value, '$.used') > 0) usedBy, sum(json_extract(j.value, '$.used')) used, sum(json_extract(j.value, '$.failed')) failed,
+        coalesce(sum(json_extract(j.value, '$.minutes')), 0) minutes, coalesce(sum(json_extract(j.value, '$.dialMinutes')), 0) dialMinutes
       FROM last, json_each(last.body, '$.actions') j GROUP BY name ORDER BY usedBy DESC, installs DESC`).bind(recent, t),
+    places: db.prepare(`${LAST} SELECT j.key name, count(*) installs, sum(j.value) times FROM last, json_each(last.body, '$.places') j GROUP BY name ORDER BY times DESC`).bind(recent, t),
+    programs: db.prepare(`${LAST} SELECT j.key name, count(*) installs FROM last, json_each(last.body, '$.programs') j GROUP BY name ORDER BY installs DESC`).bind(recent, t),
+    starts: db.prepare(`${LAST} SELECT json_extract(body, '$.start') name, count(*) installs FROM last WHERE json_extract(body, '$.start') IS NOT NULL GROUP BY name ORDER BY installs DESC`).bind(recent, t),
     errors: db.prepare(`${LAST} SELECT j.key name, json_extract(last.body, '$.version') version, count(*) installs, sum(j.value) times FROM last, json_each(last.body, '$.errors') j GROUP BY name, version ORDER BY installs DESC, times DESC LIMIT 60`).bind(recent, t),
     crashes: db.prepare("SELECT place name, version, count(*) times, max(day) last, body sample FROM crashes GROUP BY place, version ORDER BY last DESC, times DESC LIMIT 40"),
   };

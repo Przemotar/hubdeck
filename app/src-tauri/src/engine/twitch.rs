@@ -165,7 +165,7 @@ impl Worker {
         {
             return Ok(t.clone());
         }
-        let refresh = secrets::get(SECRET).ok_or("connect Twitch first (profile panel > Connections)")?;
+        let refresh = secrets::get(SECRET).ok_or("connect Twitch first (Services, plugins)")?;
         let (status, body) = post_form("https://id.twitch.tv/oauth2/token", &[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str()), ("client_id", TWITCH_CLIENT_ID)])?;
         if status >= 300 {
             self.me = None;

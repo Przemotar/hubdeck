@@ -220,6 +220,14 @@ pub fn start() -> Result<(), String> {
     Err("recording keys works on Windows only for now".into())
 }
 
+/// Stop recording; the keys as they came, for the crank (`crank.rs`).
+pub fn stop_raw() -> Vec<KeyEvent> {
+    #[cfg(windows)]
+    return hook::stop();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
 /// Stop recording; the keys as multi-action steps.
 pub fn stop() -> Vec<Value> {
     #[cfg(windows)]

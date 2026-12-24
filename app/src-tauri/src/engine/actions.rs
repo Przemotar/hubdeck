@@ -37,6 +37,11 @@ pub enum ParamKind {
     Profile,
     /// An executable name, e.g. `spotify.exe`.
     App,
+    /// Several of them, a list.
+    Apps,
+    /// A part of a window, drawn on the screen: `{exe, path, title, x, y, w, h}` in shares (`cutout.rs`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Cutout,
     /// A key page of the current profile; empty = the main page.
     Page,
     /// A list of `{action, params, delay}` steps (multi-action).
@@ -121,7 +126,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Opens a program, a document, a folder or a URL.",
             inputs: vec![Press],
             params: vec![ParamDef { help: Some("A path like C:\\Tools\\app.exe, a folder, or a URL like https://example.com"), ..p("target", "What to open", ParamKind::Target, json!("")) }],
-            icon: "app-window",
+            icon: "rocket",
         },
         ActionDef {
             id: "core.game",
@@ -131,6 +136,116 @@ pub fn catalog() -> Vec<ActionDef> {
             inputs: vec![Press],
             params: vec![ParamDef { help: Some("Pick from the games found on this PC, or paste a launcher link like steam://rungameid/730."), ..p("game", "Game", ParamKind::Game, json!("")) }],
             icon: "gamepad-2",
+        },
+        ActionDef {
+            id: super::sheet::WINDOWS,
+            name: "Open windows",
+            group: "System",
+            // a look at one comes from Windows only so far, on a Mac a place is a whole program (`docs/ROADMAP.md`)
+            description: if cfg!(windows) {
+                "Lays your open windows out over all the keys, each as a small live picture with its name. Press one to bring it to the front, or hold it to look at it on your screen: let go and you are back where you were typing. The dial goes to the next ones, the same key closes it. The pictures stay on this computer and are never saved."
+            } else {
+                "Lays your open programs out over all the keys, each with its icon and name. Press one to bring it to the front; the dial goes to the next ones, the same key closes it."
+            },
+            inputs: vec![Press],
+            params: vec![
+                p("show", "Show", ParamKind::Select { options: options(&[("all", "All windows"), ("chosen", "Only chosen apps")]) }, json!("all")),
+                ParamDef { when: Some(("show", vec!["chosen"])), ..p("apps", "Chosen apps", ParamKind::Apps, json!([])) },
+                #[cfg(windows)]
+                p("pictures", "Pictures", ParamKind::Select { options: options(&[("live", "Live pictures"), ("names", "Icon and name only")]) }, json!("live")),
+                ParamDef { help: Some("Their windows never appear on the deck: a password manager, your bank."), ..p("never", "Never show", ParamKind::Apps, json!([])) },
+            ],
+            icon: "app-window",
+        },
+        // the pictures of windows come from Windows only so far (`docs/ROADMAP.md`)
+        #[cfg(windows)]
+        ActionDef {
+            id: super::cutout::ACTION,
+            name: "Live cut-out",
+            group: "System",
+            description: "A part of any program's window, alive on the key: an export's progress, a score, a queue. It goes on while the window is covered; a press brings the window to the front. The picture never leaves this computer.",
+            inputs: vec![Press],
+            params: vec![
+                ParamDef {
+                    help: Some("Bars, numbers and pictures read well on a key; small text does not. A minimised window stands still."),
+                    ..p("window", "Part of the screen", ParamKind::Cutout, json!(null))
+                },
+                ParamDef {
+                    help: Some("After it changed for a while and then stood still for 12 s: an export that is done, a download that stopped."),
+                    ..p("tell", "When it stops", ParamKind::Select { options: options(&[("off", "Say nothing"), ("on", "Flash the edge once")]) }, json!("off"))
+                },
+            ],
+            icon: "crop",
+        },
+        // other programs' windows are moved and put away on Windows only so far (`docs/ROADMAP.md`)
+        #[cfg(windows)]
+        ActionDef {
+            id: super::arrange::ACTION,
+            name: "Arrange windows",
+            group: "System",
+            description: "The keys become your screen, live. Press a place and the window you work in goes there: a corner is a quarter, a side a half, the middle the whole screen, two keys together everything between them. Hold the place to see a frame on your screen first. The dial picks another window; its press cancels. After a half the dial offers a window for the other half. The picture never leaves this computer.",
+            inputs: vec![Press],
+            params: vec![],
+            icon: "layout-grid",
+        },
+        #[cfg(windows)]
+        ActionDef {
+            id: super::desks::ACTION,
+            name: "Desk",
+            group: "System",
+            description: "Each of these keys is a desk of its own, empty at first: press one and its windows come back, while those in front of you wait on the key you came from.",
+            inputs: vec![Press],
+            params: vec![
+                ParamDef {
+                    help: Some("Pick a number to have the same desk on keys of several profiles."),
+                    ..p(
+                        "desk",
+                        "Which desk",
+                        ParamKind::Select { options: options(&[("own", "This key's own"), ("1", "Desk 1"), ("2", "Desk 2"), ("3", "Desk 3"), ("4", "Desk 4"), ("5", "Desk 5"), ("6", "Desk 6")]) },
+                        json!("own"),
+                    )
+                },
+                ParamDef { help: Some("Their windows stay on the screen whichever desk you are on: a player, a chat."), ..p("always", "On every desk", ParamKind::Apps, json!([])) },
+            ],
+            icon: "square-stack",
+        },
+        // the keyboard is recorded on Windows only so far (`docs/ROADMAP.md`)
+        #[cfg(windows)]
+        ActionDef {
+            id: super::crank::ACTION,
+            name: "Crank",
+            group: "System",
+            description: "Do something once at the keyboard, then turn the dial to do it again and again: the next row, the next line. Press, type it, press again, then turn; a turn back is one Undo (Ctrl+Z). It works only in the window you recorded in and stops when another one comes to the front. The keys, passwords too, stay in memory and are gone when you press the key or the dial.",
+            inputs: vec![Press],
+            params: vec![],
+            icon: "crank",
+        },
+        ActionDef {
+            id: super::hush::ACTION,
+            name: "Someone's here",
+            group: "System",
+            // windows are put away on Windows and, a program at a time, on a Mac (`docs/ROADMAP.md`)
+            description: if cfg!(windows) {
+                "One press when someone comes in: music pauses, games and calls go silent, the microphone is muted, open windows go down to the taskbar and the deck goes dark. Press again, or the dial, and the windows and the sound come back. The microphone stays muted until you switch it on."
+            } else if cfg!(target_os = "macos") {
+                "One press when someone comes in: music pauses, the microphone is muted, your programs are hidden and the deck goes dark. Press again, or the dial, and the programs and the music come back. The microphone stays muted until you switch it on."
+            } else {
+                "One press when someone comes in: music pauses, the microphone is muted and the deck goes dark. Press again, or the dial, and the music comes back. The microphone stays muted until you switch it on."
+            },
+            inputs: vec![Press],
+            params: vec![],
+            icon: "door-open",
+        },
+        // what is copied is told by Windows only so far (`docs/ROADMAP.md`)
+        #[cfg(windows)]
+        ActionDef {
+            id: super::sheet::CLIPBOARD,
+            name: "Clipboard",
+            group: "System",
+            description: "Lays the last 15 things you copied out over the keys: pictures, texts, links, colors, files. Press one to paste it where you type. HubDeck remembers them only while this action is on the deck and only until it quits; what a password manager marks as private is left out.",
+            inputs: vec![Press],
+            params: vec![],
+            icon: "clipboard-list",
         },
         ActionDef {
             id: "core.hotkey",
@@ -182,6 +297,7 @@ pub fn catalog() -> Vec<ActionDef> {
                             ("app", "One app"),
                             ("front", "The app in front"),
                             ("others", "Every other app (not on another control)"),
+                            (super::catch::TARGET, "What plays now (HubDeck picks the app)"),
                             ("mic", "The microphone (input level)"),
                         ]),
                     },
@@ -211,7 +327,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("player", "Player", ParamKind::Select { options: options(&super::seek::PLAYERS.iter().map(|(id, name, _, _)| (*id, *name)).collect::<Vec<_>>()) }, json!("vlc")),
                 p("press", "A press goes", ParamKind::Select { options: options(&[("forward", "Forward"), ("back", "Back")]) }, json!("forward")),
             ],
-            icon: "skip-forward",
+            icon: "fast-forward",
         },
         ActionDef {
             id: "core.sound",
@@ -234,7 +350,7 @@ pub fn catalog() -> Vec<ActionDef> {
                     ..p("device", "Play on", ParamKind::AudioDevice, json!(""))
                 },
             ],
-            icon: "music",
+            icon: "audio-waveform",
         },
         ActionDef {
             id: "core.mic",
@@ -380,7 +496,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("monitor", "Monitor", ParamKind::Select { options: options(&[("all", "All monitors"), ("1", "Monitor 1"), ("2", "Monitor 2"), ("3", "Monitor 3")]) }, json!("all")),
                 p("step", "Step per detent (%)", ParamKind::Number { min: 1.0, max: 20.0, step: 1.0 }, json!(5)),
             ],
-            icon: "sun",
+            icon: "sun-medium",
         },
         #[cfg(windows)]
         ActionDef {
@@ -418,7 +534,7 @@ pub fn catalog() -> Vec<ActionDef> {
                     ..p("cycleInputs", "Inputs to cycle", ParamKind::Text { multiline: false }, json!(""))
                 },
             ],
-            icon: "monitor",
+            icon: "cable",
         },
         #[cfg(windows)]
         ActionDef {
@@ -431,7 +547,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("monitor", "Monitor", ParamKind::Select { options: options(&[("all", "All monitors"), ("1", "Monitor 1"), ("2", "Monitor 2"), ("3", "Monitor 3")]) }, json!("all")),
                 p("step", "Step per detent (%)", ParamKind::Number { min: 1.0, max: 20.0, step: 1.0 }, json!(5)),
             ],
-            icon: "volume-2",
+            icon: "volume-1",
         },
         ActionDef {
             id: "obs.scene",
@@ -440,7 +556,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Switches OBS to a scene. The key lights up while that scene is live.",
             inputs: vec![Press],
             params: vec![ParamDef { help: Some("Exactly as named in OBS."), ..p("scene", "Scene", ParamKind::Named { what: "obs.scene".into() }, json!("")) }],
-            icon: "monitor",
+            icon: "clapperboard",
         },
         ActionDef {
             id: "obs.record",
@@ -459,7 +575,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Saves the replay buffer (start the replay buffer in OBS first).",
             inputs: vec![Press],
             params: vec![],
-            icon: "rocket",
+            icon: "history",
         },
         ActionDef {
             id: "obs.mute",
@@ -471,7 +587,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 ParamDef { help: Some("The audio source as named in the OBS mixer, e.g. Mic/Aux."), ..p("input", "Audio source", ParamKind::Named { what: "obs.input".into() }, json!("Mic/Aux")) },
                 press_mode(),
             ],
-            icon: "mic",
+            icon: "volume-off",
         },
         ActionDef {
             id: "obs.volume",
@@ -495,7 +611,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("source", "Source", ParamKind::Named { what: "obs.input".into() }, json!("")),
                 ParamDef { help: Some("Leave empty for the scene that is live."), ..p("scene", "In scene", ParamKind::Named { what: "obs.scene".into() }, json!("")) },
             ],
-            icon: "video",
+            icon: "eye",
         },
         ActionDef {
             id: "obs.recordPause",
@@ -504,7 +620,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Pauses or resumes a running recording. The key turns red while paused.",
             inputs: vec![Press],
             params: vec![],
-            icon: "pause",
+            icon: "circle-pause",
         },
         ActionDef {
             id: "obs.virtualCam",
@@ -513,7 +629,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Starts or stops the OBS virtual camera. The key turns red while it runs.",
             inputs: vec![Press],
             params: vec![],
-            icon: "video",
+            icon: "webcam",
         },
         ActionDef {
             id: "obs.replayBuffer",
@@ -522,7 +638,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Starts or stops the replay buffer (needed before Save replay). The key turns red while it runs.",
             inputs: vec![Press],
             params: vec![],
-            icon: "rocket",
+            icon: "timer-reset",
         },
         ActionDef {
             id: "obs.studioMode",
@@ -531,7 +647,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Turns studio mode (preview and program side by side) on or off. The key lights up while it is on.",
             inputs: vec![Press],
             params: vec![],
-            icon: "monitor",
+            icon: "columns-2",
         },
         ActionDef {
             id: "obs.transition",
@@ -543,7 +659,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 help: Some("Leave empty for the transition chosen in OBS, or name one, e.g. Fade."),
                 ..p("transition", "Transition", ParamKind::Named { what: "obs.transition".into() }, json!(""))
             }],
-            icon: "skip-forward",
+            icon: "blend",
         },
         ActionDef {
             id: "obs.sceneCollection",
@@ -555,7 +671,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 help: Some("Exactly as named in OBS (Scene Collection menu)."),
                 ..p("collection", "Scene collection", ParamKind::Named { what: "obs.collection".into() }, json!(""))
             }],
-            icon: "layers",
+            icon: "library",
         },
         ActionDef {
             id: "obs.profile",
@@ -564,7 +680,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Switches OBS to another of its profiles (output and stream settings). The key lights up while it is the current one.",
             inputs: vec![Press],
             params: vec![ParamDef { help: Some("Exactly as named in OBS (Profile menu)."), ..p("profile", "OBS profile", ParamKind::Named { what: "obs.profile".into() }, json!("")) }],
-            icon: "settings",
+            icon: "sliders-horizontal",
         },
         ActionDef {
             id: "obs.filter",
@@ -576,7 +692,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 ParamDef { help: Some("The source or scene that has the filter."), ..p("source", "Source", ParamKind::Named { what: "obs.input".into() }, json!("")) },
                 p("filter", "Filter", ParamKind::Named { what: "obs.filter".into() }, json!("")),
             ],
-            icon: "sparkles",
+            icon: "wand-sparkles",
         },
         ActionDef {
             id: "obs.screenshot",
@@ -597,7 +713,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Switches Streamlabs Desktop to a scene. The key lights up while that scene is live.",
             inputs: vec![Press],
             params: vec![ParamDef { help: Some("Exactly as named in Streamlabs."), ..p("scene", "Scene", ParamKind::Named { what: "streamlabs.scene".into() }, json!("")) }],
-            icon: "monitor",
+            icon: "clapperboard",
         },
         ActionDef {
             id: "streamlabs.record",
@@ -624,7 +740,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Saves the replay buffer (it has to be running).",
             inputs: vec![Press],
             params: vec![],
-            icon: "rocket",
+            icon: "history",
         },
         ActionDef {
             id: "streamlabs.replayBuffer",
@@ -633,7 +749,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Starts or stops the replay buffer. The key turns red while it runs.",
             inputs: vec![Press],
             params: vec![],
-            icon: "rocket",
+            icon: "timer-reset",
         },
         ActionDef {
             id: "streamlabs.studioMode",
@@ -642,7 +758,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Turns studio mode on or off. The key lights up while it is on.",
             inputs: vec![Press],
             params: vec![],
-            icon: "monitor",
+            icon: "columns-2",
         },
         ActionDef {
             id: "streamlabs.transition",
@@ -651,7 +767,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "In studio mode: sends the preview scene to the stream.",
             inputs: vec![Press],
             params: vec![],
-            icon: "skip-forward",
+            icon: "blend",
         },
         ActionDef {
             id: "streamlabs.source",
@@ -663,7 +779,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("source", "Source", ParamKind::Named { what: "streamlabs.source".into() }, json!("")),
                 ParamDef { help: Some("Leave empty for the scene that is live."), ..p("scene", "In scene", ParamKind::Named { what: "streamlabs.scene".into() }, json!("")) },
             ],
-            icon: "video",
+            icon: "eye",
         },
         ActionDef {
             id: "streamlabs.mute",
@@ -675,7 +791,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 help: Some("As named in the Streamlabs mixer, e.g. Mic/Aux."),
                 ..p("input", "Audio source", ParamKind::Named { what: "streamlabs.audio".into() }, json!("Mic/Aux"))
             }],
-            icon: "mic",
+            icon: "volume-off",
         },
         ActionDef {
             id: "streamlabs.volume",
@@ -698,7 +814,7 @@ pub fn catalog() -> Vec<ActionDef> {
             params: vec![ParamDef { help: Some("Commands that start with / do not work here."), ..p("message", "Message", ParamKind::Text { multiline: false }, json!("")) }],
             icon: "message-square",
         },
-        ActionDef { id: "twitch.clearChat", name: "Clear chat", group: "Twitch", description: "Removes all messages from your chat.", inputs: vec![Press], params: vec![], icon: "x" },
+        ActionDef { id: "twitch.clearChat", name: "Clear chat", group: "Twitch", description: "Removes all messages from your chat.", inputs: vec![Press], params: vec![], icon: "eraser" },
         ActionDef {
             id: "twitch.chatMode",
             name: "Chat mode",
@@ -718,7 +834,7 @@ pub fn catalog() -> Vec<ActionDef> {
                     ..p("duration", "Duration", ParamKind::Number { min: 0.0, max: 129600.0, step: 1.0 }, json!(10))
                 },
             ],
-            icon: "message-square",
+            icon: "messages-square",
         },
         ActionDef {
             id: "twitch.shield",
@@ -727,7 +843,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Turns Shield Mode on or off. The key lights up while it is on (known after the first press).",
             inputs: vec![Press],
             params: vec![],
-            icon: "lock",
+            icon: "shield",
         },
         ActionDef {
             id: "twitch.ad",
@@ -741,7 +857,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 ParamKind::Select { options: options(&[("30", "30 s"), ("60", "1 min"), ("90", "1 min 30 s"), ("120", "2 min"), ("150", "2 min 30 s"), ("180", "3 min")]) },
                 json!("30"),
             )],
-            icon: "bell",
+            icon: "megaphone",
         },
         ActionDef {
             id: "twitch.title",
@@ -753,7 +869,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 ParamDef { help: Some("Leave empty to keep the current title."), ..p("title", "Title", ParamKind::Text { multiline: false }, json!("")) },
                 ParamDef { help: Some("As named on Twitch, e.g. Just Chatting. Leave empty to keep it."), ..p("game", "Game", ParamKind::Named { what: "twitch.category".into() }, json!("")) },
             ],
-            icon: "type",
+            icon: "pen-line",
         },
         ActionDef {
             id: "twitch.marker",
@@ -762,9 +878,9 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Marks this moment of the live stream, to find it later in the video.",
             inputs: vec![Press],
             params: vec![p("description", "Description", ParamKind::Text { multiline: false }, json!(""))],
-            icon: "star",
+            icon: "flag",
         },
-        ActionDef { id: "twitch.clip", name: "Create clip", group: "Twitch", description: "Clips the last moments of your live stream.", inputs: vec![Press], params: vec![], icon: "camera" },
+        ActionDef { id: "twitch.clip", name: "Create clip", group: "Twitch", description: "Clips the last moments of your live stream.", inputs: vec![Press], params: vec![], icon: "scissors" },
         ActionDef {
             id: "twitch.openClip",
             name: "Open last clip",
@@ -772,7 +888,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Opens the clip made last with HubDeck, or your channel's clips page.",
             inputs: vec![Press],
             params: vec![],
-            icon: "globe",
+            icon: "film",
         },
         ActionDef {
             id: "spotify.like",
@@ -785,12 +901,12 @@ pub fn catalog() -> Vec<ActionDef> {
         },
         ActionDef {
             id: "spotify.remove",
-            name: "Remove from this playlist",
+            name: "Remove from playlist",
             group: "Spotify",
             description: "Takes the playing track out of the playlist it plays from (your own playlists), then skips to the next one (Premium).",
             inputs: vec![Press],
             params: vec![],
-            icon: "x",
+            icon: "list-minus",
         },
         ActionDef {
             id: "spotify.add",
@@ -799,7 +915,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Adds the playing track to a playlist of yours.",
             inputs: vec![Press],
             params: vec![ParamDef { help: Some("The playlist's link (Share > Copy link) or id."), ..p("playlist", "Playlist", ParamKind::Named { what: "spotify.playlist".into() }, json!("")) }],
-            icon: "list-checks",
+            icon: "list-plus",
         },
         ActionDef {
             id: "ha.toggle",
@@ -808,7 +924,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Turns a light, switch, fan, cover or media player on or off. The key lights up while it is on.",
             inputs: vec![Press],
             params: vec![ParamDef { help: Some("The entity id, e.g. light.desk or switch.kettle."), ..p("entity", "Entity", ParamKind::Named { what: "ha.any".into() }, json!("")) }],
-            icon: "lightbulb",
+            icon: "power",
         },
         ActionDef {
             id: "ha.activate",
@@ -817,7 +933,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Runs a scene or a script.",
             inputs: vec![Press],
             params: vec![ParamDef { help: Some("e.g. scene.movie_night or script.good_night."), ..p("entity", "Scene or script", ParamKind::Named { what: "ha.scene".into() }, json!("")) }],
-            icon: "sparkles",
+            icon: "wand",
         },
         ActionDef {
             id: "ha.brightness",
@@ -829,7 +945,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 ParamDef { help: Some("e.g. light.desk."), ..p("entity", "Light", ParamKind::Named { what: "ha.light".into() }, json!("")) },
                 p("step", "Step per detent (%)", ParamKind::Number { min: 1.0, max: 25.0, step: 1.0 }, json!(5)),
             ],
-            icon: "sun",
+            icon: "lightbulb",
         },
         ActionDef {
             id: "ha.service",
@@ -841,7 +957,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("service", "Service", ParamKind::Text { multiline: false }, json!("")),
                 ParamDef { help: Some(r#"JSON, e.g. {"entity_id": "climate.living_room", "temperature": 21}"#), ..p("data", "Data", ParamKind::Text { multiline: true }, json!("{}")) },
             ],
-            icon: "home",
+            icon: "house",
         },
         ActionDef {
             id: "midi.cc",
@@ -856,7 +972,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("step", "Step per detent", ParamKind::Number { min: 1.0, max: 16.0, step: 1.0 }, json!(2)),
                 ParamDef { help: Some("Keys only: the value a press sends."), ..p("value", "Value on press", ParamKind::Number { min: 0.0, max: 127.0, step: 1.0 }, json!(127)) },
             ],
-            icon: "music",
+            icon: "sliders-vertical",
         },
         ActionDef {
             id: "midi.note",
@@ -870,7 +986,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 ParamDef { help: Some("60 = middle C."), ..p("note", "Note", ParamKind::Number { min: 0.0, max: 127.0, step: 1.0 }, json!(60)) },
                 p("velocity", "Velocity", ParamKind::Number { min: 1.0, max: 127.0, step: 1.0 }, json!(100)),
             ],
-            icon: "music",
+            icon: "piano",
         },
         ActionDef {
             id: "core.run",
@@ -895,7 +1011,7 @@ pub fn catalog() -> Vec<ActionDef> {
             inputs: vec![Press],
             params: vec![
                 ParamDef {
-                    help: Some("app.item, like launcher.1; launcher.* counts the items (Settings > Connections > Your apps)"),
+                    help: Some("app.item, like launcher.1; launcher.* counts the items (Services, plugins > Your apps)"),
                     ..p("name", "State", ParamKind::Text { multiline: false }, json!(""))
                 },
                 ParamDef {
@@ -905,7 +1021,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("method", "Method", ParamKind::Select { options: options(&[("POST", "POST"), ("GET", "GET"), ("PUT", "PUT")]) }, json!("POST")),
                 ParamDef { help: Some("Or a link the app registered, opened on a press"), ..p("link", "Link to open", ParamKind::Text { multiline: false }, json!("")) },
             ],
-            icon: "circle-dot",
+            icon: "activity",
         },
         // a key that talks to an app's own API (owner, 2026-10-12: integrate my own apps)
         ActionDef {
@@ -924,7 +1040,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 },
                 ParamDef { help: Some("One per line, like Authorization: Bearer abc"), ..p("headers", "Headers", ParamKind::Text { multiline: true }, json!("")) },
             ],
-            icon: "send",
+            icon: "webhook",
         },
         ActionDef {
             id: "core.audioDevice",
@@ -952,7 +1068,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 ParamDef { help: Some("Empty: the microphone stays as it is."), ..p("input", "Microphone", ParamKind::AudioDevice, json!("")) },
                 ParamDef { help: Some("#rrggbb; empty: the edge keeps the profile's light."), ..p("color", "Edge color", ParamKind::Text { multiline: false }, json!("")) },
             ],
-            icon: "sun",
+            icon: "sun-moon",
         },
         ActionDef {
             id: TOGGLE,
@@ -961,7 +1077,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Runs the first steps on one press and the second on the next, e.g. start and stop. The key shows which one comes next.",
             inputs: vec![Press],
             params: vec![p("first", "First press", ParamKind::Steps, json!([])), p("second", "Second press", ParamKind::Steps, json!([]))],
-            icon: "refresh-cw",
+            icon: "toggle-left",
         },
         ActionDef {
             id: "core.scroll",
@@ -1000,7 +1116,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Several jobs on one dial or knob: turning does the current one, a press switches to the next and shows its name.",
             inputs: vec![Press, Turn],
             params: vec![ParamDef { help: Some("Each mode turns something: volume, scroll, a hotkey per direction, media."), ..p("modes", "Modes", ParamKind::Modes, json!([])) }],
-            icon: "layers",
+            icon: "modes",
         },
         ActionDef {
             id: super::gallery::ACTION,
@@ -1009,7 +1125,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Shows what the dial can look like: turn it to go through the looks (volume, clock, now playing, computer load, timer...), live where it can be, each with its name at the top.",
             inputs: vec![Press, Turn],
             params: vec![],
-            icon: "circle-dot",
+            icon: "gallery-horizontal-end",
         },
         ActionDef {
             id: GAMES,
@@ -1030,13 +1146,22 @@ pub fn catalog() -> Vec<ActionDef> {
             icon: "bot",
         },
         ActionDef {
+            id: super::sheet::DESK,
+            name: "AI agents' desk",
+            group: "Claude Code",
+            description: "Lays all your Claude Code sessions out over the keys by itself, each with its project: blue works, orange blinking asks you, green is your turn, with the minutes it waits. A press goes to the session's window, the dial says how many wait. It stays until you press the same key or the dial. Connect Claude Code in Services first.",
+            inputs: vec![Press],
+            params: vec![],
+            icon: "layout-dashboard",
+        },
+        ActionDef {
             id: AGENTS,
             name: "All sessions",
             group: "Claude Code",
             description: "The dial (or a knob) goes through your Claude Code sessions: turn to pick one, the screen tells what it does and what it waits for.",
             inputs: vec![Press, Turn],
             params: vec![],
-            icon: "bot",
+            icon: "bot-message-square",
         },
         ActionDef {
             id: "core.page",
@@ -1055,7 +1180,7 @@ pub fn catalog() -> Vec<ActionDef> {
             description: "Shows the next page of keys; after the last one, the main page again.",
             inputs: vec![Press],
             params: vec![],
-            icon: "skip-forward",
+            icon: "arrow-right",
         },
         ActionDef {
             id: "core.previousPage",
@@ -1076,7 +1201,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("which", "Go to", ParamKind::Select { options: options(&[("named", "A chosen profile"), ("next", "The next profile"), ("previous", "The previous profile")]) }, json!("named")),
                 ParamDef { when: Some(("which", vec!["named"])), ..p("profile", "Profile", ParamKind::Profile, json!("")) },
             ],
-            icon: "layers",
+            icon: "layout-template",
         },
         ActionDef {
             id: CLOCK,
@@ -1091,6 +1216,7 @@ pub fn catalog() -> Vec<ActionDef> {
                     ParamKind::Select { options: options(&[("time", "Time"), ("timeDate", "Time and date"), ("seconds", "Time with seconds"), ("date", "Date"), ("week", "Week of the year")]) },
                     json!("time"),
                 ),
+                ParamDef { help: Some("On the dial; a key shows digits."), ..p("face", "Face", ParamKind::Select { options: options(&[("digits", "Digits"), ("hands", "Hands")]) }, json!("digits")) },
                 p("hours", "Hours", ParamKind::Select { options: options(&[("24", "24-hour"), ("12", "12-hour")]) }, json!("24")),
                 p("zone", "Time zone", zones("This computer's"), json!("")),
                 ParamDef { help: Some("A second place's time on the line under the first."), ..p("zone2", "Also show", zones("Nothing"), json!("")) },
@@ -1126,7 +1252,7 @@ pub fn catalog() -> Vec<ActionDef> {
             id: super::pet::ACTION,
             name: "Dial pet",
             group: "HubDeck",
-            description: "Mochi lives on the dial: turn to play, press to pet, double-press to feed, hold to put it to bed or wake it. It gets hungry and sad when left alone for hours, sleepy late at night and sleeps while the computer is locked; its mood shows in the dial's color. It never dies.",
+            description: "Mochi lives on the dial: turn to play, press to pet, double-press to feed, hold to put it to bed or wake it. It gets hungry and sad when left alone for hours, sleepy late at night and sleeps while the computer is locked; its mood shows in the dial's color. It dances to music and greets you after a break. It never dies.",
             inputs: vec![Press, Turn],
             params: vec![
                 p("name", "Name", ParamKind::Text { multiline: false }, json!("Mochi")),
@@ -1140,6 +1266,32 @@ pub fn catalog() -> Vec<ActionDef> {
                     )
                 },
                 ParamDef {
+                    help: Some("By the season: a scarf, a flower wreath, sunglasses and a straw hat, an acorn cap, a witch's hat, a Santa hat, a paper crown. While it dances it wears headphones."),
+                    ..p(
+                        super::pet::OUTFIT_PARAM,
+                        "It wears",
+                        ParamKind::Select {
+                            options: options(&[
+                                ("auto", "By the season"),
+                                ("none", "Nothing"),
+                                ("scarf", "A scarf"),
+                                ("wreath", "A flower wreath"),
+                                ("straw", "Sunglasses and a straw hat"),
+                                ("acorn", "An acorn cap"),
+                                ("witch", "A witch's hat"),
+                                ("santa", "A Santa hat"),
+                                ("crown", "A paper crown"),
+                                ("headphones", "Headphones"),
+                            ]),
+                        },
+                        json!("auto"),
+                    )
+                },
+                ParamDef {
+                    help: Some("While a player plays, HubDeck listens to the beat of what goes to the speakers. Nothing is recorded or sent."),
+                    ..p(super::pet::DANCE_PARAM, "It dances to music", ParamKind::Select { options: options(&[("on", "On"), ("off", "Off")]) }, json!("on"))
+                },
+                ParamDef {
                     help: Some(
                         "Your own picture for Mochi's body; its eyes, mouth and moods are drawn over it and every reaction stays. It keeps its own shape: use a PNG with a see-through background for a cut-out. Empty: Mochi's own.",
                     ),
@@ -1150,7 +1302,7 @@ pub fn catalog() -> Vec<ActionDef> {
                     ..p(super::pet::FIT_PARAM, "Fit", ParamKind::PetFit, json!({"size": 100, "x": 0, "y": 0}))
                 },
             ],
-            icon: "heart",
+            icon: "mochi",
         },
         ActionDef {
             id: SAVER,
@@ -1175,7 +1327,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 },
                 json!(""),
             )],
-            icon: "image",
+            icon: "moon-star",
         },
         ActionDef {
             id: POMODORO,
@@ -1213,7 +1365,7 @@ pub fn catalog() -> Vec<ActionDef> {
                     ..p("speed", "Speed (%)", ParamKind::Number { min: 0.0, max: 100.0, step: 5.0 }, json!(50))
                 },
             ],
-            icon: "lightbulb",
+            icon: "key-light",
         },
         ActionDef {
             id: "core.deckBrightness",
@@ -1225,7 +1377,7 @@ pub fn catalog() -> Vec<ActionDef> {
                 p("press", "A press makes it", ParamKind::Select { options: options(&[("brighter", "Brighter"), ("darker", "Darker")]) }, json!("brighter")),
                 p("step", "Step (%)", ParamKind::Number { min: 1.0, max: 50.0, step: 1.0 }, json!(10)),
             ],
-            icon: "sun",
+            icon: "sun-dim",
         },
         ActionDef {
             id: "vjoy.button",
@@ -1261,7 +1413,7 @@ pub fn catalog() -> Vec<ActionDef> {
                     json!("center"),
                 ),
             ],
-            icon: "gamepad-2",
+            icon: "move-horizontal",
         },
         ActionDef {
             id: "vjoy.hat",
@@ -1277,7 +1429,7 @@ pub fn catalog() -> Vec<ActionDef> {
                     ..p("direction", "Direction", ParamKind::Select { options: options(&super::vjoy::HAT_DIRECTIONS) }, json!("up"))
                 },
             ],
-            icon: "gamepad-2",
+            icon: "move",
         },
     ]
 }
@@ -1406,6 +1558,15 @@ pub fn steps_at(params: &Value, key: &str) -> Vec<Step> {
         .filter(|s| s.action != MULTI && s.action != TOGGLE && find(&s.action).is_some_and(|a| a.inputs.contains(&InputKind::Press)))
         .map(|s| Step { delay: s.delay.min(MAX_STEP_DELAY_MS), ..s })
         .collect()
+}
+
+/// Actions that wait for the owner's own try before they are offered (2026-12-23: the crank types into the user's windows). A key
+/// that has one already goes on working; the window hides them from its lists by the same names (`ACTIONS_WAITING` in engine.ts).
+pub const WAITING: [&str; 1] = ["core.crank"];
+
+/// Whether an action is put on a list for somebody to pick.
+pub fn offered(id: &str) -> bool {
+    !WAITING.contains(&id) && (super::games::GAMES_ENABLED || id != GAMES)
 }
 
 /// Built-in actions followed by the actions of installed plugins.

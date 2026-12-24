@@ -132,10 +132,13 @@ function draw(d) {
   bars("Screensavers", "Share of installations with it set", d.savers, n);
   table("Screensavers by time", "Hours it ran on all decks", ["Screensaver", "Ran on", "Hours"], d.saverMinutes.map((s) => [s.name, `${Math.round((s.installs / n) * 100)}%`, hours(s.minutes)]));
   bars("Modules", "Share of installations with the module attached", d.modules, n);
+  bars("Programs", "Share of installations with a key, a knob or a profile for it; other: not on the list", d.programs, n);
+  bars("First deck", "How it was made: ready at the start, by the assistant, by hand. Of installations of 0.3.0 and newer", d.starts, n);
   bars("Features", "Share of installations with it on", d.features, n);
   bars("Window language", "Share of installations", d.languages, n);
-  table("Actions", "On a control, used in the week of the report, and how it went", ["Action", "Set by", "Used by", "Uses", "Failed"], d.actions.map((a) => [
-    a.name, `${Math.round((a.installs / n) * 100)}%`, `${Math.round((a.usedBy / n) * 100)}%`, num(a.used), a.failed > a.used * 0.1 && a.failed > 4 ? el("td", "n bad", `${num(a.failed)} (!)`) : num(a.failed)]));
+  table("Actions", "On a control, used in the week of the report, and how it went. Hours it was to be seen: from installations of 0.3.0 and newer that said yes to it", ["Action", "Set by", "Used by", "Uses", "Hours on keys", "Hours on the dial", "Failed"], d.actions.map((a) => [
+    a.name, `${Math.round((a.installs / n) * 100)}%`, `${Math.round((a.usedBy / n) * 100)}%`, num(a.used), hours(a.minutes), hours(a.dialMinutes), a.failed > a.used * 0.1 && a.failed > 4 ? el("td", "n bad", `${num(a.failed)} (!)`) : num(a.failed)]));
+  table("Places of the window", "How often it was opened, by a click", ["Place", "Opened by", "Times"], d.places.map((p) => [p.name, `${Math.round((p.installs / n) * 100)}%`, num(p.times)]));
   table("Errors and warnings", "The place in HubDeck's code that wrote them to the log; the line belongs to that version", ["Place", "Version", "Installations", "Times"], d.errors.map((e) => [e.name, e.version, num(e.installs), num(e.times)]));
   table("Crash reports", "Sent by hand from the window after a crash, newest first", ["Place", "Version", "Times", "Last"], d.crashes.map((c) => {
     const td = el("td"), more = el("details"); more.append(el("summary", "", c.name), el("pre", "", c.sample)); td.append(more);

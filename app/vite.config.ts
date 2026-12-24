@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+  // a test build (`scripts/test-build.ps1`) shows what is only tried yet: the games
+  define: { __TEST_BUILD__: JSON.stringify(!!process.env.HUBDECK_TEST_BUILD) },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
@@ -18,6 +20,8 @@ export default defineConfig(() => ({
     port: 1460,
     strictPort: true,
     host: host || false,
+    // the changelog of the repository is read by "What's new"
+    fs: { allow: [".."] },
     hmr: host
       ? {
           protocol: "ws",

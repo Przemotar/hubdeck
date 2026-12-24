@@ -1,3 +1,4 @@
+import { follow } from "./follow";
 import type { LanguagePack } from "./i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -76,7 +77,8 @@ export type RuleCondition =
   | { kind: "playing" }
   | { kind: "micMuted" }
   | { kind: "appFront"; app: string }
-  | { kind: "time"; from: string; to: string };
+  | { kind: "time"; from: string; to: string }
+  | { kind: "homeAssistant"; entity: string; op: "is" | "isNot" | "above" | "below"; value: string };
 
 export interface LookRule {
   when: RuleCondition;
@@ -193,9 +195,14 @@ export interface DeckEffects {
   /** Which lights take them: "edge", "controls" (knobs and faders); absent = both. A knob or fader with its
    * own colour keeps it (the more particular setting wins). */
   lightsTo?: ("edge" | "controls")[];
+  /** The preset's own scene behind what the dial shows, where it has one; absent = yes. */
+  dial?: boolean;
   /** The theme the layers came from (shown as picked). */
   theme?: string;
 }
+
+/** The scenes that have one of their own for the dial (`dialscene.rs` SCENES; a test keeps the two the same). */
+export const DIAL_SCENES: FxKind[] = ["clockwork", "auroraspruce", "circuit", "firststar", "frostpane", "fuji", "gingerbread", "hearth", "koi", "lavalamp", "matrix", "midnightriver", "nebula", "reef", "spectrum", "summernight", "synthwave", "tokyorain"];
 
 /** One layer of the living deck (`profile.rs` `Layer`). Options absent = the layer's own default. */
 export interface FxLayer {
@@ -306,6 +313,10 @@ type BaseKind =
   | "hollowhill"
   | "lanternhollow"
   | "tokyorain"
+  | "reef"
+  | "hearth"
+  | "lavalamp"
+  | "summernight"
   | "clockwork"
   | "midnightriver"
   | "gingerbread"
@@ -333,7 +344,7 @@ export interface FrameCost {
 /** A preset this computer's card can run: none of its layers is in `leftOut` (`api.livingLeftOut`). */
 export const canRun = (th: { layers: { kind: string }[] }, leftOut: readonly string[]) => !th.layers.some((l) => leftOut.includes(l.kind));
 /** Layers drawn on the graphics card (`canvas::GPU_KINDS`). */
-export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
+export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "reef", "hearth", "lavalamp", "summernight", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
 /**
  * The layer kinds by what they do, as the panel offers them; "blocks" are built on the keys being
  * windows onto one screen (owner, 2026-10-26).
@@ -343,7 +354,7 @@ export const FX_GROUPS: { group: "canvas" | "reaction" | "page" | "inhabitant" |
   { group: "reaction", kinds: ["ripple", "water", "burst", "springs", "heart", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "batburst", "ghostrise"] },
   { group: "page", kinds: ["flip"] },
   { group: "inhabitant", kinds: ["bats", "hop", "eyes", "ghost", "spider", "storks"] },
-  { group: "scene", kinds: ["scene", "aurora", "aquarium", "cover", "lava", "caustics", "haunt", "goldlight", "woodland", "fuji", "ukiyo", "lanterns", "koi", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"] },
+  { group: "scene", kinds: ["scene", "aurora", "aquarium", "cover", "lava", "caustics", "haunt", "goldlight", "woodland", "fuji", "ukiyo", "lanterns", "koi", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "reef", "hearth", "lavalamp", "summernight", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"] },
   { group: "blocks", kinds: ["glass", "frames", "liquid", "frost", "pumpkins", "webs", "carved", "stone", "slime", "mushrooms"] },
   { group: "light", kinds: ["light", "holo", "relief", "gold", "chrome", "crystal", "candle", "spectral"] },
   { group: "finish", kinds: ["finish"] },
@@ -434,6 +445,10 @@ export const FX_OPTIONS: Record<FxKind, ("strength" | "speed" | "density" | "win
   hollowhill: [],
   lanternhollow: [],
   tokyorain: [],
+  reef: [],
+  hearth: [],
+  lavalamp: [],
+  summernight: [],
   clockwork: [],
   midnightriver: [],
   gingerbread: [],
@@ -519,6 +534,10 @@ export const FX_TINT: Record<FxKind, string> = withUpright({
   hollowhill: "#ff8a2a",
   lanternhollow: "#ffa03a",
   tokyorain: "#ff3c9a",
+  reef: "#2aa8e0",
+  hearth: "#ff8a1e",
+  lavalamp: "#ff5a2a",
+  summernight: "#d8e860",
   clockwork: "#e6b45a",
   midnightriver: "#ffcf6b",
   gingerbread: "#ffb26b",
@@ -614,10 +633,30 @@ export const THEMES: { id: string; layers: FxLayer[] }[] = [
     id: "japan-tokyo-rain",
     layers: [{ kind: "tokyorain" }],
   },
+  // Aquarium: a reef in the late light, once a screensaver, a preset with a press since the owner's word of 2026-12-23
+  {
+    id: "calm-aquarium",
+    layers: [{ kind: "reef" }],
+  },
+  // Fireplace: a stone hearth with a kettle and a cat, once a screensaver, a preset with a press since the owner's word of 2026-12-23
+  {
+    id: "calm-fireplace",
+    layers: [{ kind: "hearth" }],
+  },
   // the show-piece (owner, 2026-12-17): the watch runs by itself at the windows' edges, the dial gets its balance
   {
     id: "clockwork",
     layers: [{ kind: "clockwork" }],
+  },
+  // Lava Lamp: the inside of the lamp from very near, once a screensaver, a preset with a press since the owner's word of 2026-12-23
+  {
+    id: "calm-lava-lamp",
+    layers: [{ kind: "lavalamp" }],
+  },
+  // Summer Night: a meadow after dusk with fireflies, once a screensaver, a preset with a press since the owner's word of 2026-12-23
+  {
+    id: "calm-summer-night",
+    layers: [{ kind: "summernight" }],
   },
   // Midnight over the River, New Year's Eve: a first version and a fresh maker's second pass; a written show of 48 s, the town turns its windows out for the great willow (session 51, 2026-12-15)
   {
@@ -726,7 +765,7 @@ export const themeTitle = (id: string): string => {
   return REDRAWN_THEMES.includes(base) ? name : t("effects.upright", { name });
 };
 /** The kinds named by `effects.kind.<kind>` (the ones added in session 33). */
-const NAMED_KINDS: FxKind[] = ["fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
+const NAMED_KINDS: FxKind[] = ["fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "reef", "hearth", "lavalamp", "summernight", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
 export const fxGroup = (kind: FxKind) => FX_GROUPS.find((g) => g.kinds.includes(baseKind(kind)))?.group ?? "canvas";
 
 /** A layer kind's name as the window shows it. */
@@ -838,6 +877,8 @@ export interface ProfileSummary {
   ready?: boolean;
   /** Switches in when its app comes to the front (off for a ready profile until switched on). */
   switchIn?: boolean;
+  /** The colours of its first page's 15 keys, null where a key is empty. */
+  keys?: (string | null)[];
 }
 
 /** What the deck assistant's scan found and the text its first message sends. */
@@ -904,6 +945,8 @@ export type AssistantEvent =
   | { kind: "delta"; text: string }
   /** An idea (propose_idea, or a quick sketch HubDeck made itself) with its draft. */
   | { kind: "idea"; idea: Idea; draft: string | null; dropped: string[] }
+  /** It changes the deck (`change_deck`): ways to put on trial; `target` null: a new deck. `scene`: worn first, "none" takes it off. */
+  | { kind: "change"; target: string | null; ways: { name: string; profile: Profile; scene: string | null }[] }
   /** Answers as buttons; with `multiple` the user ticks several (or all) and sends them together. */
   | { kind: "choices"; choices: string[]; multiple: boolean }
   | { kind: "remembered"; text: string }
@@ -969,6 +1012,23 @@ export interface AppInfo {
   name?: string;
 }
 
+/** A change on trial: its name, which way of how many, the profile it changes (null: a new one). */
+export interface ChangeShown {
+  name: string;
+  at: number;
+  of: number;
+  target: string | null;
+}
+
+/** A change that was kept: what was before it can come back. */
+export interface ChangeLine {
+  id: string;
+  name: string;
+  /** Seconds since 1970. */
+  at: number;
+  profile: string;
+}
+
 export interface EngineState {
   profiles: ProfileSummary[];
   active: string | null;
@@ -989,6 +1049,8 @@ export interface EngineState {
   autoProfiles?: boolean;
   /** The draft shown on the deck for a try. */
   trying?: string | null;
+  /** The change on trial (`changes.rs`): Keep, Another way or Undo. */
+  change?: ChangeShown | null;
   /** A draft that was on the deck for a try when HubDeck stopped: the window offers it back. */
   interruptedTry?: string | null;
   /** Comparing drafts on the deck: [which one, of how many]. */
@@ -1019,12 +1081,40 @@ export interface GameSummary {
   best: number | null;
 }
 
+export type IconMaterial = "enamel" | "glass" | "clay" | "line";
+
+/** Look > Motion: what moves across the deck (`engine/motion.rs`). */
+export interface Motion {
+  page: boolean;
+  kind: "cards" | "wave" | "into";
+  /** Percent of the usual speed. */
+  speed: number;
+  around: boolean;
+  song: boolean;
+  songSeconds: number;
+  songColours: boolean;
+  /** A key held down lends the dial its one thing (`grip.rs`). */
+  hold: boolean;
+  /** A knob without a job takes the volume of a program that plays (`catch.rs`). */
+  catch: boolean;
+  /** The key that is mostly pressed next lights up (`next.rs`). */
+  next: boolean;
+  /** What takes the dial while it matters (`moments.rs`). */
+  moments: Record<"on" | "call" | "shot" | "claude" | "download" | "timer" | "song", boolean>;
+}
+
+export type DialStyle = "steel" | "plain";
+
 export interface Screens {
   brightness: number;
   blankAfterMinutes: number;
   blankWhenLocked: boolean;
   /** How app icons show on keys: like an icon with the name, the whole key, the whole key with the name. */
   appIcons?: "icon" | "fill" | "fillLabel";
+  /** What HubDeck's own icons are made of. */
+  iconMaterial?: IconMaterial;
+  /** The dial's face for a level and for one of several. */
+  dialFace?: DialStyle;
   /** The font for text on the deck, a family on this computer ("" = HubDeck's own). */
   deckFont?: string;
   /** Dates and hours the deck writes by itself; "" = as this computer. */
@@ -1040,27 +1130,14 @@ export interface Screens {
   saverLights?: "scene" | "same" | "off";
 }
 
-/** The screensavers (`saver.rs`): drawn from the clock, and scenes of the living deck's layers
- * across all 15 keys (owner, 2026-10-26),
- * with the colour the dial and the lights take. */
-// `hidden`: not offered; a seasonal one is in `seasonOf` and folds out of its season instead
-export const SAVER_SCENES: { id: string; color: string; gpu: boolean; hidden?: boolean }[] = [
-  { id: "aurora", color: "#3ee6a8", gpu: true },
-  { id: "aquarium", color: "#2aa8e0", gpu: true },
-  { id: "lava", color: "#ff5a2a", gpu: true },
-  { id: "fire", color: "#ff8a1e", gpu: true },
-  { id: "snowfall", color: "#b8d4ff", gpu: true },
-  { id: "fireflies", color: "#d8e860", gpu: true },
-  { id: "neon", color: "#ff3aa8", gpu: true },
-  { id: "haunted", color: "#9a6ae0", gpu: true },
-];
-
 /** A screensaver that is a preset (owner, 2026-10-30): "preset" follows
  * the profile's own look from Deck look, "preset:<id>" is that preset; drawn without answering presses (the
  * first touch only wakes the deck). */
 export const SAVER_FROM_LOOK = "preset";
 /** The user's own picture or GIF across the keys: `picture:<name>` (a name `importImage` gave). */
 export const saverPicture = (effect: string) => (effect.startsWith("picture:") ? effect.slice(8) : null);
+/** Screensavers that became the preset of the same subject (owner, 2026-12-22): the engine draws a saved one as that, the window shows it so. */
+const SAVER_NOW: Record<string, string> = { aurora: "preset:winter-aurora", neon: "preset:japan-tokyo-rain", snowfall: "preset:winter-frost-pane", haunted: "preset:halloween-hill", aquarium: "preset:calm-aquarium", lava: "preset:calm-lava-lamp", fire: "preset:calm-fireplace", fireflies: "preset:calm-summer-night" };
 export const saverPreset = (effect: string) => (effect.startsWith("preset:") ? effect.slice(7) : null);
 /** HubDeck's Discord server, through the project site's one address (`site/discord/`). */
 export const DISCORD = "https://przemotar.github.io/hubdeck/discord";
@@ -1131,41 +1208,59 @@ export function seasonDates(s: SeasonId, locale: string): string {
 }
 
 /** The presets Deck look offers (the rest are kept for profiles that still wear them). */
-export const PRESETS_HIDDEN = new Set(["halloween-night", "halloween-lanterns", "halloween-spooky", "poland-hunt", "japan-sakura", "japan-koi", "poland-autumn-up", "matrix-rain-up", "neon-synthwave-up", "neon-circuit-up", "space-nebula-up", "music-spectrum-up", "dev-editor", "studio-ink", "studio-impasto", "space-orbit", "music-vinyl"]);
+export const PRESETS_HIDDEN = new Set(["poland-autumn", "poland-hunt-up", "halloween-hollow", "halloween-night", "halloween-lanterns", "halloween-spooky", "poland-hunt", "japan-sakura", "japan-koi", "poland-autumn-up", "matrix-rain-up", "neon-synthwave-up", "neon-circuit-up", "space-nebula-up", "music-spectrum-up", "dev-editor", "studio-ink", "studio-impasto", "space-orbit", "music-vinyl", "christmas-tree"]);
 /** A preset's thumbnail id: an upright copy lying draws what its original draws; one drawn anew has its own. */
 export const presetThumb = (id: string) => (REDRAWN_THEMES.includes(id.replace(/-up$/, "")) ? id : id.replace(/-up$/, ""));
 
 /** Each preset's colours for the lights (owner's "1 a", 2026-10-30): the edge's, then the knobs' and faders'.
- * Measured from its moving thumbnail, not picked by eye: the most present saturated hues, weighted by
- * saturation and brightness, a second one only when it covers a fair share. Keyed by the preset without "-up". */
+ * Hues measured in its moving thumbnail (`scripts/ui/preset-colours.py`), the most present first unless a preset
+ * beside it in the list has the same one: seven of eighteen were one orange, and the edge did not tell them apart
+ * (2026-12-22). Keyed by the preset without "-up". */
 export const PRESET_LIGHTS: Record<string, string[]> = {
-  "halloween-hill": ["#ff7726", "#4626ff"],
-  "halloween-hollow": ["#ff7826"],
-  "poland-autumn": ["#ffa026"],
-  "poland-hunt": ["#ffb326"],
-  "japan-sakura": ["#267cff", "#ff4326"],
-  "japan-koi": ["#6bff26", "#ff4c26"],
-  "japan-tokyo-rain": ["#ff26a8", "#26b4ff"],
-  "christmas-first-star": ["#265cff"],
+  "halloween-hill": ["#5c26ff", "#ff8126"],
+  "halloween-hollow": ["#ff7926"],
+  "poland-autumn": ["#ffd426"],
+  "poland-hunt": ["#beff26", "#ffc926"],
+  "japan-sakura": ["#ff2638", "#ff26a5"],
+  "japan-koi": ["#5cff26", "#ff5c26"],
+  "japan-tokyo-rain": ["#ff268b", "#26c9ff"],
+  "calm-aquarium": ["#26c9ff"],
+  "calm-fireplace": ["#ff6726"],
+  "calm-lava-lamp": ["#ff2681", "#ff4326"],
+  "calm-summer-night": ["#2681ff", "#ffed26"],
+  "christmas-first-star": ["#265cff", "#ffb026"],
   "christmas-tree": ["#ff8126"],
-  "christmas-gingerbread": ["#ff7926"],
-  "newyear-midnight": ["#ff8b26", "#265bff"],
+  "christmas-gingerbread": ["#ff6726", "#ffc926"],
+  "newyear-midnight": ["#265cff", "#ff8b26"],
   "winter-aurora": ["#26ffc9"],
   "winter-frost-pane": ["#2681ff"],
-  "matrix-rain": ["#26ff78"],
-  "neon-synthwave": ["#a726ff", "#ff7e26"],
-  "neon-circuit": ["#26ffe4", "#ff26e0"],
-  clockwork: ["#ff9d26", "#265eff"],
-  "space-nebula": ["#a126ff", "#ff7c26"],
-  "music-spectrum": ["#26ff9e"],
+  "matrix-rain": ["#26ff81"],
+  "neon-synthwave": ["#ff26d4", "#c926ff"],
+  "neon-circuit": ["#26beff", "#ff26a5"],
+  clockwork: ["#2664ff", "#ffa526"],
+  "space-nebula": ["#ff8126", "#26c9ff"],
+  "music-spectrum": ["#265cff", "#ff5c26"],
 };
+/** The scenes the tour's finale offers (owner's "1 a", 2026-12-21): three unlike each other, and in its
+ * season a seasonal one takes the first place (the aurora before the gingerbread village: its icons read best,
+ * and it is what people wear most in the reports). */
+export function finaleScenes(date = new Date()): string[] {
+  const all = ["space-nebula", "japan-koi-up", "clockwork"];
+  const seasonal = ["halloween-hill", "winter-aurora"].find((id) => !outOfSeason(id, date));
+  return seasonal ? [seasonal, ...all.slice(0, 2)] : all;
+}
+/** A preset as a profile's effects, the lights in its colours. */
+export function effectsOfPreset(id: string): DeckEffects {
+  return { theme: id, layers: (THEMES.find((x) => x.id === id)?.layers ?? []).map((l) => ({ ...l })), lights: presetLights(id) };
+}
 export const presetLights = (id: string | null | undefined) => (id ? PRESET_LIGHTS[id.replace(/-up$/, "")] : undefined);
 
 /** The screensaver a profile shows: its own or the shared one, and after how many minutes. */
 export function saverOf(profile: Profile | null | undefined, shared: Screens | null): { effect: string; afterMinutes: number; own: boolean } {
-  const all = { effect: shared?.saver ?? "", afterMinutes: shared?.saverAfterMinutes ?? 5 };
+  const now = (id: string) => SAVER_NOW[id] ?? id;
+  const all = { effect: now(shared?.saver ?? ""), afterMinutes: shared?.saverAfterMinutes ?? 5 };
   if (!profile?.saver) return { ...all, own: false };
-  return { effect: profile.saver.effect, afterMinutes: profile.saver.afterMinutes ?? all.afterMinutes, own: true };
+  return { effect: now(profile.saver.effect), afterMinutes: profile.saver.afterMinutes ?? all.afterMinutes, own: true };
 }
 
 /** The lights' settings, kept fresh for the Music chip under the deck. */
@@ -1211,22 +1306,6 @@ export interface TourStop {
   looks: number;
   controls: string[];
   tryControl: string | null;
-  /** "One control, many jobs": the gestures to try, in order (`keys.5:hold`). */
-  tasks?: string[];
-  /** "Your dial, many faces": the dial gallery's ids; `look` picks one. */
-  faces?: string[];
-}
-
-export interface TourView {
-  draft: string;
-  focus: TourFocus;
-  kit: "faders" | "dialKnobs" | "keys" | "none";
-  mac: boolean;
-  stops: TourStop[];
-  call: "discord" | "teams" | "zoom" | null;
-  music: string | null;
-  games: number;
-  rollers: boolean;
 }
 
 export interface TourSuggestion {
@@ -1237,6 +1316,33 @@ export interface TourSuggestion {
   music: string | null;
   kit: TourView["kit"];
   mac: boolean;
+}
+
+/** One thing to touch and decide about (`tour.rs` Step). */
+export interface TourStep {
+  id: "sound" | "mic" | "apps" | "look" | "rest";
+  /** What the words are about: `knobs`, `faders`, `dial` or `keys` for the sound, else nothing. */
+  on: string;
+  /** The part of the deck it decides about. */
+  stop: string;
+  control: string | null;
+  label: string;
+  others: string[];
+  /** The part's looks to give in its place. */
+  instead: number[];
+}
+
+export interface TourView {
+  steps: TourStep[];
+  draft: string;
+  focus: TourFocus;
+  kit: "faders" | "dialKnobs" | "keys" | "none";
+  mac: boolean;
+  stops: TourStop[];
+  call: "discord" | "teams" | "zoom" | null;
+  music: string | null;
+  games: number;
+  rollers: boolean;
 }
 
 /** A plugin in the open-source catalog (Settings > Plugins > Catalog). */
@@ -1292,6 +1398,8 @@ export interface PluginInfo {
   memoryMb: number | null;
   /** Stopped on the Plugins page. */
   held: boolean;
+  /** It brings a ready layout for 15 keys. */
+  layout?: boolean;
 }
 
 export interface PresetSummary {
@@ -1320,6 +1428,8 @@ export type ParamDef = {
   | { type: "number"; min: number; max: number; step: number }
   | { type: "profile" }
   | { type: "app" }
+  | { type: "apps" }
+  | { type: "cutout" }
   | { type: "page" }
   | { type: "steps" }
   | { type: "modes" }
@@ -1332,6 +1442,17 @@ export type ParamDef = {
   | { type: "petFit" }
   | { type: "named"; what: string }
 );
+
+/** A part of a window, in shares of its size (`cutout.rs`). */
+export interface CutOut {
+  exe: string;
+  path: string;
+  title: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
 /** An app or game installed on this PC (`installed_list`). */
 export interface InstalledItem {
@@ -1378,6 +1499,8 @@ export const pluginGroup = (actions: ActionDef[], pluginId: string) => actions.f
 export interface Catalog {
   actions: ActionDef[];
   specialKeys: string[];
+  /** The icon colour of a key with each action, by its group. */
+  colors?: Record<string, string>;
   /** Pictures of plugin groups in the library, by group name. */
   groupIcons?: Record<string, string>;
 }
@@ -1480,7 +1603,26 @@ export function newBinding(action: ActionDef): Binding {
   // a plugin's action (`<plugin>/<action>`) starts with no label, as in Stream Deck: it draws its
   // own picture, and a Stream Deck plugin gets the label as its title (owner's 1a, 2026-10-20)
   if (action.id.includes("/")) return { action: action.id, params, look: { icon: action.icon } };
-  return { action: action.id, params, look: { label: actionName(action).split(" ")[0], icon: action.icon } };
+  // the icon in its group's colour, as on the ready-made profiles: a grey key had to be read to be found
+  const colour = groupColours[action.id];
+  return { action: action.id, params, look: { label: startLabel(actionName(action)), icon: action.icon, ...(colour ? { bg: "#1b1a20", fg: "#e6e4ee", iconColor: colour } : {}) } };
+}
+
+/** Each action's icon colour by its group (`house.rs`), from the catalog. */
+let groupColours: Record<string, string> = {};
+export const groupColour = (action: string) => groupColours[action];
+
+/** A new key's label: the action's whole name where two lines hold it ("Open" stood for three actions), else its first words. */
+export function startLabel(name: string): string {
+  const words = name.replace(/\s*\(.*\)$/, "").split(" ");
+  let out = words[0];
+  for (const w of words.slice(1)) {
+    if (`${out} ${w}`.length > 20) break;
+    out += ` ${w}`;
+  }
+  // no word that only leads to the next one
+  for (let last = ""; last !== out; ) [last, out] = [out, out.replace(/ (\/|a|an|the|this|of|to|in|on|from|and|or|i|w|na|do|z|lub|tej|tego)$/i, "")];
+  return out;
 }
 
 export const inTauri = () => "__TAURI_INTERNALS__" in window;
@@ -1502,6 +1644,10 @@ export interface InsightsView {
   on: boolean;
   ask: boolean;
   sent: string | null;
+  /** The report says how long an action stands on the deck and which places of the window are opened. */
+  wider: boolean;
+  /** Who said yes to the shorter list is asked whether it may. */
+  askWider: boolean;
 }
 export interface CrashReport {
   at: string;
@@ -1540,6 +1686,8 @@ export const api = {
   livingGpu: () => invoke<boolean>("living_gpu"),
   /** The scenes this computer's card cannot run (a Windows PC without a Vulkan driver): `canRun`. */
   livingLeftOut: () => invoke<FxKind[]>("living_left_out"),
+  /** A place where scenes are picked is open: the engine makes ready the ones nobody wears. */
+  livingPicking: () => void invoke("living_picking").catch(() => {}),
   livingTrials: () => invoke<[string, string][]>("living_trials"),
   saverTry: (effect: string, layers?: FxLayer[]) => invoke("saver_try", { effect, layers: layers ?? null }),
   /** Try a look on the deck without saving it (the Deck look view); null goes back. */
@@ -1558,8 +1706,17 @@ export const api = {
   autoSeen: () => invoke("auto_seen"),
   crashReport: () => invoke<CrashReport | null>("crash_report"),
   crashSeen: () => invoke("crash_seen"),
+  /** The author's card (`engine/letter.rs`). */
+  letterDue: () => invoke<boolean>("letter_due"),
+  letterShown: () => invoke<void>("letter_shown"),
+  letterNever: () => invoke<void>("letter_never"),
+  letterSend: (kind: string, text: string, contact: string) => invoke<void>("letter_send", { kind, text, contact }),
   insights: () => invoke<InsightsView>("insights_get"),
-  insightsReport: () => invoke<unknown>("insights_report"),
+  insightsReport: (asked: boolean) => invoke<unknown>("insights_report", { asked }),
+  /** Whether the report of who said yes before 0.3.0 may say more. */
+  insightsWider: (yes: boolean) => invoke<InsightsView>("insights_wider", { yes }),
+  /** A place of the window was opened (counted only after a yes to it). */
+  insightsPlace: (place: string) => invoke<void>("insights_place", { place }),
   insightsSet: (on: boolean) => invoke<InsightsView>("insights_set", { on }),
   insightsCrash: (text: string) => invoke<void>("insights_crash", { text }),
   timerStop: (profile: string, control: string) => invoke("timer_stop", { profile, control }),
@@ -1592,7 +1749,11 @@ export const api = {
   exportKeysPack: (profile: string, page: string | null, path: string) => invoke<number>("keys_export_pack", { profile, page, path }),
   recentIconAdd: (icon: string) => invoke<string[]>("recent_icon_add", { icon }),
   setLookTemplates: (templates: { name: string; look: Look }[]) => invoke("look_templates_set", { templates }),
-  catalog: () => invoke<Catalog>("actions_list"),
+  catalog: () =>
+    invoke<Catalog>("actions_list").then((c) => {
+      groupColours = c.colors ?? {};
+      return c;
+    }),
   icons: () => invoke<IconDef[]>("icons_list"),
   preview: (screen: "key" | "dial", look: Look, t?: number) => invoke<string>("preview_svg", { screen, look, t: t ?? null }),
   exportProfile: (id: string, path: string) => invoke("profile_export", { id, path }),
@@ -1623,7 +1784,7 @@ export const api = {
   macroRecordStop: () => invoke<Step[]>("macro_record_stop"),
   onboardingDone: () => invoke("onboarding_done"),
   integrations: () =>
-    invoke<{ obsUrl: string; obsPasswordSet: boolean; haUrl: string; haTokenSet: boolean; streamlabsUrl: string; streamlabsTokenSet: boolean }>("integrations_get"),
+    invoke<{ obsUrl: string; obsPasswordSet: boolean; obsConnected: boolean; haUrl: string; haTokenSet: boolean; streamlabsUrl: string; streamlabsTokenSet: boolean }>("integrations_get"),
   midiPorts: () => invoke<string[]>("midi_ports"),
   audioDevices: () => invoke<[{ id: string; name: string; default: boolean }[], { id: string; name: string; default: boolean }[]]>("audio_devices"),
   plugins: () => invoke<PluginInfo[]>("plugins_list"),
@@ -1638,6 +1799,7 @@ export const api = {
   /** macOS: ask for Accessibility with the system's dialog. */
   accessibilityAsk: () => invoke<boolean>("accessibility_ask"),
   /** Install a Stream Deck plugin file; returns its id. */
+  sdLayoutMake: (plugin: string) => invoke<string>("sd_layout_make", { plugin }),
   sdInstall: (path: string) => invoke<string>("sd_install", { path }),
   /** The catalog of open-source Stream Deck / OpenAction plugins (downloaded on request). */
   sdCatalog: () => invoke<CatalogPlugin[]>("sd_catalog"),
@@ -1653,19 +1815,23 @@ export const api = {
   sdPeek: (path: string) => invoke<LocalPlugin>("sd_peek", { path }),
   /** Plugin files opened with HubDeck (a double click) since the window last asked. */
   sdOpened: () => invoke<string[]>("sd_opened"),
-  /** The tour: what HubDeck suggests the deck is mostly for, from what it sees. */
+  /** What is on this computer, for the assistant's examples. */
   tourSuggest: (language: string) => invoke<TourSuggestion>("tour_suggest", { language }),
   tourDone: () => invoke<boolean>("tour_done"),
   /** Make the deck for this focus and show it on the deck (a draft). */
-  tourStart: (focus: TourFocus, language: string) => invoke<TourView>("tour_start", { focus, language }),
+  tourStart: (language: string) => invoke<TourView>("tour_start", { language }),
+  /** The step about programs (`ask`, `show`, `off`), or the microphone back as it was (`mic`). */
+  tourStage: (stage: string) => invoke("tour_stage", { stage }),
   /** Keep or leave out a part, or pick its look; the deck follows. */
+  /** The finale's living deck: a preset's layers on the tour's deck, null = plain keys. */
+  tourScene: (effects: DeckEffects | null) => invoke<TourView>("tour_scene", { effects }),
   tourSet: (stop: string, keep: boolean | null, look: number | null) => invoke<TourView>("tour_set", { stop, keep, look }),
   tourSound: (on: boolean) => invoke("tour_sound", { on }),
-  tourSaver: (effect: string) => invoke("tour_saver", { effect }),
   /** Point at a control on the hardware (`keys.5`, `knobs.2`, `dial`); null stops it. */
   tourHighlight: (control: string | null) => invoke("tour_highlight", { control }),
   /** Keep the deck (and make it home) or throw it away; returns the profile id when kept. */
-  tourFinish: (keep: boolean, home: boolean) => invoke<string | null>("tour_finish", { keep, home }),
+  /** `apps`: the ready profiles of programs come up with their programs from now on. */
+  tourFinish: (keep: boolean, home: boolean, apps = false) => invoke<string | null>("tour_finish", { keep, home, apps }),
   tourExit: () => invoke("tour_exit"),
   /** A Stream Deck action's settings page for a control, or null. */
   sdInspector: (control: string, action: string, settings: unknown) => invoke<string | null>("sd_inspector", { control, action, settings }),
@@ -1694,8 +1860,22 @@ export const api = {
   assistantSketchApp: (exe: string, name: string, language: string) => invoke<string>("assistant_sketch_app", { exe, name, language }),
   tasteSet: (notes: string[]) => invoke<Taste>("taste_set", { notes }),
   tasteForget: () => invoke<Taste>("taste_forget"),
+  /** Put a change of `target` (null: a new profile) on the deck, on trial; the first way shows. */
+  changeTry: (target: string | null, ways: { name: string; profile: Profile }[]) => invoke<ChangeShown>("change_try", { target, ways }),
+  changeOther: () => invoke<ChangeShown>("change_other"),
+  changeEnd: (keep: boolean) => edited(invoke("change_end", { keep })),
+  changes: () => invoke<ChangeLine[]>("changes"),
+  /** What worked by itself for the first time (`tips.rs`), to be asked about once; null: nothing to ask now. */
+  tipGet: () => invoke<string | null>("tip_get"),
+  tipAnswer: (id: string, keep: boolean) => edited(invoke("tip_answer", { id, keep })),
+  changeBack: (id: string) => edited(invoke("change_back", { id })),
   tryProfile: (id: string | null) => invoke("profile_try", { id }),
   /** Icons of linked programs also when they were not in front lately (game folders, covers). */
+  /** A few icons in each material, as pictures, for the choice in Deck look. */
+  /** Icons as the deck draws them, by name; none when they are plain lines there. */
+  iconPictures: (names: string[]) => invoke<[string, string][]>("icon_pictures", { names }),
+  dialStyles: () => invoke<[DialStyle, string][]>("dial_styles"),
+  iconMaterials: () => invoke<[IconMaterial, string[]][]>("icon_materials"),
   appIcons: (exes: string[]) => invoke<Record<string, string | null>>("app_icons", { exes }),
   /** Drafts from the assistant's sketches: (title, draft id) of each made. */
   sketchesMake: (ideas: Idea[]) => invoke<[string, string][]>("sketches_make", { ideas }),
@@ -1708,12 +1888,18 @@ export const api = {
   profileSwitchIn: (id: string, on: boolean) => invoke("profile_switch_in", { id, on }),
   settleDraft: (id: string, keep: boolean) => invoke<{ id: string; replaced: string | null } | null>("draft_settle", { id, keep }),
   /** A web or mail link in the system's browser or mail app (a test copy only logs it). */
+  clipsForget: () => invoke("clips_forget"),
+  nextForget: () => invoke("next_forget"),
+  /** The user draws a box on the screen; null when they changed their mind. */
+  cutPick: () => invoke<CutOut | null>("cut_pick"),
   openLink: (url: string) => invoke("open_link", { url }),
   games: () => invoke<GameSummary[]>("games_list"),
   backups: () => invoke<{ id: string; when: string; reason: string; profiles: number }[]>("backups_list"),
   backupNow: () => invoke<string>("backup_now"),
   profilesDir: () => invoke<[string, boolean]>("profiles_dir_get"),
   setProfilesDir: (dir: string | null) => invoke("profiles_dir_set", { dir }),
+  motion: () => invoke<Motion>("motion_get"),
+  setMotion: (motion: Motion) => invoke("motion_set", { motion }),
   screens: () => invoke<Screens>("screens_get"),
   /** The official MasterHUB app runs now: two apps cannot drive the deck at once. */
   officialRunning: () => invoke<boolean>("official_running"),
@@ -1767,11 +1953,9 @@ export function useEngine(): EngineView {
 
   useEffect(() => {
     if (!inTauri()) return;
-    api.state().then(setState);
     api.catalog().then(setCatalog);
     api.icons().then(setIcons);
     const unlisten = [
-      listen<EngineState>("engine://state", (e) => setState(e.payload)),
       // a plugin was installed: its actions join the library
       listen("engine://catalog", () => api.catalog().then(setCatalog)),
       listen<{ control: string; message: string }>("engine://error", (e) => {
@@ -1780,7 +1964,8 @@ export function useEngine(): EngineView {
         errorTimer.current = window.setTimeout(() => setError(null), 6000);
       }),
     ];
-    return () => unlisten.forEach((p) => p.then((u) => u()));
+    const state = follow<EngineState>((on) => listen<EngineState>("engine://state", (e) => on(e.payload)), api.state, setState);
+    return () => (state(), unlisten.forEach((p) => p.then((u) => u())));
   }, []);
 
   const reloadProfile = useCallback(() => {
@@ -1844,11 +2029,7 @@ export function useLeds(): LedsShown | null {
   }, [hub]);
   useEffect(() => {
     if (!inTauri()) return;
-    api.leds().then(setLeds).catch(() => {});
-    const un = listen<LedsShown>("engine://leds", (e) => setLeds(e.payload));
-    return () => {
-      un.then((u) => u());
-    };
+    return follow<LedsShown>((on) => listen<LedsShown>("engine://leds", (e) => on(e.payload)), api.leds, setLeds);
   }, []);
   return leds;
 }
@@ -1860,11 +2041,7 @@ export function useLiveLooks(): LiveLooks {
   const [looks, setLooks] = useState<LiveLooks>({ profile: "", looks: {} });
   useEffect(() => {
     if (!inTauri()) return;
-    invoke<LiveLooks | null>("live_looks").then((v) => v?.looks && setLooks(v)).catch(() => {});
-    const un = listen<LiveLooks>("engine://looks", (e) => e.payload?.looks && setLooks(e.payload));
-    return () => {
-      un.then((u) => u());
-    };
+    return follow<LiveLooks | null>((on) => listen<LiveLooks>("engine://looks", (e) => on(e.payload)), () => invoke("live_looks"), (v) => v?.looks && setLooks(v));
   }, []);
   return looks;
 }
@@ -1905,6 +2082,12 @@ const EDIT_SHOWS_MS = 3000;
 function edited<T>(p: Promise<T>): Promise<T> {
   editedUntil = Date.now() + EDIT_SHOWS_MS;
   return p;
+}
+
+/** Something stands over the whole window (What's new): the drawing of the deck behind it waits. */
+let covered = false;
+export function coverDeck(on: boolean) {
+  covered = on;
 }
 
 /** A live JPEG from the engine as an object URL, the previous one released. As data URIs each
@@ -1956,11 +2139,11 @@ function useLiveJpeg<F extends { jpeg: string }>(which: "keys" | "dial"): { fram
     };
     const offer = (f: F) => {
       if (!alive) return;
-      if (userBusy()) pending = f;
+      if (covered || userBusy()) pending = f;
       else show(f);
     };
     const timer = window.setInterval(() => {
-      if (pending && !userBusy()) {
+      if (pending && !covered && !userBusy()) {
         const f = pending;
         pending = null;
         show(f);
@@ -1988,11 +2171,8 @@ export function useSaverShown(): { effect: string; color: string; preview?: bool
   const [shown, setShown] = useState<{ effect: string; color: string; preview?: boolean } | null>(null);
   useEffect(() => {
     if (!inTauri()) return;
-    invoke<{ effect: string; color: string; preview?: boolean } | null>("saver_shown").then(setShown).catch(() => {});
-    const un = listen<{ effect: string; color: string; preview?: boolean } | null>("engine://saver", (e) => setShown(e.payload));
-    return () => {
-      un.then((u) => u());
-    };
+    type Saver = { effect: string; color: string; preview?: boolean } | null;
+    return follow<Saver>((on) => listen<Saver>("engine://saver", (e) => on(e.payload)), () => invoke("saver_shown"), setShown);
   }, []);
   return shown;
 }
@@ -2072,4 +2252,8 @@ export const svgDataUrl = (svg: string) => `data:image/svg+xml;utf8,${encodeURIC
 
 /** A deck drawing for the window: the deck's own font is the only one the renderer has, the window
  * may not have it at all, and without a fallback the browser drew its serif (2026-10-14). */
-export const inWindow = (svg: string) => svg.replace(/font-family="IBM Plex Sans"/g, 'font-family="IBM Plex Sans, system-ui, Segoe UI, Helvetica Neue, Arial, sans-serif"');
+export const inWindow = (svg: string) => svg.replace(/font-family="Outfit"/g, 'font-family="Outfit, IBM Plex Sans, system-ui, Segoe UI, Helvetica Neue, Arial, sans-serif"');
+
+/** Actions not offered yet (`WAITING` in actions.rs): a key that has one goes on working and can be edited. */
+const ACTIONS_WAITING = new Set(["core.crank"]);
+export const offeredActions = (catalog: { actions: ActionDef[] } | null | undefined): ActionDef[] => (catalog?.actions ?? []).filter((a) => !ACTIONS_WAITING.has(a.id));

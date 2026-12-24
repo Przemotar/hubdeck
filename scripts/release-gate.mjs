@@ -53,6 +53,9 @@ const LIMITS = {
   growthMbPerMin: 3, // steady growth after the first minute
   peakMb: 500,
   cpuAvgPct: 15, // % of one core, with the animated profile on screen
+  // on a Mac a program without a window runs on the slow cores, where the same work is twice the percent (2026-12-24:
+  // 28 and 53 % for one scene): there the energy decides, 200 mW with a scene on keys and dial that day
+  macEnergyMw: 400,
   installerMb: 60,
   installedMb: 200,
   callsPerHour: Number(opt("calls-per-hour", "720")),
@@ -322,6 +325,13 @@ async function soak() {
     await call("POST", `profiles/${draft}/try`);
     tried = `Release gate soak (${list.length} animations, Mochi)`;
   }
+  // beside the samples: the energy over the same time (scripts/mac-threads.py)
+  const energy = mac && new Promise((done) => {
+    let said = "";
+    const p = spawn(path.join(root, ".venv/bin/python"), ["-I", path.join(root, "scripts/mac-threads.py"), String(minutes * 60 - 5)]);
+    p.stdout.on("data", (d) => (said += d));
+    p.on("error", () => done("")).on("close", () => done(said));
+  });
   console.log(`soak: ${minutes} min, a sample every ${every} s, ${tried ? `${tried} shown` : "the active profile"}`);
   const rows = [];
   try {
@@ -369,14 +379,17 @@ async function soak() {
     console.log(`no log at ${logFile}`);
   }
   report("soak memory", slope <= LIMITS.growthMbPerMin && peak <= LIMITS.peakMb, `${rows[0].mb.toFixed(1)} -> ${rows.at(-1).mb.toFixed(1)} MB, growth ${slope.toFixed(2)} MB/min after the first minute (limit ${LIMITS.growthMbPerMin}), peak ${peak.toFixed(1)} MB (limit ${LIMITS.peakMb})`);
-  report("soak CPU", cpuAvg <= LIMITS.cpuAvgPct, `average ${cpuAvg.toFixed(1)} %, peak ${cpuPeak.toFixed(1)} % of one core (limit ${LIMITS.cpuAvgPct} average); ${csv}`);
+  if (mac) {
+    const mw = Number(/(\d+) mW/.exec(await energy)?.[1] ?? NaN);
+    report("soak energy", mw <= LIMITS.macEnergyMw, `${mw} mW (limit ${LIMITS.macEnergyMw}); ${cpuAvg.toFixed(1)} % of one core on average, on whichever cores macOS gave; ${csv}`);
+  } else report("soak CPU", cpuAvg <= LIMITS.cpuAvgPct, `average ${cpuAvg.toFixed(1)} %, peak ${cpuPeak.toFixed(1)} % of one core (limit ${LIMITS.cpuAvgPct} average); ${csv}`);
   // the app, its guard and its NVIDIA reader are HubDeck, not the rest of the PC
   const ours = new Set([...machineAfter].filter(([, a]) => /^hubdeck$/i.test(a.name)).map(([id]) => id));
   const rest = others(machineBefore, machineAfter, machineSeconds, ours);
   console.log(`  the rest of the PC meanwhile: ${rest.pct.toFixed(0)} % of one core (${os.cpus().length} logical cores); busiest: ${rest.busiest.join(", ") || "none"}`);
   // one soak swings with the PC's own load (2026-11-01: the same build 14.3-22.8 %): over the limit,
   // compare with the last release in turns before blaming the code
-  if (cpuAvg > LIMITS.cpuAvgPct) console.log("  over the limit: compare with the last release on this PC: powershell -File scripts/gate-ab.ps1 -Baseline <last> -Candidate <this>");
+  if (!mac && cpuAvg > LIMITS.cpuAvgPct) console.log("  over the limit: compare with the last release on this PC: powershell -File scripts/gate-ab.ps1 -Baseline <last> -Candidate <this>");
 }
 
 // --- 4. restarts ---------------------------------------------------------------------------
@@ -454,6 +467,22 @@ async function collectGarbage(cdpPort) {
   }
 }
 
+// "What's new" greets a copy once, over the deck, with its films: the drawing waits behind it, so nothing would be measured
+// (2026-12-23: 13 MB a minute, with it open and the files of the page changed meanwhile)
+async function closeGreeting(cdpPort) {
+  try {
+    const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`, { signal: AbortSignal.timeout(3000) })).json();
+    const ws = new WebSocket(pages.find((p) => p.type === "page" && /localhost:1460|tauri\.localhost/.test(p.url)).webSocketDebuggerUrl);
+    await new Promise((ok, bad) => ((ws.onopen = ok), (ws.onerror = bad)));
+    const answer = new Promise((ok) => (ws.onmessage = ok));
+    ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "document.querySelector('.wn-x')?.click()" } }));
+    await answer;
+    ws.close();
+  } catch (e) {
+    console.log(`  the greeting was not closed: ${e.message}`);
+  }
+}
+
 async function windowStage() {
   if (!win) return report("window", true, "skipped: the test copy runs on Windows only");
   const seconds = Number(opt("window-seconds", "600"));
@@ -498,6 +527,7 @@ async function windowStage() {
     const made = await call("POST", "profiles", { name: "Release gate window", controls });
     await call("POST", `profiles/${made.profile.id}/activate`);
     await sleep(5000); // the page settles
+    await closeGreeting(9450);
     const logFile = path.join(dir, "logs", "hubdeck.log");
     const from = fs.readFileSync(logFile, "utf8").split(/\r?\n/).length;
     const memStart = webviewMb(appPid);

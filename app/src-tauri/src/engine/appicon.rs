@@ -74,15 +74,18 @@ mod platform {
             };
             let mut bgra = vec![0u8; (w * h * 4) as usize];
             let lines = GetDIBits(dc, info.hbmColor, 0, h as u32, Some(bgra.as_mut_ptr() as *mut _), &mut bmi, DIB_RGB_COLORS);
+            // an old icon has no alpha channel: what is not the icon is white in its mask (7-Zip had black corners, 2026-12-23)
+            let mut mask = vec![0u8; bgra.len()];
+            let masked = GetDIBits(dc, info.hbmMask, 0, h as u32, Some(mask.as_mut_ptr() as *mut _), &mut bmi, DIB_RGB_COLORS) == h;
             let _ = DeleteDC(dc);
             let _ = DeleteObject(HGDIOBJ(info.hbmColor.0));
             let _ = DeleteObject(HGDIOBJ(info.hbmMask.0));
             if lines == 0 {
                 return Err("could not read the icon".into());
             }
-            // old icons have no alpha channel: treat them as opaque
             let has_alpha = bgra.chunks(4).any(|p| p[3] != 0);
-            let pixels: Vec<u8> = bgra.chunks(4).flat_map(|p| [p[2], p[1], p[0], if has_alpha { p[3] } else { 255 }]).collect();
+            let seen = |m: &[u8]| if masked && m[0] != 0 { 0 } else { 255 };
+            let pixels: Vec<u8> = bgra.chunks(4).zip(mask.chunks(4)).flat_map(|(p, m)| [p[2], p[1], p[0], if has_alpha { p[3] } else { seen(m) }]).collect();
             image::RgbaImage::from_raw(w as u32, h as u32, pixels).ok_or_else(|| "bad icon size".into())
         }
     }

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/mh-protocol", "crates/mh-device", "app/src-tauri"]
 
 [workspace.package]
-version = "0.2.9"
+version = "1.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.90"
@@ -23,6 +23,10 @@ serde_json = "1"
 
 # Dependencies (resvg, image, tiny-skia...) are optimised even in dev builds: drawing a key panel
 # drops from ~100 ms to a few ms, and our own crates still compile fast.
+# a panic still names its line; whole debug data was most of 0.5 to 3 GB for every copy of the program (2026-12-22)
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 3
 

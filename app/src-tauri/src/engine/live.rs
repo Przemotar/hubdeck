@@ -235,22 +235,14 @@ pub struct Face {
 /// The face of a live control from its latest reading (`raw`: the JSON the worker sent).
 pub fn face(params: &Value, look: &Look, raw: Option<&str>) -> Face {
     let caption = look.label.clone().filter(|l| !l.trim().is_empty());
-    // a field the user still has to fill in (a preset's place, calendar or address)
-    if source(params, &HA_BASE.lock().unwrap_or_else(|e| e.into_inner())).is_none() {
-        let what = match param_str(params, "source") {
-            "weather" => "Weather",
-            "calendar" => "Calendar",
-            "ha" => "Sensor",
-            "command" => "Command",
-            _ => "Address",
-        };
-        return Face { main: "Set up".into(), second: caption.or(Some(what.into())), bg: None, ring: None };
+    if let Some((_, what)) = unset(params) {
+        return Face { main: super::localize::say("Set up").into(), second: caption.or(Some(super::localize::say(what).into())), bg: None, ring: None };
     }
     let Some(r) = raw.and_then(|s| serde_json::from_str::<Reading>(s).ok()) else {
         return Face { main: "…".into(), second: caption, bg: None, ring: None };
     };
     if r.locked {
-        return Face { main: "Allow?".into(), second: Some("press".into()), bg: Some(WARN_BG.into()), ring: None };
+        return Face { main: super::localize::say("Allow?").into(), second: Some(super::localize::say("press").into()), bg: Some(WARN_BG.into()), ring: None };
     }
     if !r.error.is_empty() {
         log::debug!("live value: {}", r.error);
@@ -268,7 +260,21 @@ pub fn face(params: &Value, look: &Look, raw: Option<&str>) -> Face {
 }
 
 /// A key's look for a live value: big value, small caption, the threshold color.
+/// A field the user still has to fill in (a preset's place, calendar or address): its icon and what is missing.
+pub fn unset(params: &Value) -> Option<(&'static str, &'static str)> {
+    source(params, &HA_BASE.lock().unwrap_or_else(|e| e.into_inner())).is_none().then(|| match param_str(params, "source") {
+        "weather" => ("cloud-sun", "Weather"),
+        "calendar" => ("calendar", "Calendar"),
+        "ha" => ("thermometer", "Sensor"),
+        "command" => ("terminal", "Command"),
+        _ => ("globe", "Address"),
+    })
+}
+
 pub fn key_look(params: &Value, look: Look, raw: Option<&str>) -> Look {
+    if let Some((icon, what)) = unset(params) {
+        return super::render::unset_key(look, icon, super::localize::say(what));
+    }
     let f = face(params, &look, raw);
     let label = match f.second {
         Some(s) => format!("{}\n{s}", f.main),
@@ -465,7 +471,7 @@ fn fetch(agent: &ureq::Agent, kind: &Kind) -> Reading {
         }
         Kind::Ha { entity, base } => {
             let Some(token) = super::secrets::get("homeassistant").filter(|_| !base.is_empty()) else {
-                return Reading::error("set up Home Assistant in Settings > Connections");
+                return Reading::error("set up Home Assistant under Services, plugins");
             };
             match agent.get(format!("{base}/api/states/{entity}")).header("Authorization", format!("Bearer {token}")).call() {
                 Ok(mut res) if res.status().is_success() => match res.body_mut().read_json::<Value>() {

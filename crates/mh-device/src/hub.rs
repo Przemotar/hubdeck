@@ -215,7 +215,13 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
     #[cfg(target_os = "macos")]
     let shared_open = std::env::var_os("MH_HID_SHARED").is_some();
     let scan = Instant::now();
-    if let Err(e) = api.reset_devices().and_then(|_| api.add_devices(VENDOR_ID, 0)) {
+    #[cfg(windows)]
+    let listed = crate::listed::modules();
+    #[cfg(not(windows))]
+    let listed: Option<Vec<(ModuleKind, CString)>> = None;
+    if listed.is_none()
+        && let Err(e) = api.reset_devices().and_then(|_| api.add_devices(VENDOR_ID, 0))
+    {
         warn!("enumerate: {e}");
         return;
     }
@@ -224,13 +230,16 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
     }
     // Keyed by OS path: the USB serial string of a wedged keys/dial module is garbage and
     // changes between scans, so it cannot tell "already open" apart from "new".
-    let found: Vec<_> = api
-        .device_list()
-        .filter_map(|d| {
-            let kind = ModuleKind::from_product_id(d.product_id())?;
-            Some((kind, d.serial_number().unwrap_or_default().to_string(), d.path().to_owned()))
-        })
-        .collect();
+    let found: Vec<(ModuleKind, Option<String>, CString)> = match listed {
+        Some(list) => list.into_iter().map(|(kind, path)| (kind, None, path)).collect(),
+        None => api
+            .device_list()
+            .filter_map(|d| {
+                let kind = ModuleKind::from_product_id(d.product_id())?;
+                Some((kind, Some(d.serial_number().unwrap_or_default().to_string()), d.path().to_owned()))
+            })
+            .collect(),
+    };
     for (kind, descriptor_serial, path) in found {
         // the hub is closing: what is not open yet stays closed
         if shared.stop.load(Ordering::SeqCst) {
@@ -259,6 +268,8 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
         }
         let mut module = match opened {
             Ok(device) => {
+                // asked of a module that is only starting: nothing is sent to it yet
+                let descriptor_serial = descriptor_serial.unwrap_or_else(|| device.get_serial_number_string().ok().flatten().unwrap_or_default());
                 let mut m = Module::new(kind, descriptor_serial, device);
                 // Windows: a second handle for output reports, so pictures and LED colors never
                 // wait for the reader (`Module::writer`)

@@ -91,7 +91,9 @@ pub fn issues(p: &Profile, env: &Env) -> Vec<Issue> {
         };
         let bare_name = !opens.is_empty() && !is_path(&opens) && !opens.contains(':');
         match b.action.as_str() {
-            "core.launch" if is_path(&param("target")) && !(env.file_exists)(&param("target")) => flag(format!("Not found on this PC: {}", param("target"))),
+            "core.launch" if is_path(&param("target")) && !(env.file_exists)(&param("target")) && super::apps::moved(&param("target")).is_none() => {
+                flag(format!("Not found on this PC: {}", param("target")))
+            }
             "core.launch" | "core.game" if bare_name && !(env.name_opens)(&opens) => flag(format!("Not found on this PC: {opens}")),
             "core.run" if is_path(&param("command")) && !(env.file_exists)(&param("command")) => flag(format!("Program or script not found: {}", param("command"))),
             "core.sound" if !param("file").is_empty() && !(env.file_exists)(&param("file")) => flag(format!("Sound file not found: {}", param("file"))),
