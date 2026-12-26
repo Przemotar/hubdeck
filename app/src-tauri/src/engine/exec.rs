@@ -769,6 +769,10 @@ impl Executor {
             ("core.page", InputEvent::Press(true)) => out.page = Some(param_str(p, "page").to_string()),
             ("core.nextPage", InputEvent::Press(true)) => out.page = Some(NEXT_PAGE.to_string()),
             ("core.previousPage", InputEvent::Press(true)) => out.page = Some(PREVIOUS_PAGE.to_string()),
+            // turning steps one way or the other, as on `core.profile`: clockwise is the action's
+            // own way (next forward, previous back), counter-clockwise the other way
+            ("core.nextPage", InputEvent::Turn(d)) => out.page = Some(if d > 0 { NEXT_PAGE } else { PREVIOUS_PAGE }.to_string()),
+            ("core.previousPage", InputEvent::Turn(d)) => out.page = Some(if d > 0 { PREVIOUS_PAGE } else { NEXT_PAGE }.to_string()),
 
             // an input this action does not use (e.g. turning a knob bound to "Open app")
             _ => {}
@@ -1160,6 +1164,19 @@ mod tests {
         let mut x = Executor::default();
         assert_eq!(x.run(&binding("core.profile", json!({"which": "previous"})), InputEvent::Press(true)).unwrap().profile_step, Some(-1));
         assert_eq!(x.run(&binding("core.profile", json!({"which": "named"})), InputEvent::Turn(-3)).unwrap().profile_step, Some(-1));
+    }
+
+    #[test]
+    fn turning_next_and_previous_page_steps_both_ways() {
+        let mut x = Executor::default();
+        // a multi-detent spin is still one step, as on `core.profile`
+        assert_eq!(x.run(&binding("core.nextPage", json!({})), InputEvent::Turn(3)).unwrap().page.as_deref(), Some(NEXT_PAGE));
+        assert_eq!(x.run(&binding("core.nextPage", json!({})), InputEvent::Turn(-1)).unwrap().page.as_deref(), Some(PREVIOUS_PAGE));
+        assert_eq!(x.run(&binding("core.previousPage", json!({})), InputEvent::Turn(1)).unwrap().page.as_deref(), Some(PREVIOUS_PAGE));
+        assert_eq!(x.run(&binding("core.previousPage", json!({})), InputEvent::Turn(-2)).unwrap().page.as_deref(), Some(NEXT_PAGE));
+        // a press still goes the action's own way
+        assert_eq!(x.run(&binding("core.nextPage", json!({})), InputEvent::Press(true)).unwrap().page.as_deref(), Some(NEXT_PAGE));
+        assert_eq!(x.run(&binding("core.previousPage", json!({})), InputEvent::Press(true)).unwrap().page.as_deref(), Some(PREVIOUS_PAGE));
     }
 
     #[test]

@@ -28,12 +28,12 @@ export const groupHue = (group: string) => GROUP_HUES[group] ?? Object.entries(G
 /** What most people give each kind of control first (only the ones that exist and fit are shown). */
 const FIRST_PICKS: Record<ModuleKind | "press", string[]> = {
   keys: ["core.launch", "core.hotkey", "core.mic", "core.media", "core.page", "core.clock"],
-  dial: ["core.volume", "core.nowPlaying", "core.media", "core.clock", "core.brightness", "core.scroll"],
-  knobs: ["core.volume", "core.brightness", "core.scroll", "core.media", "core.mic", "core.lighting"],
+  dial: ["core.volume", "core.nowPlaying", "core.media", "core.clock", "core.brightness", "core.scroll", "core.nextPage", "core.previousPage"],
+  knobs: ["core.volume", "core.brightness", "core.scroll", "core.media", "core.mic", "core.lighting", "core.nextPage", "core.previousPage"],
   faders: ["core.volume", "core.brightness", "core.deckBrightness", "core.lighting", "obs.volume", "midi.cc"],
-  rollers: ["core.volume", "core.scroll", "core.media", "core.brightness", "core.seek", "core.lighting"],
+  rollers: ["core.volume", "core.scroll", "core.media", "core.brightness", "core.seek", "core.lighting", "core.nextPage", "core.previousPage"],
   base: [],
-  press: ["core.launch", "core.hotkey", "core.mic", "core.media", "core.page", "core.profile"],
+  press: ["core.launch", "core.hotkey", "core.mic", "core.media", "core.page", "core.profile", "core.nextPage", "core.previousPage"],
 };
 
 /**

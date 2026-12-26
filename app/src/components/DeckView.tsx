@@ -320,7 +320,7 @@ function caption(b: Binding | undefined): string | undefined {
   const p = (b.params ?? {}) as Record<string, unknown>;
   const app = typeof p.app === "string" && p.app ? p.app.replace(/\.(exe|app)$/i, "") : "";
   if (b.action === "core.volume") return app ? app.charAt(0).toUpperCase() + app.slice(1) : t(`caption.volume.${p.target === "mic" || p.target === "others" || p.target === "front" ? p.target : "system"}` as Key);
-  const words: Record<string, Key> = { "core.scroll": "caption.scroll", "core.seek": "caption.seek", "core.media": "caption.media", "core.brightness": "caption.brightness", "core.deckBrightness": "caption.brightness", "core.profile": "caption.profiles", "core.page": "caption.pages", "core.hotkey": "caption.keys" };
+  const words: Record<string, Key> = { "core.scroll": "caption.scroll", "core.seek": "caption.seek", "core.media": "caption.media", "core.brightness": "caption.brightness", "core.deckBrightness": "caption.brightness", "core.profile": "caption.profiles", "core.page": "caption.pages", "core.nextPage": "caption.pages", "core.previousPage": "caption.pages", "core.hotkey": "caption.keys" };
   return words[b.action] ? t(words[b.action]) : undefined;
 }
 
