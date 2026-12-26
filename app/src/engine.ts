@@ -1529,15 +1529,20 @@ export type Gesture = "tap" | "hold" | "double";
  * prefix (`p1a2b3c4d/keys.4`); a hold or double press gets a suffix (`keys.4:hold`). Mirrors
  * `profile::control_id` and `Gesture::suffix` in the engine.
  */
-/** Whether a key on the deck opens `page`: a Go to page key for it anywhere, Next page on the page
- * before it or Previous page on the one after (owner's pick 1a, 2026-10-16: the window says so
- * when nothing does). The main page always counts as reachable: the deck starts on it. */
+/** Whether something on the deck opens `page`: a Go to page binding for it anywhere, Next page on
+ * the page before it or Previous page on the one after, or a dial, knob or roller bound to
+ * Next/Previous page — those belong to no page, so stepping with one reaches every page
+ * (owner's pick 1a, 2026-10-16: the window says so when nothing does). The main page always
+ * counts as reachable: the deck starts on it. */
 export function pageReachable(profile: { pages?: { id: string }[]; controls: Record<string, { action: string; params?: Record<string, unknown> }> }, page: string | null): boolean {
   if (page === null) return true;
   const order = [null, ...(profile.pages ?? []).map((p) => p.id)];
   const at = order.indexOf(page);
   if (at < 0) return true;
-  const onPage = (p: string | null, action: string) => Array.from({ length: 15 }, (_, i) => profile.controls[controlId("keys", i, p)]).some((b) => b?.action === action);
+  const onPage = (p: string | null, action: string) => Array.from({ length: 15 }, (_, i) => (["tap", "hold", "double"] as const).map((g) => profile.controls[controlId("keys", i, p, g)])).flat().some((b) => b?.action === action);
+  // a dial, knob or roller is the same on every page (`profile::control_id`): one Next or Previous
+  // binding steps through all of them, whichever page is shown
+  if (Object.entries(profile.controls).some(([id, b]) => /^(?:dial|knobs|rollers)(?:[.:]|$)/.test(id) && (b.action === "core.nextPage" || b.action === "core.previousPage"))) return true;
   if (Object.values(profile.controls).some((b) => b.action === "core.page" && b.params?.page === page)) return true;
   return onPage(order[at - 1], "core.nextPage") || (at + 1 < order.length && onPage(order[at + 1], "core.previousPage"));
 }
