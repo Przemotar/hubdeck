@@ -1286,6 +1286,32 @@ pub fn page_rename(engine: State<'_, Engine>, profile: String, page: String, nam
     Ok(())
 }
 
+/// The pages with `page` moved to index `to`, the rest keeping their order; none when the page
+/// is not there or `to` is past the end. Only the order changes: the keys stay under the
+/// page's own id in `controls`.
+fn moved_pages(pages: &[Page], page: &str, to: usize) -> Option<Vec<Page>> {
+    let from = pages.iter().position(|x| x.id == page)?;
+    if to >= pages.len() {
+        return None;
+    }
+    let mut moved = pages.to_vec();
+    let page = moved.remove(from);
+    moved.insert(to, page);
+    Some(moved)
+}
+
+#[tauri::command]
+pub fn page_reorder(engine: State<'_, Engine>, profile: String, page: String, to: usize) -> Res<()> {
+    {
+        let mut s = engine.lock();
+        let mut p = s.store.profiles.get(&profile).cloned().ok_or_else(|| format!("no profile {profile}"))?;
+        p.pages = moved_pages(&p.pages, &page, to).ok_or_else(|| format!("no page {page}"))?;
+        s.store.save_profile(p).map_err(io)?;
+    }
+    engine.changed();
+    Ok(())
+}
+
 /// Remove a page and its keys; keys elsewhere that went to it now do nothing.
 #[tauri::command]
 pub fn page_delete(engine: State<'_, Engine>, profile: String, page: String) -> Res<()> {
@@ -1617,5 +1643,17 @@ mod tests {
             controls.insert(format!("p2/keys.{i}"), b("core.hotkey"));
         }
         assert_eq!(way_on(&controls, Some("p2")), None);
+    }
+
+    #[test]
+    fn a_page_moves_and_keeps_everything_else_in_order() {
+        let mk = |id: &str| Page { id: id.into(), name: id.into() };
+        let pages = [mk("a"), mk("b"), mk("c")];
+        let ids = |v: Vec<Page>| v.into_iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(ids(moved_pages(&pages, "a", 2).unwrap()), ["b".to_string(), "c".to_string(), "a".to_string()]);
+        assert_eq!(ids(moved_pages(&pages, "c", 0).unwrap()), ["c".to_string(), "a".to_string(), "b".to_string()]);
+        assert_eq!(ids(moved_pages(&pages, "b", 1).unwrap()), ["a".to_string(), "b".to_string(), "c".to_string()]);
+        assert!(moved_pages(&pages, "nope", 0).is_none());
+        assert!(moved_pages(&pages, "a", 3).is_none());
     }
 }

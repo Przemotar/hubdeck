@@ -1927,6 +1927,8 @@ export const api = {
   createPage: (profile: string, name: string, from: { profile: string; page: string | null } | null = null) => invoke<Page>("page_create", { profile, name, from }),
   renamePage: (profile: string, page: string, name: string) => invoke("page_rename", { profile, page, name }),
   deletePage: (profile: string, page: string) => invoke("page_delete", { profile, page }),
+  /** Move a page to index `to` among the profile's extra pages (the main page stays first); its keys stay put. */
+  reorderPages: (profile: string, page: string, to: number) => invoke("page_reorder", { profile, page, to }),
   addWayToPage: (profile: string, page: string) => invoke("page_add_way", { profile, page }),
   pauseDeck: (paused: boolean) => invoke("deck_pause", { paused }),
   setBaseTurn: (turn: number | null) => invoke("base_turn_set", { turn }),

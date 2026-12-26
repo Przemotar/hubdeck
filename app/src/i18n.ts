@@ -467,6 +467,7 @@ const en = {
   "pages.rename": "Rename",
   "pages.delete": "Delete page",
   "pages.confirmDelete": 'Delete the page "{name}" and its keys?',
+  "pages.drag": "Drag to reorder",
 
   // welcome
   "welcome.title": "Welcome to HubDeck",
@@ -2651,6 +2652,7 @@ const pl: Partial<Record<Key, Text>> = {
   "pages.rename": "Zmień nazwę",
   "pages.delete": "Usuń stronę",
   "pages.confirmDelete": "Usunąć stronę „{name}” razem z jej klawiszami?",
+  "pages.drag": "Przeciągnij, żeby zmienić kolejność",
 
   "welcome.title": "Witaj w HubDeck",
   "welcome.noneTitle": "Podłącz swój deck",

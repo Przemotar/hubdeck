@@ -477,6 +477,17 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     if (page === id) page = null;
     changed();
   },
+  page_reorder: ({ profile, page: id, to }) => {
+    const p = profiles.get(profile as string);
+    if (!p) return null;
+    const list = [...(p.pages ?? [])];
+    const from = list.findIndex((x) => x.id === id);
+    if (from < 0 || (to as number) >= list.length) return null;
+    const [moved] = list.splice(from, 1);
+    list.splice(to as number, 0, moved);
+    p.pages = list;
+    changed();
+  },
   page_set: ({ page: id }) => {
     page = (id as string | null) ?? null;
     changed();

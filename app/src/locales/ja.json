@@ -419,6 +419,7 @@
 "pages.rename": "名前を変更",
 "pages.delete": "ページを削除",
 "pages.confirmDelete": "ページ「{name}」とそのキーを削除しますか？",
+"pages.drag": "ドラッグして並び替える",
 "welcome.title": "HubDeck へようこそ",
 "welcome.noneTitle": "デッキを接続してください",
 "welcome.tipCable": "何も表示されない場合は、USB ハブを使わずに別のポートを試してください。",

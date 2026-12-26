@@ -1,6 +1,6 @@
 import { api, type EngineView, pageReachable } from "../../engine";
 import { confirmed, told } from "../../confirm";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type DragEvent } from "react";
 import { type PageSource } from "./arrange";
 import { pageSources } from "../../pages";
 import { localizeError, t, useLanguage } from "../../i18n";
@@ -31,10 +31,30 @@ export function PageBar({ view }: { view: EngineView }) {
   const profile = view.profile;
   const current = view.state?.page ?? null;
   const [naming, setNaming] = useState<{ id: string | null; name: string; from?: PageSource } | null>(null);
+  // dragging a page tab to a new order: the dragged id, and where the drop would land
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
   const sources = usePageSources(view, naming?.id === null);
   if (!profile) return null;
   const pages = profile.pages ?? [];
   const currentPage = pages.find((p) => p.id === current);
+  const endDrag = () => {
+    setDragId(null);
+    setDrop(null);
+  };
+  const dropOn = (e: DragEvent<HTMLButtonElement>, id: string) => {
+    e.preventDefault();
+    const from = dragId ? pages.findIndex((p) => p.id === dragId) : -1;
+    const target = pages.findIndex((p) => p.id === id);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const after = e.clientX - rect.left > rect.width / 2;
+    const dragged = dragId;
+    endDrag();
+    if (!dragged || dragged === id || from < 0 || target < 0) return;
+    let to = target + Number(after);
+    if (from < to) to -= 1; // taking the dragged page out shifts everything after it down one
+    if (to !== from) api.reorderPages(profile.id, dragged, to).catch((err) => console.error(err));
+  };
   const submit = () => {
     if (!naming) return;
     const name = naming.name.trim();
@@ -62,7 +82,30 @@ export function PageBar({ view }: { view: EngineView }) {
           {t("pages.main")}
         </button>
         {pages.map((p) => (
-          <button key={p.id} className={`tab${current === p.id ? " is-active" : ""}`} onClick={() => api.setPage(p.id)}>
+          <button
+            key={p.id}
+            // a drag starts after a few pixels, so a plain click still shows the page
+            draggable
+            title={t("pages.drag")}
+            className={`tab page-tab${current === p.id ? " is-active" : ""}${dragId === p.id ? " is-dragging" : ""}`}
+            onDragStart={(e) => {
+              setDragId(p.id);
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", p.id);
+            }}
+            onDragOver={(e) => {
+              if (!dragId || dragId === p.id) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              const rect = e.currentTarget.getBoundingClientRect();
+              setDrop({ id: p.id, after: e.clientX - rect.left > rect.width / 2 });
+            }}
+            onDragLeave={() => setDrop((d) => (d?.id === p.id ? null : d))}
+            onDrop={(e) => dropOn(e, p.id)}
+            onDragEnd={endDrag}
+            onClick={() => api.setPage(p.id)}
+          >
+            {drop?.id === p.id && <span className={`page-drop${drop.after ? " after" : ""}`} />}
             {p.name}
           </button>
         ))}

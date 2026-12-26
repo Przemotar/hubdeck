@@ -1230,6 +1230,29 @@ button.chip.is-active {
 .page-bar {
   justify-content: center;
 }
+/* key pages dragged to a new order: the dragged tab fades, a bar marks the slot */
+.page-tab {
+  position: relative;
+  cursor: grab;
+}
+.page-tab.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+.page-drop {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: -1px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--acc);
+  pointer-events: none;
+}
+.page-drop.after {
+  left: auto;
+  right: -1px;
+}
 /* a page nothing on the deck opens (owner's pick 1a, 2026-10-16) */
 .page-warn {
   gap: 6px;
