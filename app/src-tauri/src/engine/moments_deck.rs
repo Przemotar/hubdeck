@@ -167,8 +167,13 @@ impl Worker {
         let title = if muted { self.says("Muted", "Wyciszony", "ミュート中") } else { self.says("Mic is on", "Mówisz", "マイクオン") };
         let level = self.moments.call_level.filter(|(_, at)| now.duration_since(*at) < Duration::from_secs(3)).map(|(v, _)| v);
         let sub = level.map_or_else(|| timer::format_secs(now.duration_since(since).as_secs()), |v| format!("{:.0} %", v * 100.0));
+        // a picture of the user's own is what they want to see there: the call shows for a while and gives it back
+        let picture = self.lock().active_profile().and_then(|p| p.controls.get("dial")).is_some_and(|b| b.look.image.is_some());
         let before = self.moments.list.shown().map(|m| (m.sub.clone(), m.ready));
         let m = self.moments.list.happen(Kind::Call, &app, title, &sub, now);
+        // muted, unmuted or turned just now: the while begins again
+        let touched = m.ready == muted || level.is_some();
+        m.brief = picture.then(|| m.brief.filter(|_| !touched).unwrap_or(now));
         (m.ready, m.share) = (!muted, level);
         before != self.moments.list.shown().map(|m| (m.sub.clone(), m.ready))
     }

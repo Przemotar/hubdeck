@@ -2094,7 +2094,7 @@ export function coverDeck(on: boolean) {
  * frame (16 a second) stayed in WebKit's memory: the window's page grew to 930 MB in 17 minutes
  * and went black (2026-10-15). While the user works the newest frame waits. Through a channel, not
  * an event: as events the page grew ~19 MB a minute while the deck moved (2026-10-16). */
-function useLiveJpeg<F extends { jpeg: string }>(which: "keys" | "dial"): { frame: F; url: string } | null {
+function useLiveJpeg<F extends { jpeg: string; module: string }>(which: "keys" | "dial", module: string): { frame: F; url: string } | null {
   const [shown, setShown] = useState<{ frame: F; url: string } | null>(null);
   useEffect(() => {
     if (!inTauri()) return;
@@ -2138,7 +2138,8 @@ function useLiveJpeg<F extends { jpeg: string }>(which: "keys" | "dial"): { fram
         });
     };
     const offer = (f: F) => {
-      if (!alive) return;
+      // the other module of a kind has its own drawing: its picture in place of this one's made both blink
+      if (!alive || f.module !== module) return;
       if (covered || userBusy()) pending = f;
       else show(f);
     };
@@ -2158,7 +2159,7 @@ function useLiveJpeg<F extends { jpeg: string }>(which: "keys" | "dial"): { fram
       invoke("mirror_unlisten", { id: channel.id }).catch(() => {});
       if (current) URL.revokeObjectURL(current);
     };
-  }, [which]);
+  }, [which, module]);
   return shown;
 }
 
@@ -2192,7 +2193,7 @@ export function useTicker(on: boolean, fps: number): number {
 /** The dial's picture exactly as the hardware shows it (live values, covers, animations), for the
  * profile on the deck; null when another profile is shown or nothing came yet. */
 export function useDialFrame(profile: string | undefined, module: string): string | null {
-  const shown = useLiveJpeg<DialFrame>("dial");
+  const shown = useLiveJpeg<DialFrame>("dial", module);
   if (!shown || !profile || shown.frame.profile !== profile || shown.frame.module !== module) return null;
   return shown.url;
 }
@@ -2208,7 +2209,7 @@ interface KeysFrame {
 /** The key panel's picture exactly as the hardware shows it, with each key's window in it, for the
  * profile and page on the deck; null otherwise. */
 export function useKeysFrame(profile: string | undefined, page: string | null | undefined, module: string): { src: string; rects: KeysFrame["rects"] } | null {
-  const shown = useLiveJpeg<KeysFrame>("keys");
+  const shown = useLiveJpeg<KeysFrame>("keys", module);
   if (!shown || !profile || shown.frame.profile !== profile || (shown.frame.page ?? null) !== (page ?? null) || shown.frame.module !== module) return null;
   return { src: shown.url, rects: shown.frame.rects };
 }

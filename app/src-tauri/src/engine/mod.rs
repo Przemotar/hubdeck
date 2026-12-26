@@ -329,7 +329,8 @@ pub enum Msg {
 /// The looks plugins give the active profile's controls now (see `publish_looks`).
 /// The dial's last picture as the hardware got it, for the window's drawing of the deck (owner,
 /// 2026-10-15).
-static DIAL_SHOWN: std::sync::LazyLock<std::sync::Mutex<Option<serde_json::Value>>> = std::sync::LazyLock::new(Default::default);
+/// Each dial's last picture, the newest at the end.
+static DIAL_SHOWN: std::sync::LazyLock<std::sync::Mutex<Vec<serde_json::Value>>> = std::sync::LazyLock::new(Default::default);
 /// At most this often to the window: as the keys (owner, 2026-12-21: a preset looked slow above all on
 /// the dial; at 125 ms the window showed 8 of the dial's 16 pictures a second).
 const DIAL_MIRROR_EVERY: Duration = Duration::from_millis(40);
@@ -434,6 +435,11 @@ static KEYS_SHOWN: std::sync::LazyLock<std::sync::Mutex<Option<serde_json::Value
 /// page and the key squares): walks and films read what the deck is shown (`GET /api/deck/keys`).
 /// The dial's last picture as the window gets it.
 pub fn dial_shown() -> Option<serde_json::Value> {
+    dials_shown().pop()
+}
+
+/// Every dial's, for a walk with two.
+pub fn dials_shown() -> Vec<serde_json::Value> {
     DIAL_SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
@@ -452,7 +458,7 @@ const MIRRORS_EACH: usize = 4;
 
 /// A page takes the key panel's (`which` "keys": `{profile, page, module, jpeg, rects}`) or the
 /// dial's (`{profile, module, jpeg}`, JPEG in base64) pictures through `channel`; answers the
-/// last one.
+/// last one, of the dials each one's comes through the channel.
 #[tauri::command]
 pub fn mirror_listen(which: String, channel: MirrorChannel) -> Option<serde_json::Value> {
     let mut all = MIRRORS.lock().unwrap_or_else(|e| e.into_inner());
@@ -460,9 +466,12 @@ pub fn mirror_listen(which: String, channel: MirrorChannel) -> Option<serde_json
         let oldest = all.iter().position(|(w, _)| *w == which).expect("counted");
         all.remove(oldest);
     }
-    all.push((which.clone(), channel));
-    let shown = if which == "dial" { &DIAL_SHOWN } else { &KEYS_SHOWN };
-    shown.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    let dials = which == "dial";
+    if dials {
+        dials_shown().into_iter().for_each(|f| drop(channel.send(f)));
+    }
+    all.push((which, channel));
+    if dials { None } else { keys_shown() }
 }
 
 /// The page no longer shows the deck.
@@ -1006,6 +1015,7 @@ impl Engine {
             dial_mirror_at: Instant::now(),
             keys_mirror_at: Instant::now(),
             dial_mirror_due: false,
+            dials_mirrored: Vec::new(),
             keys_mirror_due: false,
             keys_mirror_pixmap: None,
             keys_mirror_slow: false,
@@ -1543,6 +1553,11 @@ fn switch_target(store: &Store, home: Option<&str>, active: Option<&str>, exe: &
 fn on_beat(last: Instant, every: Duration, now: Instant) -> Instant {
     let beat = last + every;
     if now < beat + every { beat } else { now }
+}
+
+/// The pictures the user gave these controls.
+fn pictures_of(profile: &Profile, controls: &[String]) -> Vec<String> {
+    controls.iter().filter_map(|c| profile.controls.get(c)?.look.image.clone()).collect()
 }
 
 /// The frame of an animation that shows at `now`, from the one showing (`frame`, until `ends`):
@@ -2268,6 +2283,8 @@ struct Worker {
     keys_mirror_at: Instant,
     /// A newer dial picture waits for the window ([`Worker::send_mirrors`]).
     dial_mirror_due: bool,
+    /// The dials (their modules) with a picture the window has not got yet.
+    dials_mirrored: Vec<String>,
     /// A newer key panel picture waits for the window.
     keys_mirror_due: bool,
     /// That picture before its JPEG: made only when it goes (the deck draws more than the window
@@ -5317,8 +5334,9 @@ impl Worker {
             Some(profile::PanelContent::Clock | profile::PanelContent::Graph { .. }) => Vec::new(),
             None => (0..self.keys_on_deck()).filter_map(|i| profile.controls.get(&control_id(page.as_deref(), &format!("keys.{i}")))?.look.image.clone()).collect(),
         };
-        let dial_image = profile.controls.get("dial").and_then(|b| b.look.image.clone());
-        names.extend(dial_image.clone());
+        // every dial's own picture: a second one's stood still (Discord, 2026-12-25)
+        let dial_images = pictures_of(&profile, &self.dial_ids());
+        names.extend(dial_images.iter().filter(|n| !names.contains(n)).cloned().collect::<Vec<_>>());
         self.frames.retain(|n, _| names.contains(n));
         let (mut keys_due, mut dial_due) = (false, false);
         for name in names {
@@ -5326,7 +5344,7 @@ impl Worker {
             let entry = self.frames.entry(name.clone()).or_insert((0, now + delays[0]));
             if now >= entry.1 {
                 *entry = next_frame(&delays, *entry, now);
-                if dial_image.as_deref() == Some(name.as_str()) {
+                if dial_images.contains(&name) {
                     dial_due = true;
                 }
                 keys_due = true;
@@ -5887,7 +5905,7 @@ impl Worker {
     /// A call started or ended: the edge shows the microphone, and while it lasts the deck shows the
     /// call app's profile and stays on it.
     fn check_call(&mut self) {
-        let now = call::call_app(&volume::mic_users());
+        let now = call::pretended().unwrap_or_else(|| call::call_app(&volume::mic_users()));
         if now == self.in_call {
             return;
         }
@@ -6076,7 +6094,14 @@ impl Worker {
     fn mirror_dial(&mut self, profile: Option<&str>, module: &str, jpeg: &[u8]) {
         use base64::Engine as _;
         let frame = serde_json::json!({"profile": profile, "module": module, "jpeg": base64::engine::general_purpose::STANDARD.encode(jpeg)});
-        *DIAL_SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = Some(frame);
+        {
+            let mut shown = DIAL_SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+            shown.retain(|f| f["module"] != module);
+            shown.push(frame);
+        }
+        if !self.dials_mirrored.iter().any(|m| m == module) {
+            self.dials_mirrored.push(module.into());
+        }
         self.dial_mirror_due = true;
         self.send_mirrors();
     }
@@ -6162,8 +6187,10 @@ impl Worker {
         if self.dial_mirror_due && self.dial_mirror_at.elapsed() >= DIAL_MIRROR_EVERY {
             self.dial_mirror_due = false;
             self.dial_mirror_at = Instant::now();
-            if open && let Some(frame) = DIAL_SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-                send_mirror("dial", &frame);
+            // each dial that changed: with one frame for all, the first of two moving ones stood nearly still in the window
+            let changed = std::mem::take(&mut self.dials_mirrored);
+            if open {
+                dials_shown().iter().filter(|f| changed.iter().any(|m| f["module"] == **m)).for_each(|f| send_mirror("dial", f));
             }
         }
         let keys_every = if self.keys_mirror_slow { KEYS_MIRROR_SLOW } else { KEYS_MIRROR_EVERY };
@@ -6614,6 +6641,15 @@ mod tests {
         assert!(highlight_matches("dial", "dial"));
         let ring = render::with_ring(&render::dial_svg(&Look::default(), None, 0), HIGHLIGHT);
         assert!(ring.contains(r##"stroke="#ffffff""##) && ring.ends_with("</svg>"));
+    }
+
+    #[test]
+    fn a_second_dials_picture_moves_too() {
+        let p: Profile = serde_json::from_value(serde_json::json!({"id": "a", "name": "A", "controls": {
+            "dial": {"action": "core.volume", "look": {"image": "one.gif"}}, "dial.1": {"action": "core.volume", "look": {"image": "two.gif"}}}}))
+        .unwrap();
+        assert_eq!(pictures_of(&p, &["dial".into(), "dial.1".into()]), ["one.gif", "two.gif"]);
+        assert_eq!(pictures_of(&p, &["dial.2".into()]), Vec::<String>::new());
     }
 
     #[test]

@@ -11,6 +11,17 @@ pub const EVERY: Duration = Duration::from_secs(2);
 /// Programs used for calls (lowercase, without `.exe`).
 const CALL_APPS: [&str; 15] = ["zoom", "ms-teams", "teams", "discord", "slack", "webexmta", "ciscocollabhost", "skype", "chrome", "msedge", "firefox", "brave", "opera", "whatsapp", "telegram"];
 
+/// A test copy's walk says which program is in a call (`None`: none is); the microphone is not looked at then.
+static PRETENDED: std::sync::Mutex<Option<Option<String>>> = std::sync::Mutex::new(None);
+
+pub fn pretend(app: Option<String>) {
+    *PRETENDED.lock().unwrap_or_else(|e| e.into_inner()) = Some(app);
+}
+
+pub fn pretended() -> Option<Option<String>> {
+    PRETENDED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// The call app among the programs recording the microphone, if any.
 pub fn call_app(mic_users: &[String]) -> Option<String> {
     mic_users

@@ -186,6 +186,7 @@ pub fn handle(app: &AppHandle, method: &str, path: &str, body: &str) -> Option<(
         // the living deck's reaction as at a press of key 0..15 (apps' events, films, walks)
         // the key panel's last picture (made while a window is open): what the deck shows
         ("GET", ["deck", "dial"]) => super::dial_shown().ok_or_else(|| bad("no dial picture yet (it is made while a window is open)")),
+        ("GET", ["test", "dials"]) if crate::automation::get().is_some() => Ok(json!({"dials": super::dials_shown()})),
         ("GET", ["test", "moment"]) if crate::automation::get().is_some() => Ok(super::moments_deck::shown_now()),
         ("GET", ["test", "held"]) if crate::automation::get().is_some() => Ok(
             json!({"held": super::grip_deck::seen(), "break": super::hush::ON.load(std::sync::atomic::Ordering::Relaxed), "placed": *super::arrange::LAST.lock().unwrap_or_else(|e| e.into_inner()), "desks": super::desks::Desks::say(&super::desks::NOW.lock().unwrap_or_else(|e| e.into_inner()))}),
@@ -221,6 +222,11 @@ pub fn handle(app: &AppHandle, method: &str, path: &str, body: &str) -> Option<(
             let cover = base64::engine::general_purpose::STANDARD.decode(text("cover")).ok().filter(|c| !c.is_empty()).map(|c| ("image/png".to_string(), c));
             e.test_song(title, &text("artist"), cover, &text("uri"), b["liked"].as_bool());
             Ok(json!({"ok": true}))
+        }),
+        // a call, for a walk: the program that records the microphone, or null
+        ("POST", ["test", "call"]) if crate::automation::get().is_some() => body_json(body).map(|b| {
+            super::call::pretend(b["app"].as_str().map(str::to_string));
+            json!({"ok": true})
         }),
         // the programs that play, for a walk
         ("POST", ["test", "sounds"]) if crate::automation::get().is_some() => engine().and_then(|e| {

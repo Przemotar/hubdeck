@@ -1,3 +1,9 @@
+## 1.0.1
+
+- **Twój obrazek albo GIF na dialu zostaje tam w czasie rozmowy.** Napis „Mówisz” zasłania go teraz na 8 sekund, żeby dało się wyciszyć mikrofon, a potem obrazek wraca (Pixie, Theros i CaptainBrazuca z Discorda). Dial bez obrazka jest wyciszeniem przez całą rozmowę, jak dotąd.
+- **GIF na drugim dialu się rusza** (znalazł to CaptainBrazuca).
+- **Kliknij dial w oknie**, żeby dojść do przełączników tego, co może zająć jego ekran: rozmowa, minutnik, nowa piosenka.
+
 ## 1.0.0
 
 **HubDeck 1.0: prawie wszystko, co widzisz, jest nowe.** Okno, tła, ikony, dial i sposób, w jaki zmieniasz deck. A deck pomaga teraz sam.

@@ -507,6 +507,7 @@ export default function App() {
             onForApp={() => (setForAppOpen(true), setGalleryOpen(false), setProfileOpen(false))}
             onAsk={(text) => (go("assistant"), askAssistant(text))}
             onGoTo={(p) => (p === "services" ? go("services") : (setLookPart(p), go("look")))}
+            onMoments={() => find({ to: "look", part: "motion", show: "#motion-moments" })}
           />
         )}
       </main>

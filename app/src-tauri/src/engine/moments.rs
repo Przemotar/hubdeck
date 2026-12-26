@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 const MEANT_BEFORE: Duration = Duration::from_millis(600);
 /// A dial held this long puts the moment away.
 pub const HOLD: Duration = Duration::from_millis(600);
+/// A call over a picture the user gave the dial: long enough to mute, then the picture is back.
+const CALL_OVER_PICTURE: Duration = Duration::from_secs(8);
 /// No more wait at once: the oldest that goes by itself makes room.
 const MOST: usize = 6;
 
@@ -106,12 +108,24 @@ pub struct Moment {
     /// Off: the microphone is muted, the file is not whole yet, the song cannot be liked.
     pub ready: bool,
     pub came: Instant,
+    /// Only for a while since then: a call, when the dial has a picture of the user's own (Discord, 2026-12-26: "i want
+    /// my gif to show 24/7"). None: for as long as its kind stays.
+    pub brief: Option<Instant>,
 }
 
 impl Moment {
     /// It goes by itself after so long. A file that is whole is news for a while, one on its way for as long as it comes.
     pub fn stays(&self) -> Option<Duration> {
-        if self.kind == Kind::Download && self.ready { Some(Duration::from_secs(20)) } else { self.kind.stays() }
+        match self.kind {
+            Kind::Download if self.ready => Some(Duration::from_secs(20)),
+            Kind::Call if self.brief.is_some() => Some(CALL_OVER_PICTURE),
+            kind => kind.stays(),
+        }
+    }
+
+    /// When its time began.
+    fn since(&self) -> Instant {
+        self.brief.unwrap_or(self.came)
     }
 
     /// A press does something for it: the dial says what.
@@ -189,7 +203,7 @@ impl Moments {
             Some(i) => i + 1,
             None => 0,
         };
-        self.list.insert(first, Moment { kind, id: id.into(), title: title.into(), sub: sub.into(), picture: None, share: None, ready: true, came: now });
+        self.list.insert(first, Moment { kind, id: id.into(), title: title.into(), sub: sub.into(), picture: None, share: None, ready: true, came: now, brief: None });
         if self.down.is_none() {
             self.at = call.unwrap_or(0);
         }
@@ -228,7 +242,7 @@ impl Moments {
     /// Those whose time is over go, and one held long enough. True when the screen changes.
     pub fn tick(&mut self, now: Instant) -> bool {
         let before = self.list.len();
-        while let Some(i) = self.list.iter().position(|m| m.stays().is_some_and(|s| now.duration_since(m.came) >= s)) {
+        while let Some(i) = self.list.iter().position(|m| m.stays().is_some_and(|s| now.saturating_duration_since(m.since()) >= s)) {
             self.take(i);
         }
         if let Some((at, true)) = self.down
@@ -244,7 +258,7 @@ impl Moments {
 
     /// The ring: a value, else the time it has left, else whole.
     pub fn ring(&self, now: Instant) -> f32 {
-        self.shown().map_or(0.0, |m| m.share.unwrap_or_else(|| m.stays().map_or(1.0, |s| 1.0 - now.duration_since(m.came).as_secs_f32() / s.as_secs_f32()).clamp(0.0, 1.0)))
+        self.shown().map_or(0.0, |m| m.share.unwrap_or_else(|| m.stays().map_or(1.0, |s| 1.0 - now.saturating_duration_since(m.since()).as_secs_f32() / s.as_secs_f32()).clamp(0.0, 1.0)))
     }
 
     /// The dial goes down or up. None: the press is not for a moment, the dial's own action has it.
@@ -478,6 +492,18 @@ mod tests {
         assert!(m.tick(later(t, 21_000)));
         assert!(!m.tick(later(t, 3_600_000)));
         assert_eq!(m.shown().map(|m| m.kind), Some(Kind::Claude));
+    }
+
+    #[test]
+    fn a_call_gives_the_users_own_picture_back() {
+        let t = Instant::now();
+        let mut m = Moments::default();
+        m.happen(Kind::Call, "discord", "", "", t);
+        assert!(!m.tick(later(t, 3_600_000)), "without a picture it stays for the whole call");
+        m.happen(Kind::Call, "discord", "", "", t).brief = Some(later(t, 5000));
+        assert_eq!(click(&mut m, later(t, 6000)), Some(Do::Mic), "it still mutes");
+        assert!(!m.tick(later(t, 12_900)) && m.tick(later(t, 13_100)) && m.shown().is_none());
+        assert_eq!((m.press(true, later(t, 14_000)), m.turn(1, later(t, 14_000))), (None, None), "and the dial is the user's");
     }
 
     #[test]

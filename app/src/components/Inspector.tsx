@@ -1493,6 +1493,7 @@ export function Inspector({
   onService,
   onForApp,
   onGoTo,
+  onMoments,
   onAsk,
 }: {
   live: LiveState;
@@ -1511,6 +1512,8 @@ export function Inspector({
   onForApp?: () => void;
   /** The place where something on the list of what it can do is set. */
   onGoTo?: (p: CanPlace) => void;
+  /** What takes the dial by itself: its switches. */
+  onMoments?: () => void;
   onAsk?: (text: string) => void;
 }) {
   useLanguage();
@@ -1733,6 +1736,19 @@ export function Inspector({
         <p className="hint">
           <Icon name="info" />
           {t(gestureHelp)}
+        </p>
+      )}
+
+      {/* people whose dial said "Mic is on" looked for its switch here (Discord, 2026-12-26) */}
+      {onMoments && activeGesture === "tap" && selected.kind === "dial" && selected.index === 0 && (
+        <p className="hint" id="dial-moments">
+          <Icon name="bell" />
+          <span>
+            {t("dial.moments")}{" "}
+            <button className="link-btn" onClick={onMoments}>
+              {t("dial.momentsGo")}
+            </button>
+          </span>
         </p>
       )}
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+- **Your own picture or GIF on the dial stays there during a call.** "Mic is on" now covers it for 8 seconds, so you can still mute, and
+  then the picture is back (Pixie, Theros and CaptainBrazuca on Discord). A dial without a picture stays the mute for the whole call,
+  as before.
+- **A GIF on a second dial moves** (found by CaptainBrazuca).
+- **Click the dial in the window** to get to the switches for what may take its screen: a call, a timer, a new song.
+
 ## 1.0.0
 
 **HubDeck 1.0: nearly everything you see is new.** The window, the scenes, the icons, the dial and the way you change your deck. And your
