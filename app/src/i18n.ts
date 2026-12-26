@@ -4417,8 +4417,8 @@ interface ActionText {
 }
 
 const ACTIONS_PL: Record<string, ActionText> = {
-  "core.nextPage": { name: "Następna strona", description: "Pokazuje następną stronę klawiszy; po ostatniej znów główną." },
-  "core.previousPage": { name: "Poprzednia strona", description: "Pokazuje stronę klawiszy przed tą; przed główną ostatnią." },
+  "core.nextPage": { name: "Następna strona", description: "Pokazuje następną stronę klawiszy; po ostatniej znów główną. Obrót pokrętła lub tarczy w prawo idzie do przodu, w lewo do tyłu." },
+  "core.previousPage": { name: "Poprzednia strona", description: "Pokazuje stronę klawiszy przed tą; przed główną ostatnią. Obrót pokrętła lub tarczy w prawo idzie do tyłu, w lewo do przodu." },
   "core.launch": {
     name: "Otwórz",
     description: "Otwiera program, dokument, folder lub adres URL.",
