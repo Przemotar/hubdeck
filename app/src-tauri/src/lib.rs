@@ -635,6 +635,7 @@ pub fn run() {
             engine::commands::page_create,
             engine::commands::page_rename,
             engine::commands::page_delete,
+            engine::commands::page_reorder,
             engine::commands::profile_export,
             engine::commands::profile_import,
             engine::commands::profile_adapt

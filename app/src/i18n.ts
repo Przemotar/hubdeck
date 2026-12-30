@@ -467,6 +467,7 @@ const en = {
   "pages.rename": "Rename",
   "pages.delete": "Delete page",
   "pages.confirmDelete": 'Delete the page "{name}" and its keys?',
+  "pages.drag": "Drag to reorder",
 
   // welcome
   "welcome.title": "Welcome to HubDeck",
@@ -2653,6 +2654,7 @@ const pl: Partial<Record<Key, Text>> = {
   "pages.rename": "Zmień nazwę",
   "pages.delete": "Usuń stronę",
   "pages.confirmDelete": "Usunąć stronę „{name}” razem z jej klawiszami?",
+  "pages.drag": "Przeciągnij, żeby zmienić kolejność",
 
   "welcome.title": "Witaj w HubDeck",
   "welcome.noneTitle": "Podłącz swój deck",
@@ -4419,8 +4421,8 @@ interface ActionText {
 }
 
 const ACTIONS_PL: Record<string, ActionText> = {
-  "core.nextPage": { name: "Następna strona", description: "Pokazuje następną stronę klawiszy; po ostatniej znów główną." },
-  "core.previousPage": { name: "Poprzednia strona", description: "Pokazuje stronę klawiszy przed tą; przed główną ostatnią." },
+  "core.nextPage": { name: "Następna strona", description: "Pokazuje następną stronę klawiszy; po ostatniej znów główną. Obrót pokrętła lub tarczy w prawo idzie do przodu, w lewo do tyłu." },
+  "core.previousPage": { name: "Poprzednia strona", description: "Pokazuje stronę klawiszy przed tą; przed główną ostatnią. Obrót pokrętła lub tarczy w prawo idzie do tyłu, w lewo do przodu." },
   "core.launch": {
     name: "Otwórz",
     description: "Otwiera program, dokument, folder lub adres URL.",

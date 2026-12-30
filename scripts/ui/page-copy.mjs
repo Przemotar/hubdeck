@@ -48,6 +48,34 @@ for (const [theme, width] of [["light", 1440], ["dark", 1100]]) {
   await page.locator(".page-bar .icon-only").click();
   await page.locator(".page-new .tab-input").press("Escape");
   check(`${theme}: Escape leaves it`, (await tabs()).length === after.length && (await page.locator(".page-new").count()) === 0);
+  // a second page, plain: the name typed, no copy
+  await page.locator(".page-bar .icon-only").click();
+  await page.locator(".page-new .tab-input").fill("Second");
+  await page.locator(".page-new button[type=submit]").click();
+  await page.waitForTimeout(700);
+  const made = await tabs();
+  check(`${theme}: a typed name makes a plain page`, made.length === 3 && made[2] === "Second", made.join(" | "));
+  // dragging the first page onto the second's right half puts it after it; the main page stays first.
+  // headless Chrome never makes dragover/drop out of mouse moves, so the drag events are sent
+  // as the browser would send them, with a beat between them for the bar to re-render
+  const dragged = await page.evaluate(async () => {
+    const from = document.querySelectorAll(".page-bar .seg .tab")[1];
+    const to = document.querySelectorAll(".page-bar .seg .tab")[2];
+    const dt = new DataTransfer();
+    from.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    await new Promise((r) => setTimeout(r, 50));
+    const r = to.getBoundingClientRect();
+    to.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width * 0.75 }));
+    await new Promise((r) => setTimeout(r, 50));
+    const shown = Boolean(to.querySelector(".page-drop.after"));
+    to.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width * 0.75 }));
+    from.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    return shown;
+  });
+  await page.waitForTimeout(700);
+  const moved = await tabs();
+  check(`${theme}: a drop shows where the page lands`, dragged);
+  check(`${theme}: dragging a page puts it after the one dropped on`, moved.length === 3 && moved[0] === made[0] && moved[1] === made[2] && moved[2] === made[1], moved.join(" | "));
   check(`${theme}: no errors in the page`, errors.length === 0, errors.join("; "));
   await page.close();
 }

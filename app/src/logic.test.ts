@@ -222,6 +222,17 @@ describe("a page nothing on the deck opens (owner's pick 1a, 2026-10-16)", () =>
     expect(pageReachable({ pages, controls: { "p2/keys.10": b("core.previousPage") } }, "p1")).toBe(true);
     expect(pageReachable({ pages, controls: { "p1/keys.3": b("core.page", { page: "p2" }) } }, "p2")).toBe(true);
   });
+  it("counts a dial, knob or roller stepping through the pages, from anywhere", () => {
+    // the dial is the same on every page, so one Next or Previous binding reaches them all
+    expect(pageReachable({ pages, controls: { dial: b("core.nextPage") } }, "p1")).toBe(true);
+    expect(pageReachable({ pages, controls: { dial: b("core.nextPage") } }, "p2")).toBe(true);
+    expect(pageReachable({ pages, controls: { "knobs.0": b("core.previousPage") } }, "p1")).toBe(true);
+    expect(pageReachable({ pages, controls: { "knobs.0": b("core.previousPage") } }, "p2")).toBe(true);
+    expect(pageReachable({ pages, controls: { "rollers.0": b("core.nextPage") } }, "p2")).toBe(true);
+    // a hold on the key before it opens the page too, but only the one after it
+    expect(pageReachable({ pages, controls: { "keys.14:hold": b("core.nextPage") } }, "p1")).toBe(true);
+    expect(pageReachable({ pages, controls: { "keys.14:hold": b("core.nextPage") } }, "p2")).toBe(false);
+  });
 });
 
 describe("questions before something that cannot be undone", () => {
