@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import shared from "../src-tauri/src/engine/sdcatalog.json";
 import fixture from "./demo/fixture.json";
 import { newBinding, type ActionDef } from "./engine";
@@ -58,6 +58,13 @@ describe("what people call things elsewhere leads to what HubDeck has", () => {
 
 describe("the plugin for what HubDeck does not have", () => {
   const tried = shared.tried as Record<string, string>;
+  const on = (platform: string) => vi.stubGlobal("navigator", { platform, userAgent: "" });
+  beforeEach(() => on("Win32"));
+  afterEach(() => vi.unstubAllGlobals());
+  it.each(["MacIntel", "Linux x86_64"])("none is offered where they were not tried: %s", (platform) => {
+    on(platform);
+    expect(pluginOffers(actions)).toEqual([]);
+  });
   it("each was tried on Windows and works", () => expect(PLUGIN_FOR.filter((p) => !tried[p.id]?.includes("Windows"))).toEqual([]));
   it("found by the program's name", () => {
     const offer = (q: string) => search(pluginOffers(actions), q, 1)[0]?.plugin.id;
