@@ -12,12 +12,12 @@ use super::profile::{Binding, Profile};
 /// The window's language (`language_set`), for what is made now.
 static LANGUAGE: Mutex<&'static str> = Mutex::new("en");
 
+pub fn spoken(language: &str) -> &'static str {
+    ["pl", "ja"].into_iter().find(|l| *l == language).unwrap_or("en")
+}
+
 pub fn set_language(language: &str) {
-    *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) = match language {
-        "pl" => "pl",
-        "ja" => "ja",
-        _ => "en",
-    };
+    *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) = spoken(language);
 }
 
 /// "en", "pl" or "ja".
@@ -580,6 +580,11 @@ mod tests {
     /// The session keys of the Claude Code preset (Agent 1...) are numbered the same in both.
     fn same(w: &str) -> bool {
         SAME.contains(&w) || w.strip_prefix("Agent ").is_some_and(|n| n.parse::<u32>().is_ok())
+    }
+
+    #[test]
+    fn the_engine_speaks_what_the_window_was_set_to() {
+        assert_eq!(["pl", "ja", "en", "de"].map(spoken), ["pl", "ja", "en", "en"]);
     }
 
     #[test]

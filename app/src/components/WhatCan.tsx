@@ -1,6 +1,8 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { api, type EngineView, type Motion } from "../engine";
 import { IS_MAC, t, type Key, useLanguage } from "../i18n";
+import { Demo } from "./Demo";
+import { DEMOS } from "./demoScenes";
 import { Icon } from "./Icon";
 
 /** Where some of it is set: a part of Look, or the services. */
@@ -111,7 +113,8 @@ export function WhatCan({ view, kinds, tryKey, onGoTo }: { view: EngineView; kin
     api.setMotion(next).catch((e) => (setMotion(motion), setError(String(e))));
   };
   const row = (c: Can, why: Key) => (
-    <li key={c.id} className="change-row" data-can={c.id}>
+    <li key={c.id} className={`change-row${DEMOS.includes(c.id) ? " has-demo" : ""}`} data-can={c.id}>
+      {DEMOS.includes(c.id) && <Demo id={c.id} loops={1} />}
       <span className="library-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: view.icons.find((i) => i.name === c.icon)?.svg ?? "" }} />
       <span className="grow row-text">
         <span>

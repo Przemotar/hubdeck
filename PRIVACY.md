@@ -18,17 +18,17 @@ What leaves your computer, and only when you use the feature:
 | Lamps (Elgato, Philips Hue, Govee) | only to the lamps and the Hue bridge on your own network: a question who is there when you open the list of lamps, then their brightness and color; the Hue bridge's key is kept in your system's credential store |
 | Stream Deck plugins | whatever each plugin does; they are separate programs |
 | The deck assistant | your messages, and with your OK a list of the apps you used most, go to Anthropic through your own Claude Code; nothing is sent until you start a talk |
-| Report a problem | a GitHub issue form opens in your browser; you choose what to send |
+| Report on GitHub | an issue form opens in your browser; you choose what to send |
 | Help improve HubDeck (off until you say yes) | once a day, a short report to the maker's own server; see below |
 | Send a crash report (only with your click) | the text the window shows you, with HubDeck's version, your system's version, the place in the code, how long it had run and its exit code; kept for 90 days |
-| Write to the author (only with your click) | what you wrote, the e-mail or name you gave if you want an answer, HubDeck's version and your system's version, to the maker's own server; kept for a year, then deleted |
-| Buy me a coffee (only with your click) | your browser opens an address of the maker's, which leads on to Ko-fi and adds one to a count for the day; nothing about you, your computer or HubDeck is sent with it or kept |
+| Write to the author (only with your click) | what you wrote, the e-mail or name if you gave one, HubDeck's version and your system's version, to the maker's own server; with a problem also your modules and the last errors, without paths, addresses and serial numbers: the window shows them, and a tick leaves them out; kept for a year, then deleted |
+| Buy me a coffee (only with your click) | your browser opens an address of the maker's, which leads on to Ko-fi and adds one to a count for the day and the button pressed (since 1.1.1: which of the four); nothing about you, your computer or HubDeck is sent with it or kept |
 
 ## Help improve HubDeck
 
 The day after your first start, once your deck is set up, HubDeck asks once whether it may send a daily report. Until you say yes, nothing is
-counted for it and nothing is sent; only how far that first start went is remembered on your computer. The window shows the very report, word for word, before you decide
-and at any time later (Settings > Help).
+counted for it and nothing is sent; only how far that first start went is remembered on your computer. The question says in short what is sent and what never is, and one press away is
+the very report, word for word, before you decide and at any time later (Settings > Help).
 
 **What is in it**: HubDeck's version, your system and its version, the window's language, how many modules of
 each kind (hubs, too; the most at once that day) and how many profiles you have; which of HubDeck's own presets, screensavers, options and actions

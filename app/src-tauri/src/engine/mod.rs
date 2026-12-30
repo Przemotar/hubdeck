@@ -648,6 +648,10 @@ pub struct EngineError {
     /// As its profile names it.
     pub control: String,
     pub message: String,
+    /// In plain words, as the dial says it.
+    pub why: String,
+    /// What the control is called on the deck; empty for a service or a control without a name.
+    pub name: String,
     /// The hub it is on, of several.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hub: Option<String>,
@@ -3295,6 +3299,7 @@ impl Worker {
         // what is touched while a draft is tried (for the assistant), and, if the user allowed
         // it, how often each control is used
         if matches!(event, InputEvent::Press(true) | InputEvent::Turn(_)) {
+            letter::used();
             let (profile, own, trying, counting) = {
                 let s = self.lock();
                 let (active, own) = s.place(control);
@@ -4178,8 +4183,12 @@ impl Worker {
 
     /// The window says why something did not work: `control` as its profile names it.
     fn tell_error(&self, hub: Option<usize>, control: &str, message: &str) {
-        let hub = hub.filter(|_| self.several()).and_then(|h| self.lock().id_of_hub(h));
-        let _ = self.app.emit(ERROR_EVENT, EngineError { control: control.into(), message: message.into(), hub });
+        let (hub, name, words) = {
+            let s = self.lock();
+            let name = hub.or(Some(0)).and_then(|h| s.on_hub(h)).and_then(|p| p.controls.get(control)).map(opening::name_of).unwrap_or_default();
+            (hub.filter(|_| s.hubs() > 1).and_then(|h| s.id_of_hub(h)), name, sheet::Words::of(&s.store.settings.language))
+        };
+        let _ = self.app.emit(ERROR_EVENT, EngineError { control: control.into(), message: message.into(), why: opening::why_in_window(message, words), name, hub });
     }
 
     /// The hub that shows the profile of a kept place (`<profile>|<control>`), and what its control is called on the deck.

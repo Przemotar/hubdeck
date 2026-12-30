@@ -9,6 +9,7 @@ import { api, canRun, effectsOfPreset, finaleScenes, presetThumb, THEMES, themeT
 import { getLanguage, t, useLanguage, type Key } from "../i18n";
 import type { Placement } from "../layout";
 import { DeckView } from "./DeckView";
+import { Demo } from "./Demo";
 import { Icon } from "./Icon";
 import { NoneThumb, Thumb } from "./Thumb";
 
@@ -27,6 +28,10 @@ const RESTS: [number, Key, string][] = [
   [1, "tour.rest.clock", "clock"],
   [2, "tour.rest.volume", "volume-2"],
 ];
+
+const SELF = ["call", "download", "song"];
+const SHOWS: Record<string, string> = { "sound.knobs": "sound", "sound.dial": "dialsound", mic: "mic", apps: "apps" };
+const shows = (s: TourStep) => SHOWS[s.id] ?? SHOWS[`${s.id}.${s.on}`];
 
 /** The words of a step: they differ by the module it is on, else by the step alone. */
 const words = (s: TourStep, part: string): Key => (s.on ? `tour.${s.id}.${s.on}.${part}` : `tour.${s.id}.${part}`) as Key;
@@ -303,6 +308,7 @@ export function Tour({
         ) : state === "do" ? (
           <>
             {title(t(words(step, "do"), names))}
+            {shows(step) && <Demo key={step.id} id={shows(step)!} loops={20} />}
             <p className="tour-text">{t(words(step, "how"), names)}</p>
             <button className="tool" disabled={saving} onClick={() => next()}>
               {t("tour.skipThis")}
@@ -365,6 +371,15 @@ export function Tour({
             ))}
           </ul>
         )}
+        <h4 className="tour-self">{t("tour.self")}</h4>
+        <ul className="tour-shows">
+          {SELF.map((id) => (
+            <li key={id}>
+              <Demo id={id} loops={2} />
+              {t(`show.${id}` as Key)}
+            </li>
+          ))}
+        </ul>
         <p className="tour-text">{t("tour.savedNext")}</p>
         {hadOne && <p className="help">{t("tour.savedOld")}</p>}
         <button className="tool primary tour-big" onClick={onClose}>

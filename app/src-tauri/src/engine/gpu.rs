@@ -179,8 +179,7 @@ fn make() -> Option<Gpu> {
     if std::env::var_os("HUBDECK_NO_GPU").is_some() {
         return None;
     }
-    if gpu_guard::refused(gpu_guard::CARD) {
-        log::warn!("living deck: the graphics card is left alone, HubDeck ended twice while it was opened");
+    if gpu_guard::left_alone() {
         return None;
     }
     let _note = gpu_guard::note(gpu_guard::CARD);
@@ -485,10 +484,6 @@ impl ShaderLayer {
     /// pipelines (a big scene took 1-2 s the first time; owner, 2026-10-30:
     /// compiled once, kept, and ahead of time by [`super::canvas::warm_up`]).
     fn compile(device: &wgpu::Device, name: &str, code: &str, body: &str) -> Option<Compiled> {
-        if gpu_guard::refused(name) {
-            log::warn!("living deck: {name} is left alone, HubDeck ended twice while the graphics driver compiled it");
-            return None;
-        }
         let _note = gpu_guard::note(name);
         // error scopes are one stack for the whole device: the test that compiles a broken program gave its
         // error to a good one compiling beside it (2026-12-21). Only in tests, so a big scene that warms up

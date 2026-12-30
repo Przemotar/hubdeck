@@ -1,5 +1,5 @@
-// The distances of What's new from its own edge, in the browser demo (vite on :1460), in three sizes, three languages and both looks:
-// every corner the same (the owner, 2026-12-23: the bottom and the right had another margin), nothing cut, the list as high as the film.
+// What's new in the browser demo (vite on :1460): every scene in three languages and four window sizes. No word is cut or leaves its place, the
+// caption stays over the footer and beside its button, the words on the drawn dial stay in its circle.
 //   node scripts/ui/whats-new-edges.mjs [out-dir]
 import { createRequire } from "node:module";
 import fs from "node:fs";
@@ -10,28 +10,44 @@ const out = process.argv[2] ?? "logs/whats-new-edges";
 fs.mkdirSync(out, { recursive: true });
 const b = await chromium.launch({ channel: "chrome", headless: true });
 let bad = 0;
-await Promise.all([["pl", "dark", 960, 640], ["en", "light", 960, 640], ["ja", "dark", 1280, 820], ["pl", "light", 1440, 900], ["en", "dark", 1920, 1080], ["ja", "light", 1920, 1080]].map(async ([l, th, w, h]) => {
-  const p = await b.newPage({ viewport: { width: w, height: h } });
+const RUNS = ["pl", "en", "ja"].flatMap((l) => [["dark", 960, 640], ["light", 1000, 720], ["dark", 1280, 820], ["light", 1920, 1080]].map((r) => [l, ...r]));
+const one = async ([l, th, w, h]) => {
+  const c = await b.newContext({ viewport: { width: w, height: h } }), p = await c.newPage(), errors = [], wrong = [];
+  p.on("pageerror", (e) => errors.push(e.message));
   await p.addInitScript(([l, th]) => (localStorage.setItem("hubdeck.language", l), localStorage.setItem("hubdeck.theme", th)), [l, th]);
-  await p.goto(`http://localhost:1460/?demo=everyday&lang=${l}`);
-  await p.waitForSelector(".sh-rail");
-  await p.waitForTimeout(700);
-  await p.evaluate(() => (window.dispatchEvent(new CustomEvent("hubdeck:whats-new")), 0));
+  await p.goto(`http://localhost:1460/?demo=everyday&lang=${l}&version=1.1.1`);
   await p.waitForSelector(".wn");
-  await p.waitForTimeout(900);
-  const m = await p.evaluate(() => {
-    const r = (s) => document.querySelector(s).getBoundingClientRect(), o = r(".wn"), n = (v) => Math.round(v * 10) / 10;
-    const x = r(".wn-x"), d = r(".wn-details"), g = r(".wn-captions .is-on .wn-go"), f = r(".wn-view"), k = r(".wn-list"), key = r(".wn-key");
-    return { corners: { "close, right": n(o.right - x.right), "close, top": n(x.top - o.top), "details, left": n(d.left - o.left), "details, bottom": n(o.bottom - d.bottom), "button, right": n(o.right - g.right), "button, bottom": n(o.bottom - g.bottom), "film, right": n(o.right - f.right), "keys, left": n(key.left - o.left) }, list: n(k.height - f.height), inside: o.top >= 0 && o.bottom <= innerHeight && o.left >= 0 && o.right <= innerWidth };
-  });
-  const cut = (await clipped(p)).map((c) => c.text), name = `${l} ${th} ${w}x${h}`;
-  await p.screenshot({ path: path.join(out, `${l}-${th}-${w}.png`) });
+  await p.waitForTimeout(700);
+  await p.evaluate(() => document.querySelectorAll(".wn details").forEach((d) => (d.open = true)));
+  for (const id of await p.locator(".wn-list [data-new]").evaluateAll((e) => e.map((x) => x.dataset.new))) {
+    await p.locator(`.wn-list [data-new="${id}"]`).click();
+    await p.waitForTimeout(1000);
+    const m = await p.evaluate(() => {
+      const r = (s) => document.querySelector(s)?.getBoundingClientRect(), o = r(".wn"), out = [];
+      const words = document.createRange(), wide = (e) => (words.selectNodeContents(e), words.getBoundingClientRect());
+      const cap = [...document.querySelectorAll(".wn-cap :is(h2, p)")].map(wide), go = r(".wn-go"), foot = r(".wn-free"), stage = r(".n-stage");
+      if (o.top < 0 || o.bottom > innerHeight || o.left < 0 || o.right > innerWidth) out.push("out of the window");
+      if (Math.max(...cap.map((x) => x.bottom)) > foot.top - 2) out.push(`the caption ${Math.round(Math.max(...cap.map((x) => x.bottom)) - foot.top)} px into the footer`);
+      if (Math.max(...cap.map((x) => x.right)) > (go ? go.left - 8 : o.right - 20)) out.push(`the caption ${Math.round(Math.max(...cap.map((x) => x.right)) - (go?.left ?? o.right))} px into the button`);
+      if (cap[0].top < stage.bottom - 60) out.push("the caption is high up");
+      for (const e of document.querySelectorAll(".wn-list :is(b, span, small, p, h3)")) if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline") out.push(`cut in the list: ${e.textContent}`);
+      if (document.querySelector(".wn-list").scrollWidth > document.querySelector(".wn-list").clientWidth + 1) out.push("the list is wider than its place");
+      for (const e of document.querySelectorAll(".n-main .n-o text")) { const b = e.getBBox(); if (b.y > 200 && b.width > 92) out.push(`on the dial ${Math.round(b.width)}: ${e.textContent}`); }
+      return out;
+    });
+    const cut = (await clipped(p)).filter((x) => !x.outOfRow).map((x) => `cut: ${x.text}`);
+    if (m.length + cut.length) wrong.push(`${id}: ${[...new Set([...m, ...cut])].join(", ")}`);
+    if (["hubs", "two", "live", "assistant"].includes(id)) await p.screenshot({ path: path.join(out, `${l}-${th}-${w}-${id}.png`) });
+  }
   await p.locator(".wn-details").click();
   await p.waitForTimeout(400);
-  const c2 = (await clipped(p)).map((c) => c.text), e = await p.evaluate(() => { const o = document.querySelector(".wn").getBoundingClientRect(), a = document.querySelector(".wn-back-to").getBoundingClientRect(), x = document.querySelector(".wn-x").getBoundingClientRect(); return [a.left - o.left, a.top - o.top, o.right - x.right, x.top - o.top].map((v) => Math.round(v * 10) / 10); });
-  const off = Object.entries(m.corners).filter(([, v]) => Math.abs(v - 20) > 0.6), ok = !off.length && Math.abs(m.list) < 1 && m.inside && !cut.length && !c2.length && e.every((v) => Math.abs(v - 20) <= 0.6);
-  ok || bad++;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}: ${off.length ? off.map((x) => x.join(" ")).join(", ") : "20 px in every corner"}; the whole list ${e.join(" ")}${m.inside ? "" : "; out of the window"}${m.list ? `; list - film ${m.list}` : ""}${cut.length + c2.length ? `; cut: ${[...cut, ...c2].join(" | ")}` : ""}`);
-}));
+  const c2 = (await clipped(p)).map((x) => x.text);
+  if (c2.length) wrong.push(`the whole list: ${c2.join(" | ")}`);
+  await p.screenshot({ path: path.join(out, `${l}-${th}-${w}-list.png`) });
+  await c.close();
+  wrong.length + errors.length && bad++;
+  console.log(`${wrong.length + errors.length ? "FAIL" : "PASS"}  ${l} ${th} ${w}x${h}${wrong.length ? `\n      ${wrong.join("\n      ")}` : ""}${errors.length ? ` errors: ${errors.join(" | ")}` : ""}`);
+};
+for (let i = 0; i < RUNS.length; i += 4) await Promise.all(RUNS.slice(i, i + 4).map(one));
 await b.close();
 process.exit(bad ? 1 : 0);

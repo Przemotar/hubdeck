@@ -164,16 +164,21 @@ const PLACES: [&str; 6] = ["deck", "look", "games", "assistant", "services", "se
 /// What comes up by itself and what is done with it (the owner, 2026-12-27: to know what to change, what works and what does not):
 /// seen, pressed, put away. A new window or card adds its steps here and in the server's list of first words. Nothing of what
 /// a person typed is ever one: a search that found nothing is only that.
-const STEPS: [&str; 42] = [
+const STEPS: [&str; 47] = [
     "card.seen",
     "card.form",
     "card.sent",
     "card.coffee",
     "card.never",
+    "help.seen",
+    "help.sent",
+    "help.coffee",
     "news.seen",
     "news.picked",
     "news.tried",
+    "news.go",
     "news.details",
+    "news.coffee",
     "update.seen",
     "update.install",
     "update.later",
@@ -968,10 +973,14 @@ pub fn insights_get() -> View {
     })
 }
 
+/// A question nobody answered in this long holds nothing else back.
+const LEFT_ALONE_DAYS: i64 = 14;
+
 /// The question about reports stands in the window, or was answered in the last days: nothing else
 /// asks anything of the user then.
 pub(super) fn just_asked(days: i64) -> bool {
-    if insights_get().ask || insights_get().ask_wider {
+    let waits = insights_get();
+    if (waits.ask || waits.ask_wider) && days_between(&super::usage::since(), &today()).is_none_or(|d| d < LEFT_ALONE_DAYS) {
         return true;
     }
     with(|s| s.file.asked_on.as_deref().and_then(|d| days_between(d, &today())).is_some_and(|d| (0..days).contains(&d))).unwrap_or(false)
@@ -1132,6 +1141,7 @@ mod tests {
         settings.saver = SECRET.into();
         settings.ha_url = Some(format!("http://{SECRET}.local"));
         settings.language = SECRET.into();
+        settings.dial_face = "steel".into();
         let report = build(&settings, [&p, &q].into_iter(), BTreeMap::from([("keys".to_string(), 1)]), &Counts::default(), 7, true, false, None);
         let text = report.to_string();
         assert!(!text.contains("Secret") && !text.contains("Anna"), "{text}");
@@ -1140,7 +1150,7 @@ mod tests {
         assert_eq!(report["savers"], json!(["other"]));
         assert_eq!(report["actions"]["plugin"]["set"], 2);
         assert!(report["features"].as_array().unwrap().contains(&json!("homeAssistant")));
-        assert!(!report["features"].as_array().unwrap().contains(&json!("dialPlain")), "steel, as it came");
+        assert!(!report["features"].as_array().unwrap().contains(&json!("dialPlain")), "steel, picked");
         settings.dial_face = "plain".into();
         let report = build(&settings, [&p].into_iter(), BTreeMap::new(), &Counts::default(), 7, true, false, None);
         assert!(report["features"].as_array().unwrap().contains(&json!("dialPlain")));

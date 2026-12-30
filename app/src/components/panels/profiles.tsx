@@ -1,15 +1,12 @@
 import { type ControlRef, type ModuleKind } from "../../deck";
 import { getLanguage, type Key, localizeError, localizePreset, t, useLanguage } from "../../i18n";
-import { api, type AppInfo, DISCORD, editProfile, type EngineView, type InstalledItem, type Moved, type PresetSummary, type Profile, type ProfileSummary, triedPresets } from "../../engine";
+import { api, type AppInfo, editProfile, type EngineView, type InstalledItem, type Moved, type PresetSummary, type Profile, type ProfileSummary, triedPresets } from "../../engine";
 import { askInWindow, confirmed, told } from "../../confirm";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../Icon";
 import { invoke } from "@tauri-apps/api/core";
 import { PanelHead } from "./parts";
 import { InstalledPicker } from "../Inspector";
-import { osName, useAppVersion } from "../../update";
-import { share } from "../../share";
-import { REPO } from "./settings";
 
 // macOS has no listening to the music yet (engine/beat.rs: Windows only)
 export const IS_MAC = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
@@ -609,98 +606,3 @@ export function ForAppPanel({ view, kinds, onClose, onMade }: { view: EngineView
 
 /** `Photoshop.exe` -> `Photoshop`. */
 export const appName = (exe: string) => exe.replace(/\.exe$/i, "");
-
-/** Help and feedback in the top bar (owner's pick 1a, 2026-10-16: "Report a problem" was only in
- * Settings): a bug report with the short diagnostics filled in (his 2a), a feature idea, a
- * question. Its button says Feedback, the owner's pick of three (C, 2026-10-16: people should report). */
-export function HelpMenu() {
-  useLanguage();
-  const version = useAppVersion();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  useDismiss(open, ref, close);
-  const go = (url: string) => {
-    setOpen(false);
-    api.openLink(url).catch(() => {});
-  };
-  const report = () => {
-    const versionField = `&version=${encodeURIComponent(`HubDeck ${version ?? "?"}, ${osName()}`)}`;
-    share
-      .diagnosticsBrief()
-      .catch(() => "")
-      .then((brief) => go(`${REPO}/issues/new?template=bug.yml${versionField}${brief ? `&diagnostics=${encodeURIComponent(brief)}` : ""}`));
-  };
-  // without a GitHub account (owner's "1 a", 2026-11-01: the account is the biggest barrier to
-  // reports): the same short diagnostics go to the clipboard, the Discord opens, it is pasted in #help
-  const reportOnDiscord = () => {
-    const head = `HubDeck ${version ?? "?"}, ${osName()}`;
-    share
-      .diagnosticsBrief()
-      .catch(() => "")
-      .then((brief) => navigator.clipboard.writeText(brief ? `${head}
-${brief}` : head).catch(() => {}))
-      .then(() => {
-        go(DISCORD);
-        void told(t("help.discordReportCopied"), t("help.discordReportCopiedText"));
-      });
-  };
-  return (
-    <span className="pop-anchor help-menu" ref={ref}>
-      <button className="tool ghost" aria-haspopup="menu" aria-expanded={open} title={t("help.title")} onClick={() => setOpen((o) => !o)}>
-        <Icon name="message-square" />
-        <span className="tb-label">{t("help.button")}</span>
-      </button>
-      {open && (
-        <div className="popover help-pop" role="menu">
-          <div className="pop-label">{t("help.title")}</div>
-          <div className="menu-list">
-            <button role="menuitem" className="menu-row compact" onClick={report}>
-              <Icon name="alert" />
-              <span className="menu-text">
-                <b>{t("help.report")}</b>
-                <small>{t("help.reportHelp")}</small>
-              </span>
-            </button>
-            <button role="menuitem" className="menu-row compact" onClick={() => go(`${REPO}/issues/new?template=feature.yml`)}>
-              <Icon name="sparkles" />
-              <span className="menu-text">
-                <b>{t("help.suggest")}</b>
-              </span>
-            </button>
-            <button role="menuitem" className="menu-row compact" onClick={() => go(`${REPO}/discussions`)}>
-              <Icon name="message-square" />
-              <span className="menu-text">
-                <b>{t("help.ask")}</b>
-              </span>
-            </button>
-          </div>
-          <p className="help">{t("help.menuText")}</p>
-          {/* the server's one address (owner, 2026-10-30): no GitHub account needed */}
-          <div className="menu-list">
-            <button role="menuitem" className="menu-row compact" onClick={() => (setOpen(false), window.dispatchEvent(new CustomEvent("hubdeck:whats-new")))}>
-              <Icon name="sparkles" />
-              <span className="menu-text">
-                <b>{t("whatsNew.menu")}</b>
-              </span>
-            </button>
-            <button role="menuitem" className="menu-row compact" onClick={reportOnDiscord}>
-              <Icon name="alert" />
-              <span className="menu-text">
-                <b>{t("help.discordReport")}</b>
-                <small>{t("help.discordReportHelp")}</small>
-              </span>
-            </button>
-            <button role="menuitem" className="menu-row compact" onClick={() => go(DISCORD)}>
-              <Icon name="users" />
-              <span className="menu-text">
-                <b>{t("help.discord")}</b>
-                <small>{t("help.discordHelp")}</small>
-              </span>
-            </button>
-          </div>
-        </div>
-      )}
-    </span>
-  );
-}

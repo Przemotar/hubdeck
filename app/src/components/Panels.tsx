@@ -1,5 +1,5 @@
 // The window's panels, one file for each kind in `panels/`; others take them from here.
-export { controlName, askUninstall, movedNote, Logo, PresetList, useDismiss, useApps, appIcon, useLinkedIcons, ControlMenu, ProfileKeys, ProfilesList, ForAppPanel, appName, HelpMenu } from "./panels/profiles";
+export { controlName, askUninstall, movedNote, Logo, PresetList, useDismiss, useApps, appIcon, useLinkedIcons, ControlMenu, ProfileKeys, ProfilesList, ForAppPanel, appName } from "./panels/profiles";
 export { EffectFields } from "./panels/effects";
 export { Sheet, ScopeTag, PanelHead } from "./panels/parts";
 export { EdgeSettings } from "./panels/edge";

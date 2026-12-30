@@ -42,6 +42,11 @@ pub async fn living_gpu() -> bool {
     tauri::async_runtime::spawn_blocking(|| super::gpu::get().is_some()).await.unwrap_or(false)
 }
 
+#[tauri::command]
+pub fn gpu_left_alone() -> bool {
+    super::gpu_guard::left_alone()
+}
+
 /// The scenes this computer's card cannot run (`canvas::left_out`): the window leaves their presets
 /// out of its lists.
 #[tauri::command]
@@ -1656,10 +1661,9 @@ pub fn api_run_set(engine: State<'_, Engine>, on: bool) -> Res<()> {
     Ok(())
 }
 
-/// The window's language, for the words the deck shows (`en` or `pl`).
 #[tauri::command]
 pub fn language_set(engine: State<'_, Engine>, language: String) -> Res<()> {
-    let language = if language == "pl" { "pl" } else { "en" };
+    let language = super::localize::spoken(&language);
     let changed = {
         let mut s = engine.lock();
         let changed = s.store.settings.language != language;

@@ -1,25 +1,35 @@
-// What's new (the owner's own shape, 2026-12-23) on a test copy, virtual modules, the window off screen: it comes up by itself once for somebody
-// who updated, the preview goes on by itself and its film plays, a scene goes on trial and the window comes back
-// after Undo, the details have every version, Escape closes, it does not come again; a first install never sees it.
-//   node scripts/ui/whats-new.mjs <hubdeck.exe> [out-dir]
+// What's new on test copies, virtual modules, the window off screen: once for somebody who updated, with every version they missed; the scenes
+// go on by themselves until somebody picks; every button leads to what it names; a scene goes on trial and the window comes back after Undo;
+// the whole list, Escape, arrows and Tab; calm with reduced motion; a first install never sees it. The version is told to the window here.
+//   node scripts/ui/whats-new.mjs <hubdeck.exe> [out-dir] [only,names]
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { clipped } from "./clipped.mjs";
+import { tellVersion } from "./hidden-copy.mjs";
 import { screenClean } from "./screen.mjs";
 const { chromium } = createRequire(new URL("./package.json", import.meta.url))("playwright-core");
-const exe = path.resolve(process.argv[2]), out = path.resolve(process.argv[3] ?? "logs/whats-new"), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const exe = path.resolve(process.argv[2]), out = path.resolve(process.argv[3] ?? "logs/whats-new"), only = process.argv[4]?.split(","), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(out, { recursive: true });
 let bad = 0;
 const profile = { version: 1, id: "5e0c7b1a-1111-4222-8333-944445555666", name: "Deck", apps: [], pages: [], controls: { "keys.0": { action: "core.media", params: { command: "playPause" }, look: { label: "Play", icon: "play" } } } };
-async function run([name, lang, theme, w, h], port) {
-  const dir = path.join(os.tmpdir(), `hubdeck-new-${name}`), lines = [], check = (what, ok, more = "") => (ok || bad++, lines.push(`${ok ? "PASS" : "FAIL"}  ${name}: ${what}${more ? `: ${more}` : ""}`));
+const RUNS = [
+  { name: "skipped-pl", lang: "pl", theme: "dark", size: [1280, 820], version: "1.1.1", mark: null, first: "hubs", versions: ["1.1.1", "1.1", "1.0.1", "1.0", "0.2.9", "0.2.8"], title: /ominęło/, buttons: true },
+  { name: "one-pl", lang: "pl", theme: "dark", size: [1280, 820], version: "1.1.0", mark: "1.0", first: "hubs", versions: [], title: /w 1\.1$/, yours: /^7 z tych nowości/, keyboard: true },
+  { name: "updated-ja", lang: "ja", theme: "light", size: [960, 640], version: "1.1.1", mark: "1.1", first: "hubs", versions: ["1.1.1", "1.1"], title: /1\.1/, calm: true },
+  { name: "first-install", lang: "en", theme: "dark", size: [1280, 820], version: "1.1.1", fresh: true },
+].filter((r) => !only || only.includes(r.name));
+const LEADS = {
+  hubs: ".wn-pages h2", lamp: '[data-action-row="core.lamp"]', twitch: "#svc-twitch", keep: "#motion-keep", clip: '[data-action-row="core.clip"]', camera: '[data-action-row="core.camera"]', two: ".dk-ctl.is-selected", pages: '[data-action-row="core.nextPage"]',
+  window: ".finder.is-open #find", assistant: '[data-place="assistant"][aria-current="page"]', change: ".change-panel", self: ".can-group", dial: "#dial-face", live: '[data-action-row="core.cutout"]', icons: "#icon-material", start: ".tour-page",
+};
+async function run(r, port) {
+  const { name, lang } = r, dir = path.join(os.tmpdir(), `hubdeck-new-${name}`), lines = [], check = (what, ok, more = "") => (ok || bad++, lines.push(`${ok ? "PASS" : "FAIL"}  ${name}: ${what}${more ? `: ${more}` : ""}`));
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(path.join(dir, "profiles"), { recursive: true });
-  const fresh = name === "first-install";
-  if (!fresh) {
+  if (!r.fresh) {
     fs.writeFileSync(path.join(dir, "profiles", `${profile.id}.json`), JSON.stringify(profile));
     fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ onboarded: true, autoSwitch: false, autoProfiles: false, active: profile.id, fallback: profile.id, language: lang }));
   }
@@ -29,93 +39,113 @@ async function run([name, lang, theme, w, h], port) {
     for (let i = 0; i < 80 && !browser; i++) browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => sleep(400).then(() => null));
     for (let i = 0; i < 60 && !(win = browser.contexts()[0]?.pages().find((p) => /localhost/.test(p.url()))); i++) await sleep(250);
     win.setDefaultTimeout(12000);
-    await win.evaluate(([l, th]) => (localStorage.clear(), localStorage.setItem("hubdeck.language", l), localStorage.setItem("hubdeck.theme", th), 0), [lang, theme]);
-    await win.setViewportSize({ width: w, height: h });
+    await tellVersion(win, r.version);
+    await win.evaluate(([l, th, mark]) => (localStorage.clear(), localStorage.setItem("hubdeck.language", l), localStorage.setItem("hubdeck.theme", th), mark && localStorage.setItem("hubdeck.whatsNewSeen", mark), 0), [lang, r.theme, r.mark]);
+    if (r.calm) await win.emulateMedia({ reducedMotion: "reduce" });
+    await win.setViewportSize({ width: r.size[0], height: r.size[1] });
     await win.reload();
-    if (fresh) {
+    if (r.fresh) {
       await win.waitForSelector(".tour-page");
       await win.locator(".tour-head .ghost").click();
       await win.waitForSelector(".change-panel");
       await sleep(2500);
       check("somebody new does not see it", !(await win.locator(".wn").count()));
       check("nothing is new since the last version", !/\d/.test(await win.locator('[data-go="can"] small').innerText()), await win.locator('[data-go="can"] small').innerText());
+      check("and this version counts as seen", (await win.evaluate(() => localStorage.getItem("hubdeck.whatsNewSeen"))) === r.version);
       return;
     }
     await win.waitForSelector(".wn");
-    await sleep(1500);
+    await sleep(1200);
     const shot = async (n) => fs.writeFileSync(path.join(out, `${name}-${n}.png`), await win.screenshot({ timeout: 15000 }));
-    const words = async (where) => { const c = await clipped(win); check(`no word is cut: ${where}`, !c.length, c.map((x) => x.text).join(" | ")); };
+    const words = async (where) => { const c = (await clipped(win)).filter((x) => !x.outOfRow); check(`no word is cut: ${where}`, !c.length, c.map((x) => x.text).join(" | ")); };
     const now = () => win.locator('.wn-list [aria-current="true"]').getAttribute("data-new");
-    check("it comes up by itself", true, `${await win.locator(".wn-list button").count()} things`);
-    check("its film plays", await win.evaluate(() => [...document.querySelectorAll(".wn video")].some((v) => !v.paused && v.currentTime > 0)));
+    const again = async () => (await win.evaluate(() => (window.dispatchEvent(new CustomEvent("hubdeck:whats-new")), 0)), await win.waitForSelector(".wn-list"));
+    check("it comes up by itself", true, await win.locator("#wn-title").innerText());
+    check("its title says which news it is", r.title.test(await win.locator("#wn-title").innerText()));
+    check("the versions somebody missed, newest first", (await win.locator(".wn-list h2 > b").allInnerTexts()).join() === r.versions.join(), (await win.locator(".wn-list h2 > b").allInnerTexts()).join(" "));
+    if (r.yours) check("how many came from people", r.yours.test(await win.locator(".wn-head .wn-yours").innerText()), await win.locator(".wn-head .wn-yours").innerText());
+    check("the biggest thing plays first", (await now()) === r.first, await now());
+    check("at most three ordinary things stand open in a version, the rest is folded", await win.locator(".wn-list section").evaluateAll((l) => l.every((s) => s.querySelectorAll(":scope > .wn-mid").length <= 3 && !s.querySelector("details[open]"))));
+    check("one scene is drawn", (await win.locator(".n-act").count()) === 1);
     await shot("1");
-    await words("the list");
-    const first = await now();
-    await sleep(6500);
-    check("the preview goes on by itself", (await now()) !== first, `${first} -> ${await now()}`);
-    // a pick shows at once and stays (the owner, 2026-12-23: switching was very slow)
-    await sleep(2500);
-    const slow = [];
-    for (const id of ["icons", "change", "dial", "smooth", "self", "keys", "window", "scenes"]) {
-      const ms = await win.evaluate(
-        (id) =>
-          new Promise((done) => {
-            const from = performance.now(), v = () => document.querySelector(`.wn-shot.is-on[data-film="${id}"] video`);
-            const look = () => (v() && !v().paused && v().readyState > 2 ? done(performance.now() - from) : performance.now() - from > 3000 ? done(3000) : requestAnimationFrame(look));
-            document.querySelector(`[data-new="${id}"]`).click();
-            look();
-          }),
-        id,
-      );
-      slow.push([id, Math.round(ms)]);
-      if (id === "change") (await sleep(900), await shot("5-change"));
-      else await sleep(250);
+    await words("the stage");
+    if (r.calm) {
+      check("nothing moves with reduced motion", (await win.evaluate(() => document.querySelector(".wn").getAnimations({ subtree: true }).filter((a) => a.playState === "running").length)) === 0);
+      await sleep(8500);
+      check("and it goes nowhere by itself", (await now()) === r.first, await now());
+    } else {
+      const first = await now();
+      await sleep(7600);
+      check("it goes on by itself", (await now()) !== first, `${first} -> ${await now()}`);
+      check("the scene before is gone", await win.waitForFunction(() => document.querySelectorAll(".n-act").length === 1, null, { timeout: 2500 }).then(() => true, () => false));
     }
-    check("a pick plays its film within 120 ms", slow.every(([, ms]) => ms <= 120), slow.map((x) => x.join(" ")).join(", "));
-    await sleep(9800);
-    check("and stays with it", (await now()) === "scenes", await now());
-    for (const id of ["scenes"]) {
-      await win.locator(`[data-new="${id}"]`).click();
-      await win.locator(".wn-captions .is-on .wn-go").click();
+    if (r.keyboard) {
+      await win.locator('[data-new="hubs"]').click();
+      await win.keyboard.press("ArrowDown");
+      check("the arrows pick the next", (await now()) === "lamp" && (await win.evaluate(() => document.activeElement.dataset.new)) === "lamp");
+      let inside = true;
+      for (let i = 0; i < 30; i++) (await win.keyboard.press(i < 20 ? "Tab" : "Shift+Tab"), (inside &&= await win.evaluate(() => !!document.activeElement.closest(".wn"))));
+      check("Tab stays in the window", inside);
+      await sleep(8500);
+      check("what was picked stays", (await now()) === "lamp", await now());
+    }
+    if (r.buttons) {
+      await win.locator('[data-new="scenes"]').click();
+      await win.locator(".wn-go").click();
       await win.waitForSelector(".change-bar");
       await sleep(900);
-      check(`${id}: on trial over the deck, the window stands aside`, !(await win.locator(".wn").count()), await win.locator(".change-bar b").innerText());
-      await shot("2-trial");
+      check("scenes: on trial over the deck, the window stands aside", !(await win.locator(".wn").count()), await win.locator(".change-bar b").innerText());
+      await shot("trial");
       await win.locator(".change-bar .tool").last().click();
       await win.waitForSelector(".wn");
-      check(`${id}: after Undo the window is back at it`, (await now()) === id);
+      check("scenes: after Undo the window is back at it", (await now()) === "scenes");
+      for (const [id, there] of Object.entries(LEADS)) {
+        await win.evaluate(() => (localStorage.removeItem("hubdeck.whatsNewSeen"), 0));
+        await win.reload();
+        await win.waitForSelector(".wn");
+        const row = win.locator(`[data-new="${id}"]`);
+        if (!(await row.isVisible())) await row.evaluate((e) => (e.closest("details").open = true));
+        await row.click();
+        const says = await win.locator(".wn-go").innerText();
+        await sleep(900);
+        const dead = await win.evaluate(() => [...document.querySelectorAll(".n-act :is(.n-cam, .n-screen > div, .n-to1, .n-to2, .n-l1, .n-l2, .n-v1, .n-v2, .n-v3, .n-ask p, .n-chat p, .n-win, .n-res, .n-pre, .n-tap, .n-turn, .n-arc, .n-ring, .n-while, .n-zoom, .n-flipa, .n-flipb, .n-spin, .n-swap, .n-side, .n-rim)")].filter((e) => !e.getAnimations().some((a) => a.playState === "running")).map((e) => e.getAttribute("class") ?? e.tagName));
+        check(`${id}: every part that moves moves`, !dead.length, [...new Set(dead)].join(" "));
+        await win.locator(".wn-go").click();
+        const at = await win.locator(there).first().waitFor({ timeout: 6000 }).then(() => true, () => false);
+        await sleep(700);
+        const seen = at && (await win.locator(there).first().evaluate((e) => { const b = e.getBoundingClientRect(); return b.height > 0 && b.top < innerHeight - 10 && b.bottom > 0; }));
+        check(`${id}: "${says}" leads there`, seen && (id === "hubs") === !!(await win.locator(".wn").count()));
+        if (["two", "lamp", "live", "keep"].includes(id)) await shot(`leads-${id}`);
+      }
+      await win.locator(".tour-head .ghost").click();
+      await win.waitForSelector(".sh-rail");
+      await again();
+      check("from the menu: this line's news", /1\.1/.test(await win.locator("#wn-title").innerText()), await win.locator("#wn-title").innerText());
+      await win.keyboard.press("Escape");
+    } else {
+      await win.locator(".wn-details").click();
+      await win.waitForSelector(".wn-pages h2");
+      await sleep(400);
+      check("the whole list has every version", (await win.locator(".wn-log nav button").count()) >= 24, String(await win.locator(".wn-log nav button").count()));
+      await shot("list");
+      await words("the whole list");
+      await win.keyboard.press("Escape");
+      await win.waitForSelector(".wn-list");
+      await win.keyboard.press("Escape");
     }
-    await win.locator('[data-new="change"]').click();
-    await sleep(2600);
-    await shot("3");
-    await win.locator(".wn-details").first().click();
-    await win.waitForSelector(".wn-pages h2");
-    await sleep(400);
-    check("the details have every version", (await win.locator(".wn-log nav button").count()) >= 24, String(await win.locator(".wn-log nav button").count()));
-    check("in the person's language", lang !== "pl" || /Okno od nowa/.test(await win.locator(".wn-pages article").first().innerText()));
-    await shot("4");
-    await words("the details");
-    await win.keyboard.press("Escape");
-    await win.waitForSelector(".wn-list");
-    await win.keyboard.press("Escape");
     await sleep(400);
     check("Escape closes it", !(await win.locator(".wn").count()));
-    // where the buttons lead, from Help and feedback's way in
-    for (const [id, there] of [["icons", "#icon-material"], ["dial", "#dial-face"], ["change", ".change-panel"], ["window", ".finder.is-open"], ["keys", ".can-group"]]) {
-      await win.evaluate(() => (window.dispatchEvent(new CustomEvent("hubdeck:whats-new")), 0));
-      await win.locator(`[data-new="${id}"]`).click();
-      await win.locator(".wn-captions .is-on .wn-go").click();
-      check(`${id}: the button leads there`, await win.locator(there).first().waitFor({ timeout: 6000 }).then(() => true, () => false));
-      await win.keyboard.press("Escape");
-      await sleep(300);
-    }
+    check("the version is remembered", (await win.evaluate(() => localStorage.getItem("hubdeck.whatsNewSeen"))) === r.version);
     await win.reload();
     await win.waitForSelector(".sh-rail");
     await sleep(2000);
     check("it does not come again", !(await win.locator(".wn").count()));
+    const want = r.buttons ? ["news.seen", "news.picked", "news.tried", "news.details"] : r.keyboard ? ["news.seen", "news.picked", "news.details"] : ["news.seen", "news.details"];
+    const steps = await win.evaluate(() => window.__steps);
+    check("it counts what was seen and pressed", want.every((s) => steps.includes(s)), [...new Set(steps)].join(" "));
   } catch (e) {
     if (win) fs.writeFileSync(path.join(out, `${name}-failed.png`), await win.screenshot().catch(() => Buffer.alloc(0)));
-    check("the walk", false, e.message.split("\n")[0]);
+    check("the walk", false, e.message.split("\n").slice(0, 3).join(" "));
   } finally {
     await browser?.close().catch(() => {});
     spawnSync("taskkill", ["/F", "/T", "/PID", String(app.pid)]);
@@ -123,5 +153,5 @@ async function run([name, lang, theme, w, h], port) {
     console.log(lines.join("\n"));
   }
 }
-await Promise.all([["pl-dark", "pl", "dark", 1440, 900], ["ja-small", "ja", "light", 960, 640], ["first-install", "en", "dark", 1280, 820]].map((r, i) => run(r, 9651 + i * 2)));
+for (let i = 0; i < RUNS.length; i += 3) await Promise.all(RUNS.slice(i, i + 3).map((r, k) => run(r, 9651 + (i + k) * 2)));
 process.exit(bad ? 1 : 0);

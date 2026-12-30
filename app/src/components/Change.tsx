@@ -5,7 +5,9 @@ import { getLanguage, localizeAction, t, useLanguage, type Key } from "../i18n";
 import { ideasIn } from "../ideas";
 import { withTemplate } from "../lookTemplates";
 import { themeName } from "../looks";
+import { Demo } from "./Demo";
 import { Icon } from "./Icon";
+import { InsightsCard, useInsightsAsks } from "./Insights";
 import { wearScene } from "./LookScenes";
 import { NoneThumb, Thumb } from "./Thumb";
 import { type CanPlace, newCans, WhatCan } from "./WhatCan";
@@ -66,10 +68,13 @@ function TipCard({ onError }: { onError: (m: string) => void }) {
   if (!tip) return null;
   const answer = (keep: boolean) => api.tipAnswer(tip, keep).then(() => setTip(null), (e) => onError(String(e)));
   return (
-    <div className="tip-card" role="group" aria-label={t("tip.ask")}>
-      <p>{t(`tip.${tip}` as Key)}</p>
-      <b>{t("tip.ask")}</b>
-      <div className="tip-answers">
+    <div className="ask-card" role="group" aria-labelledby="tip-title">
+      <Demo id={tip} />
+      <div>
+        <b id="tip-title">{t(`show.${tip}` as Key)}</b>
+        <p>{t(`show.${tip}.say` as Key)}</p>
+      </div>
+      <div className="ask-row">
         <button className="tool primary" onClick={() => answer(true)}>
           {t("tip.keep")}
         </button>
@@ -155,6 +160,11 @@ export function ChangePanel({ view, keys, actions, actionsAt, onForApp, kinds, o
   const [query, setQuery] = useState("");
   const [lines, setLines] = useState<ChangeLine[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const asks = useInsightsAsks();
+  const [consent, setConsent] = useState(asks);
+  useEffect(() => {
+    if (asks) setConsent(true);
+  }, [asks]);
   const [leftOut, setLeftOut] = useState<Parameters<typeof canRun>[1]>([]);
   const top = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -276,7 +286,7 @@ export function ChangePanel({ view, keys, actions, actionsAt, onForApp, kinds, o
           </>
         ) : (
           <>
-            <TipCard onError={setError} />
+            {consent ? <InsightsCard /> : <TipCard onError={setError} />}
             <h2 ref={top} tabIndex={-1}>
               {t("change.title")}
             </h2>

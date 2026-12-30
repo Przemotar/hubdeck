@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, editProfile, type Look, baseKind, canRun, DISCORD, inSeasonFirst, outOfSeason, SEASON_ICON, presetLights, presetThumb, PRESETS_HIDDEN, SAVER_FROM_LOOK, seasonDates, seasonOf, controlId, FX_GROUPS, FX_PENDING, FX_RETIRED, GPU_KINDS, fxName, layersOf, SKINS, THEMES, useKeysFrame, type DeckEffects, type EngineView, type FrameCost, type FxKind, type FxLayer, type MyLook, type Profile, type Skin } from "../engine";
 import { getLanguage, t, useLanguage, type Key } from "../i18n";
 import { Icon } from "./Icon";
+import { NoGpu } from "./NoGpu";
 import { NoneThumb, Thumb } from "./Thumb";
 import { GONE, LIGHTS, loadTrials, themeName, themeOf, type Trial } from "../looks";
 import { FX_COST, FX_ORDER, FxOptions, skinned } from "./Panels";
@@ -198,13 +199,11 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
   const [skinMoved, setSkinMoved] = useState(false);
   const [cost, setCost] = useState<FrameCost | null>(null);
   const [rate, setRate] = useState<{ fps: number; cpu: number | null } | null>(null);
-  const [gpu, setGpu] = useState(true);
   const [leftOut, setLeftOut] = useState<FxKind[]>([]);
   const [trials, setTrials] = useState<Trial[]>([]);
 
   useEffect(() => {
     api.looksList().then((l) => setMine(Array.isArray(l) ? l : [])).catch(() => {});
-    api.livingGpu().then(setGpu).catch(() => {});
     api.livingPicking();
     api.livingLeftOut().then((l) => setLeftOut(Array.isArray(l) ? l : [])).catch(() => {});
     loadTrials().then(setTrials);
@@ -538,7 +537,7 @@ export function DeckLook({ view, keysModule, keysCount = 15, keysTurn = 0, onClo
               </button>
             </div>
           )}
-          {!gpu && <p className="help warn">{t("effects.noGpu")}</p>}
+          <NoGpu />
           {tab === "presets" || !MIXER ? (
             <>
               {mine.length > 0 && (

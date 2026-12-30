@@ -1795,6 +1795,7 @@ export const api = {
   deckRate: () => invoke<{ fps: number; cpu: number | null }>("deck_rate"),
   frameCost: () => invoke<FrameCost>("frame_cost"),
   livingGpu: () => invoke<boolean>("living_gpu"),
+  gpuLeftAlone: () => invoke<boolean>("gpu_left_alone"),
   /** The scenes this computer's card cannot run (a Windows PC without a Vulkan driver): `canRun`. */
   livingLeftOut: () => invoke<FxKind[]>("living_left_out"),
   /** A place where scenes are picked is open: the engine makes ready the ones nobody wears. */
@@ -1821,7 +1822,8 @@ export const api = {
   letterDue: () => invoke<boolean>("letter_due"),
   letterShown: () => invoke<void>("letter_shown"),
   letterNever: () => invoke<void>("letter_never"),
-  letterSend: (kind: string, text: string, contact: string) => invoke<void>("letter_send", { kind, text, contact }),
+  letterSend: (kind: string, text: string, contact: string, details?: string) => invoke<void>("letter_send", { kind, text, contact, details: details ?? null }),
+  letterCoffee: () => invoke<void>("letter_coffee"),
   insights: () => invoke<InsightsView>("insights_get"),
   insightsReport: (asked: boolean) => invoke<unknown>("insights_report", { asked }),
   /** Whether the report of who said yes before 0.3.0 may say more. */
@@ -2072,7 +2074,8 @@ export interface EngineView {
   profile: Profile | null;
   catalog: Catalog | null;
   icons: IconDef[];
-  error: { control: string; message: string; hub?: string } | null;
+  error: { control: string; message: string; why?: string; name?: string; hub?: string } | null;
+  closeError: () => void;
   reloadProfile: () => void;
 }
 
@@ -2084,7 +2087,6 @@ export function useEngine(hub?: string): EngineView {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [icons, setIcons] = useState<IconDef[]>([]);
   const [error, setError] = useState<EngineView["error"]>(null);
-  const errorTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (!inTauri()) return;
@@ -2093,11 +2095,7 @@ export function useEngine(hub?: string): EngineView {
     const unlisten = [
       // a plugin was installed: its actions join the library
       listen("engine://catalog", () => api.catalog().then(setCatalog)),
-      listen<{ control: string; message: string; hub?: string }>("engine://error", (e) => {
-        setError(e.payload);
-        window.clearTimeout(errorTimer.current);
-        errorTimer.current = window.setTimeout(() => setError(null), 6000);
-      }),
+      listen<NonNullable<EngineView["error"]>>("engine://error", (e) => setError(e.payload)),
     ];
     const state = follow<EngineState>((on) => listen<EngineState>("engine://state", (e) => on(e.payload)), api.state, setState);
     return () => (state(), unlisten.forEach((p) => p.then((u) => u())));
@@ -2117,7 +2115,7 @@ export function useEngine(hub?: string): EngineView {
   const seen = useRef(new Map<string, Profile>());
   if (profile) seen.current.set(profile.id, profile);
   const shown = state?.hubs && profile?.id !== state.active ? (seen.current.get(state.active ?? "") ?? null) : profile;
-  return { state, whole, hub, profile: shown, catalog, icons, error: error?.hub && error.hub !== hub ? null : error, reloadProfile };
+  return { state, whole, hub, profile: shown, catalog, icons, error: error?.hub && error.hub !== hub ? null : error, closeError: () => setError(null), reloadProfile };
 }
 
 /** A monitor as `names_list` gives it: its number (from 1) and its own name, empty when it gives none. */

@@ -32,7 +32,7 @@ try {
   const win = await page(/localhost(:\d+)?\/?$|localhost(:\d+)?\/index/);
   win.on("pageerror", (e) => check("no error in the page", false, e.message));
   win.setDefaultTimeout(10000);
-  await win.evaluate(() => localStorage.setItem("hubdeck.whatsNewSeen", "1.0"));
+  await win.evaluate(() => localStorage.setItem("hubdeck.whatsNewSeen", "99.0"));
   await win.waitForSelector('[data-place="look"]');
   await sleep(1500);
   for (const b of await win.locator(".sheet-backdrop button, .confirm button").all()) await b.click({ timeout: 500 }).catch(() => {});

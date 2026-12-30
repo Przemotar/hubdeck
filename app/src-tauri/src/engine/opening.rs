@@ -390,10 +390,13 @@ pub fn why(message: &str, words: Words) -> String {
         "not connected",
         "not answer",
         "is not running",
+        "error sending request",
+        "connection reset",
+        "failed to lookup",
     ]) {
         words.pick("It does not answer", "Nie odpowiada", "応答がありません").into()
     } else if has(&["set a target", "pick a", "pick the ", "set the ", "set an ", "first", "round button", "there is no folder", "whole path", "sign-in", "connect twitch"]) {
-        words.pick("Set it up in the window", "Ustaw to w oknie HubDecka", "ウィンドウで設定してください").into()
+        words.pick(SET_UP.0, SET_UP.1, SET_UP.2).into()
     } else if let Some((_, code)) = low.split_once(" answered ") {
         let code: String = code.chars().take_while(char::is_ascii_digit).collect();
         format!("{} {code}", words.pick("It answered", "Odpowiedź:", "応答:"))
@@ -401,6 +404,18 @@ pub fn why(message: &str, words: Words) -> String {
         // `cannot open "x": the system's words`
         let said = message.split_once("\": ").map_or(message, |(_, m)| m).trim().trim_end_matches('.');
         if said.chars().count() > 60 { said.chars().take(58).collect::<String>().trim_end().to_string() + "…" } else { said.into() }
+    }
+}
+
+const SET_UP: (&str, &str, &str) = ("Set it up in the window", "Ustaw to w oknie HubDecka", "ウィンドウで設定してください");
+
+/// The same for the window, which cannot send anyone to the window.
+pub fn why_in_window(message: &str, words: Words) -> String {
+    let said = why(message, words);
+    if said == words.pick(SET_UP.0, SET_UP.1, SET_UP.2) {
+        words.pick("Something in it is not set yet", "Coś w nim nie jest jeszcze ustawione", "まだ設定されていない項目があります").into()
+    } else {
+        said
     }
 }
 
@@ -423,7 +438,7 @@ fn is_key(place: &str) -> bool {
 }
 
 /// A key's own words, else the last part of what it opens.
-fn name_of(b: &Binding) -> String {
+pub(super) fn name_of(b: &Binding) -> String {
     let label = b.look.label.as_deref().map(|l| l.replace('\n', " ").trim().to_string()).filter(|l| !l.is_empty() && !l.contains('{'));
     label.unwrap_or_else(|| {
         let target = ["target", "game", "command", "url", "entity"].iter().map(|k| param_str(&b.params, k)).find(|v| !v.is_empty()).unwrap_or("");

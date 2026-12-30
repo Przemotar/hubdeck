@@ -61,8 +61,9 @@ test("the coffee button leads on to Ko-fi and is counted by day, robots are not"
     assert.equal(r.headers.get("location"), "https://ko-fi.com/przemotar");
     assert.equal(r.headers.get("set-cookie"), null);
   }
+  for (const from of ["news", "somebody", "cup"]) await mf.dispatchFetch(`http://local/coffee?from=${from}`, { redirect: "manual", headers: { "user-agent": "Mozilla/5.0" } });
   const { json } = await stats();
-  assert.deepEqual(json.clicks.map((c) => [c.what, c.n]), [["coffee", 2]]);
+  assert.deepEqual(json.clicks.map((c) => [c.what, c.n]).sort(), [["coffee", 3], ["coffee.cup", 1], ["coffee.news", 1]], "by the place it was pressed in, a place of nobody's is none");
   const { results } = await db.prepare("SELECT * FROM clicks").all();
   assert.deepEqual(Object.keys(results[0]), ["day", "what", "n"], "nothing about who");
   assert.equal((await call("POST", "/coffee")).status, 404);

@@ -132,12 +132,12 @@ async function walk(r, port) {
       await press(10);
       check("the button over the deck has a dot: a question waits", await win.locator(".change-chip .chip-dot").waitFor({ timeout: 6000 }).then(() => true, () => false));
       await win.locator(".change-chip").click();
-      check("the question comes once a key lit up by itself", await win.locator(".tip-card").waitFor({ timeout: 6000 }).then(() => true, () => false));
+      check("the question comes once a key lit up by itself", await win.locator(".ask-card").waitFor({ timeout: 6000 }).then(() => true, () => false));
       await shot("tip");
       await words("the question");
-      await win.locator(".tip-card .tool").nth(1).click();
+      await win.locator(".ask-card .tool").nth(1).click();
       await sleep(700);
-      check("\"Don't\" switches it off, and the question goes", file("settings.json").motion?.next === false && !(await win.locator(".tip-card").count()));
+      check("\"Don't\" switches it off, and the question goes", file("settings.json").motion?.next === false && !(await win.locator(".ask-card").count()));
     }
     if (r.again) {
       // the same from the list of what it can do, left in the middle

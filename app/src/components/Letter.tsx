@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { buyCoffee } from "../coffee";
 import { api } from "../engine";
 import { t, useLanguage, type Key } from "../i18n";
 import { Icon } from "./Icon";
@@ -13,8 +14,6 @@ import { LETTER_SCENE, SIGNATURE } from "./letterScene";
 const OPEN = "hubdeck:letter";
 export const openLetter = () => window.dispatchEvent(new Event(OPEN));
 
-/** Our own address, which leads on to Ko-fi: the server counts how often it is opened a day, nothing about who (`server/insights`). */
-const COFFEE = "https://hubdeck-insights.przemotar.workers.dev/coffee";
 const KINDS = ["missing", "trouble", "like"] as const;
 /** The window is left alone this long before the card may come. */
 const QUIET_MS = 20_000;
@@ -122,7 +121,7 @@ function LetterCard({ form, onClose }: { form: boolean; onClose: () => void }) {
     </svg>
   );
   const coffee = (
-    <button className="letter-coffee" onPointerEnter={joy} onFocus={joy} onClick={() => (api.insightsStep("card.coffee"), api.openLink(COFFEE).catch(() => {}))}>
+    <button className="letter-coffee" onPointerEnter={joy} onFocus={joy} onClick={() => buyCoffee("card")}>
       <Icon name="coffee" />
       {t("letter.coffee")}
     </button>

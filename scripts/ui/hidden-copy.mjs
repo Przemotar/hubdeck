@@ -55,6 +55,19 @@ export async function copy(program, name, port, { env = {}, files = {}, settings
   return { app, page, dir, errors, api, invoke, put, input, log, end };
 }
 
+/** Tells the window its version (`plugin:app|version`), so that a build says what a later release will; the counters' steps are kept, too. */
+export const tellVersion = (page, first) =>
+  page.addInitScript((first) => {
+    const real = window.fetch;
+    window.__steps = JSON.parse(sessionStorage.getItem("steps") ?? "[]");
+    window.fetch = (url, init) => {
+      const at = decodeURIComponent(String(url?.url ?? url));
+      if (/ipc.*plugin:app\|version$/.test(at)) return Promise.resolve(new Response(JSON.stringify(sessionStorage.getItem("version") ?? first), { headers: { "Tauri-Response": "ok", "Content-Type": "application/json" } }));
+      if (/ipc.*insights_step$/.test(at)) sessionStorage.setItem("steps", JSON.stringify(window.__steps = [...window.__steps, Object.values(JSON.parse(new TextDecoder().decode(typeof init.body === "string" ? new TextEncoder().encode(init.body) : init.body)))[0]]));
+      return real(url, init);
+    };
+  }, first);
+
 /** The lamps that stand in, and every command they got. */
 export async function lamps(seconds = 3600) {
   const python = path.join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");

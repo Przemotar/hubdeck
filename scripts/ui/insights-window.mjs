@@ -35,12 +35,13 @@ try {
     await page.goto(`${base}?demo&insights=ask&lang=${lang}&theme=${theme}`);
     await page.locator(".dk-ctl").first().waitFor();
     await page.waitForTimeout(600);
-    const banner = page.locator(".banner", { has: page.locator(".tool.primary") }).first();
+    const banner = page.locator(".ask-card");
     check(`${lang}: the question is there`, await banner.isVisible());
     const text = await banner.innerText();
-    check(`${lang}: the banner has no yes of its own`, (await banner.locator("button").count()) === 2, text.replace(/\s+/g, " ").slice(0, 60));
+    check(`${lang}: what is sent and what never is stand beside the yes and the no`, (await banner.locator(".ask-what li").count()) === 2 && (await banner.locator(".ask-row button").count()) === 2, text.replace(/\s+/g, " ").slice(0, 60));
+    check(`${lang}: the whole card is in the window`, await banner.evaluate((e) => e.getBoundingClientRect().bottom <= innerHeight && e.scrollWidth <= e.clientWidth));
     await shot(page, `${lang}-1-question`);
-    await banner.locator(".tool.primary").click();
+    await banner.locator(".link-btn").click();
     const dialog = page.locator(".confirm.insights");
     await dialog.waitFor();
     await page.waitForTimeout(300);
@@ -57,6 +58,8 @@ try {
     await shot(page, `${lang}-3-exact`);
     await page.keyboard.press("Escape");
     check(`${lang}: Escape closes it, the question stays`, (await dialog.count()) === 0 && (await banner.isVisible()));
+    await banner.locator(".ask-row .primary").click();
+    check(`${lang}: one press says yes, and thanks`, (await page.locator(".ask-done").isVisible()) && (await page.evaluate(() => window.__demoCalls.filter((c) => c === "insights_set").length)) === 1);
     check(`${lang}: no errors in the page`, errors.length === 0, errors[0]);
     await page.close();
   }

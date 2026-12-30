@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { ControlRef, LiveState } from "../deck";
 import { api, svgDataUrl, type Binding, type EngineView, type Profile } from "../engine";
-import { t, useLanguage } from "../i18n";
+import { inEnglish, t, useLanguage, type Key } from "../i18n";
 import type { Placement } from "../layout";
 import { DeckView } from "./DeckView";
 import { Icon } from "./Icon";
@@ -15,9 +15,8 @@ import { Icon } from "./Icon";
 interface BuilderOption {
   id: string;
   group: string;
-  name: string;
-  does: string;
   source: string;
+  plugin: string | null;
   setup: boolean;
   binding: Binding;
   svg: string | null;
@@ -31,10 +30,17 @@ interface Step {
   label: string;
   /** Control id in the profile (`dial`, `knobs.0`); null for the review. */
   control: string | null;
-  kind: "dial" | "knobs" | null;
+  kind: Kind | null;
   ref: ControlRef | null;
 }
 
+type Kind = "dial" | "knobs";
+const wordsOf = (kind: Kind, o: BuilderOption) => ({ name: `builder.${kind}.${o.id}`, does: `builder.${kind}.${o.id}.does`, group: `builder.group.${o.group}`, source: `builder.from.${o.source}` }) as Record<"name" | "does" | "group" | "source", Key>;
+const sourceOf = (kind: Kind, o: BuilderOption) => o.plugin ?? t(wordsOf(kind, o).source);
+const matches = (kind: Kind, o: BuilderOption, words: string) => {
+  const w = wordsOf(kind, o), keys = [w.name, w.does, w.group];
+  return [...keys.map((k) => `${t(k)} ${inEnglish(k)}`), sourceOf(kind, o), o.plugin ? "" : inEnglish(w.source)].join(" ").toLowerCase().includes(words);
+};
 
 export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveState; view: EngineView; saved: Record<string, Placement>; onPlace: (key: string, p: Placement | null) => void; onClose: () => void }) {
   useLanguage();
@@ -44,6 +50,7 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
   const [trying, setTrying] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState("");
+  const [chip, setChip] = useState("");
   const [name, setName] = useState(t("builder.defaultName"));
   const [saving, setSaving] = useState(false);
   const kept = useRef(false);
@@ -108,6 +115,7 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
     await put(o);
     setPicked((p) => ({ ...p, [step.control as string]: o.id }));
     setFilter("");
+    setChip("");
     setAt((i) => Math.min(i + 1, steps.length - 1));
   };
   const save = async () => {
@@ -123,8 +131,8 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
   };
 
   const all = step.kind ? options[step.kind] ?? [] : [];
-  const words = filter.trim().toLowerCase();
-  const shown = words ? all.filter((o) => `${o.name} ${o.does} ${o.source} ${o.group}`.toLowerCase().includes(words)) : all;
+  const words = filter.trim().toLowerCase() || chip;
+  const shown = words && step.kind ? all.filter((o) => matches(step.kind!, o, words)) : all;
   const groups = [...new Set(shown.map((o) => o.group))];
   const iconSvg = (name?: string) => view.icons.find((i) => i.name === name)?.svg ?? "";
   const talk = step.kind === "dial" ? t("builder.talkDial") : step.kind === "knobs" ? t("builder.talkKnob", { n: (step.ref?.index ?? 0) + 1 }) : t("builder.talkReview");
@@ -155,7 +163,7 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
             {chips.length > 0 && (
               <div className="builder-chips">
                 {chips.map((c) => (
-                  <button key={c} className="builder-chip" onClick={() => setFilter(chipWords[c] ?? "")}>
+                  <button key={c} className="builder-chip" aria-pressed={!filter && chip === (chipWords[c] ?? "")} onClick={() => (setFilter(""), setChip(chipWords[c] ?? ""))}>
                     {c}
                   </button>
                 ))}
@@ -164,7 +172,7 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
           </div>
           <label className="builder-input">
             <span className="sr-only">{t("builder.narrow")}</span>
-            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("builder.narrow")} />
+            <input value={filter} onChange={(e) => (setFilter(e.target.value), setChip(""))} placeholder={t("builder.narrow")} />
           </label>
         </aside>
         <main className="builder-main">
@@ -175,7 +183,7 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
               </div>
               {groups.map((g) => (
                 <section key={g} className="builder-group">
-                  <h4 className="builder-group-title">{g}</h4>
+                  <h4 className="builder-group-title">{t(`builder.group.${g}` as Key)}</h4>
                   <div className="builder-grid">
                     {shown
                       .filter((o) => o.group === g)
@@ -203,10 +211,10 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
                             ) : (
                               <span className="builder-knob" aria-hidden="true" dangerouslySetInnerHTML={{ __html: iconSvg(o.binding.look.icon) }} />
                             )}
-                            <h5>{o.name}</h5>
-                            <span className="builder-does">{o.does}</span>
+                            <h5>{t(wordsOf(step.kind!, o).name)}</h5>
+                            <span className="builder-does">{t(wordsOf(step.kind!, o).does)}</span>
                             <span className={`builder-source${o.setup ? " needs-setup" : ""}`}>
-                              {o.source}
+                              {sourceOf(step.kind!, o)}
                               {o.setup ? ` · ${t("builder.needsSetup")}` : ""}
                             </span>
                             <div className="builder-card-actions">
@@ -255,7 +263,7 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
                     const o = (s.kind ? options[s.kind] ?? [] : []).find((x) => x.id === picked[s.control as string]);
                     return (
                       <li key={s.key}>
-                        <b>{s.label}</b>: {o ? o.name : t("builder.unchanged")}
+                        <b>{s.label}</b>: {o && s.kind ? t(wordsOf(s.kind, o).name) : t("builder.unchanged")}
                       </li>
                     );
                   })}
@@ -285,9 +293,9 @@ export function Builder({ live, view, saved, onPlace, onClose }: { live: LiveSta
             {steps.map((s, i) => {
               const o = s.control && s.kind ? (options[s.kind] ?? []).find((x) => x.id === picked[s.control as string]) : null;
               // what is picked, not the steps again: they stand at the top
-              return o ? (
+              return o && s.kind ? (
                 <li key={s.key} className={i === at ? "is-current" : ""}>
-                  {s.label}: {o.name}
+                  {s.label}: {t(wordsOf(s.kind, o).name)}
                 </li>
               ) : null;
             })}

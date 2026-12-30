@@ -8,6 +8,7 @@ import "@fontsource/ibm-plex-sans/600.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/outfit/500.css";
 import "@fontsource/outfit/600.css";
+import "@fontsource/outfit/700.css";
 import "./styles.css";
 import "./theme";
 import { ofHub, useDeck, type ControlRef } from "./deck";
@@ -15,6 +16,7 @@ import { api, saverEnd, showHub, triedPresets, useEngine, useSaverShown } from "
 import { DeckView } from "./components/DeckView";
 import { hubName, HubStrip } from "./components/HubStrip";
 import { askForChange, ChangeBar, useTip } from "./components/Change";
+import { useInsightsAsks } from "./components/Insights";
 import { Inspector } from "./components/Inspector";
 import type { SettingsSection } from "./components/Panels";
 import { DeckLook } from "./components/DeckLook";
@@ -227,6 +229,7 @@ export default function App() {
     };
   }, []);
   const tip = useTip();
+  const asks = useInsightsAsks();
   const setupPending = !!view.state && !view.state.onboarded;
   // the first start stays on its page until it is left: the deck is saved (and the first start over) before its last words
   useEffect(() => {
@@ -323,13 +326,22 @@ export default function App() {
   }, [shown]);
   const hubAt = all.deck.hubs?.findIndex((h) => h.id === shown) ?? -1;
   const hubState = view.whole?.hubs?.[hubAt];
+  const showControl = (id: string) => {
+    const [page, own] = id.includes("/") ? id.split("/") : [null, id];
+    const [kind, n] = own.split(":")[0].split("."), index = Number(n ?? 0);
+    const m = [...live.deck.modules].filter((x) => x.kind === kind && (x.first ?? 0) <= index).sort((a, b) => (b.first ?? 0) - (a.first ?? 0))[0];
+    if (!m) return;
+    go("deck");
+    if (page !== (view.state?.page ?? null)) api.setPage(page).catch(() => {});
+    setSelected({ module: m.id, kind: m.kind, index } as ControlRef);
+  };
   const pickHub = (id: string) => (setHub(id), setSelected(null));
   const strip = all.deck.hubs && <HubStrip deck={all.deck} states={view.whole?.hubs} saved={saved} shown={shown} onPick={pickHub} />;
   const openTour = () => (setTourOpen(true), setGalleryOpen(false), setForAppOpen(false), setProfileOpen(false));
   const openPlugins = () => (setServicesTab("plugins"), go("services"));
   return (
     <div className={`app${plain ? "" : " has-rail"}`}>
-      {!plain && <Rail place={place} onGo={(to) => (setStudio(null), go(to))} />}
+      {!plain && <Rail place={place} onGo={(to) => (setStudio(null), go(to))} onUpdate={() => (setSettingsSection("updates"), go("settings"), void reveal("#set-updates"))} />}
       <Bar
         live={live}
         modules={all.deck.modules}
@@ -347,8 +359,8 @@ export default function App() {
       <Banner
         live={live}
         view={view}
-        hold={tourShown}
         onOpenProfiles={showProfiles}
+        onShow={showControl}
         onOpenConnections={() => (setServicesTab("connections"), go("services"), void reveal("#svc-apps"))}
       />
       {tourShown ? (
@@ -451,7 +463,7 @@ export default function App() {
               <button className="chip change-chip" onClick={() => setSelected(null)}>
                 <Icon name="sparkles" />
                 {t("change.open")}
-                {tip && <i className="chip-dot" role="img" aria-label={t("tip.waits")} />}
+                {(tip || asks) && <i className="chip-dot" role="img" aria-label={t("tip.waits")} />}
               </button>
             )}
             {live.deck.modules.length > 0 && (
@@ -553,7 +565,7 @@ export default function App() {
         </Sheet>
       )}
       {service && <ServiceSheet id={service} onClose={() => setService(null)} />}
-      <WhatsNew view={view} hold={tourShown} onFind={find} onDeck={() => (setSelected(null), go("deck"))} />
+      <WhatsNew view={view} hold={tourShown} onFind={find} onDeck={() => (setSelected(null), go("deck"))} onFirstKey={() => (go("deck"), showControl("keys.0"))} />
       <Letter hold={tourShown || !view.state?.onboarded || !!view.state?.inCall || !!view.state?.playing} />
       <ConfirmHost />
       {pluginFiles.length > 0 && <PluginFileSheet key={pluginFiles[0]} path={pluginFiles[0]} onClose={() => setPluginFiles((now) => now.slice(1))} />}

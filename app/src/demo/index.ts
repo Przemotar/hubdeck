@@ -248,7 +248,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     if (trouble) fail(trouble);
     else done("Anna");
   }, 700)),
-  "plugin:app|version": () => "0.1.0",
+  "plugin:app|version": () => demoParam("version") ?? "0.1.0",
   "plugin:opener|open_url": () => null,
   update_settings_get: () => [true, true, true],
   update_settings_set: () => null,
@@ -515,6 +515,8 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   letter_due: () => demoParam("letter") === "due",
   letter_shown: () => null,
   letter_never: () => null,
+  letter_coffee: () => null,
+  diagnostics_brief: () => "HubDeck 1.1.0, Windows 11\nbase, keys, dial, knobs, rollers\n11:42 WARN obs: OBS is not running",
   letter_send: () => {
     if (demoParam("letter") === "fail") throw new Error("offline");
     return null;

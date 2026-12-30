@@ -6,6 +6,7 @@ import { demoParam } from "../../demo/params";
 import { osName, updates, useAppVersion, useUpdateAvailable } from "../../update";
 import { REPO } from "./settings";
 import { CrashSheet } from "../Insights";
+import { useGpuLeft } from "../NoGpu";
 import { moduleName } from "./profiles";
 import { type ModuleKind } from "../../deck";
 
@@ -67,10 +68,10 @@ export function OfficialBanner() {
 export function CrashBanner() {
   useLanguage();
   const [report, setReport] = useState<CrashReport | null>(null);
-  const [copied, setCopied] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [sent, setSent] = useState(false);
   const [direct, setDirect] = useState(false);
+  const left = useGpuLeft();
   const appVersion = useAppVersion();
   useEffect(() => {
     api.insights().then((v) => setDirect(v.available), () => {});
@@ -85,29 +86,17 @@ export function CrashBanner() {
     const version = `&version=${encodeURIComponent(`HubDeck ${appVersion ?? "?"}, ${osName()}`)}`;
     api.openLink(`${REPO}/issues/new?template=bug.yml&title=${encodeURIComponent(`HubDeck stopped at ${at}`)}${version}&diagnostics=${encodeURIComponent(brief)}`).catch(() => {});
   };
-  const details = [...head, "", ...report.log].join("\n");
   return (
     <div className="banner is-warn" role="status">
-      <Icon name="alert" />
-      <span className="grow">{sent ? t("insights.crashSent") : t(report.restarted ? "crash.back" : "crash.stopped", { at })}</span>
-      <button className="tool small" onClick={() => navigator.clipboard.writeText(details).then(() => setCopied(true), () => {})}>
-        <Icon name="copy" />
-        {copied ? t("crash.copied") : t("crash.copy")}
-      </button>
-      <button
-        className="tool small primary"
-        onClick={() => {
-          // the moment people report most willingly (owner's pick 1a, 2026-10-16); the log is
-          // scrubbed by crash_report, cut to what the form's address takes
-          if (direct) setSheet(true);
-          else onGitHub();
-        }}
-      >
-        <Icon name="alert" />
-        {t("crash.report")}
-      </button>
-      <button className="tool small" onClick={() => (api.crashSeen(), setReport(null))}>
-        {t("crash.ok")}
+      <Icon name={sent ? "check" : "alert"} />
+      <span className="grow">{sent ? t("insights.crashSent") : `${t(report.restarted ? "crash.back" : "crash.stopped", { at })}${left ? ` ${t("crash.gpuLeft")}` : ""}`}</span>
+      {!sent && (
+        <button className="tool small primary" onClick={() => (direct ? setSheet(true) : onGitHub())}>
+          {t("crash.report")}
+        </button>
+      )}
+      <button className="icon-btn" aria-label={t("banner.close")} title={t("banner.close")} onClick={() => (api.crashSeen(), setReport(null))}>
+        <Icon name="x" />
       </button>
       {sheet && <CrashSheet text={brief} onGitHub={onGitHub} onClose={() => setSheet(false)} onSent={() => (setSheet(false), setSent(true))} />}
     </div>

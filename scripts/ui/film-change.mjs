@@ -31,7 +31,7 @@ try {
   for (let i = 0; i < 80 && !browser; i++) browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => sleep(400).then(() => null));
   for (let i = 0; i < 60 && !(win = browser.contexts()[0]?.pages().find((p) => /localhost/.test(p.url()))); i++) await sleep(250);
   win.setDefaultTimeout(8000);
-  await win.evaluate((l) => (localStorage.setItem("hubdeck.language", l), localStorage.setItem("hubdeck.theme", "dark"), localStorage.setItem("hubdeck.whatsNewSeen", "1.0"), 0), lang);
+  await win.evaluate((l) => (localStorage.setItem("hubdeck.language", l), localStorage.setItem("hubdeck.theme", "dark"), localStorage.setItem("hubdeck.whatsNewSeen", "99.0"), 0), lang);
   await win.setViewportSize({ width: 900, height: 563 });
   await win.reload();
   await win.waitForSelector(".change-panel");

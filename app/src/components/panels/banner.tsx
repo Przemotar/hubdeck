@@ -3,7 +3,6 @@ import { type LiveState } from "../../deck";
 import { api, type EngineView, type Imported } from "../../engine";
 import { localizeError, t, useLanguage } from "../../i18n";
 import { AccessibilityBanner, CrashBanner, OfficialBanner, RingingBanner, Unresponsive, UpdateBanner } from "./banners";
-import { InsightsBanner } from "../Insights";
 import { Icon } from "../Icon";
 import { controlLabel } from "./profiles";
 import { askInWindow } from "../../confirm";
@@ -37,27 +36,13 @@ function OneAtATime({ children }: { children: ReactNode }) {
   );
 }
 
-export function Banner({ live, view, hold, onOpenProfiles, onOpenConnections }: { live: LiveState; view: EngineView; /** The first tip is on screen: a question waits for it. */ hold?: boolean; onOpenProfiles?: (ids: string[]) => void; onOpenConnections?: () => void }) {
+export function Banner({ live, view, onOpenProfiles, onOpenConnections, onShow }: { live: LiveState; view: EngineView; onOpenProfiles?: (ids: string[]) => void; onOpenConnections?: () => void; onShow?: (control: string) => void }) {
   useLanguage();
   const made = (view.state?.autoMade ?? []).map((id) => view.state?.profiles.find((p) => p.id === id)?.name).filter(Boolean) as string[];
   const names = made.length > 4 ? `${made.slice(0, 4).join(", ")} +${made.length - 4}` : made.join(", ");
   return (
     <OneAtATime>
-      {/* a fault first: it is the one that wants something done */}
-      {view.error && (
-        <div className="banner is-err" role="alert">
-          <Icon name="alert" />
-          <span className="grow">
-            {/* what is wrong, not the address it was looked for at */}
-            <b>{controlLabel(view.error.control)}</b> {localizeError(view.error.message).replace(/\s*\((wss?|https?):[^)]*\)/, "")}
-          </span>
-          {onOpenConnections && /\b(OBS|Streamlabs|Home Assistant|Spotify|Twitch)\b/.test(view.error.message) && (
-            <button className="tool small" onClick={() => onOpenConnections()}>
-              {t("services.change")}
-            </button>
-          )}
-        </div>
-      )}
+      {view.error && <KeyError error={view.error} onClose={view.closeError} onOpenConnections={onOpenConnections} onShow={onShow} />}
       {live.deck.unresponsive.map((kind) => (
         <Unresponsive key={kind} kind={kind} />
       ))}
@@ -75,7 +60,6 @@ export function Banner({ live, view, hold, onOpenProfiles, onOpenConnections }: 
         </div>
       )}
       <UpdateBanner />
-      {!hold && <InsightsBanner />}
       <AccessibilityBanner />
       {view.state?.interruptedTry && (
         // a restart in the middle of a try took the draft off the deck (owner, 2026-10-22)
@@ -88,8 +72,8 @@ export function Banner({ live, view, hold, onOpenProfiles, onOpenConnections }: 
           <button className="tool small" onClick={() => api.settleDraft(view.state?.interruptedTry ?? "", true)}>
             {t("try.useThis")}
           </button>
-          <button className="tool small" onClick={() => api.tryProfile(null)}>
-            {t("try.dismiss")}
+          <button className="icon-btn" aria-label={t("banner.close")} title={t("banner.close")} onClick={() => api.tryProfile(null)}>
+            <Icon name="x" />
           </button>
         </div>
       )}
@@ -102,8 +86,8 @@ export function Banner({ live, view, hold, onOpenProfiles, onOpenConnections }: 
               {t("auto.show")}
             </button>
           )}
-          <button className="tool small" onClick={() => api.autoSeen()}>
-            {t("auto.ok")}
+          <button className="icon-btn" aria-label={t("banner.close")} title={t("banner.close")} onClick={() => api.autoSeen()}>
+            <Icon name="x" />
           </button>
         </div>
       )}
@@ -116,8 +100,8 @@ export function Banner({ live, view, hold, onOpenProfiles, onOpenConnections }: 
               {t("auto.show")}
             </button>
           )}
-          <button className="tool small" onClick={() => api.appsSeen()}>
-            {t("auto.ok")}
+          <button className="icon-btn" aria-label={t("banner.close")} title={t("banner.close")} onClick={() => api.appsSeen()}>
+            <Icon name="x" />
           </button>
         </div>
       )}
@@ -131,6 +115,38 @@ export function Banner({ live, view, hold, onOpenProfiles, onOpenConnections }: 
         </div>
       )}
     </OneAtATime>
+  );
+}
+
+const SERVICES = /\b(OBS|Streamlabs|Home Assistant|Spotify|Twitch)\b/;
+
+function KeyError({ error, onClose, onOpenConnections, onShow }: { error: NonNullable<EngineView["error"]>; onClose: () => void; onOpenConnections?: () => void; onShow?: (control: string) => void }) {
+  const control = /^([^/]+\/)?((keys|knobs|faders|rollers)\.\d+|dial)/.test(error.control);
+  const service = SERVICES.exec(`${error.control} ${error.message}`)?.[1];
+  const name = error.name || controlLabel(error.control);
+  const why = error.why || localizeError(error.message).replace(/\s*\((wss?|https?):[^)]*\)/, "");
+  const said = service && control && !why.includes(service) ? (/^(It does not answer|Nie odpowiada|応答がありません)$/.test(why) ? t("fault.silent", { service }) : `${service}: ${why}`) : why;
+  const sentence = /[.!?。…]$/.test(said) ? said : `${said}.`;
+  return (
+    <div className="banner is-err" role="alert" title={error.message}>
+      <Icon name="alert" />
+      <span className="grow">
+        <b>{t(!control ? "fault.service" : /(^|\/)keys\./.test(error.control) ? "fault.key" : "fault.other", { name })}</b> {sentence}
+      </span>
+      {service && onOpenConnections && (
+        <button className="tool small" onClick={() => (onOpenConnections(), onClose())}>
+          {t("fault.connections")}
+        </button>
+      )}
+      {!service && control && onShow && (
+        <button className="tool small" onClick={() => (onShow(error.control), onClose())}>
+          {t("fault.show")}
+        </button>
+      )}
+      <button className="icon-btn" aria-label={t("banner.close")} title={t("banner.close")} onClick={onClose}>
+        <Icon name="x" />
+      </button>
+    </div>
   );
 }
 

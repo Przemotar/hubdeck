@@ -3,6 +3,7 @@ import { api, baseKind, canRun, controlId, DIAL_SCENES, DISCORD, editProfile, fx
 import { getLanguage, t, useLanguage, type Key } from "../i18n";
 import { LIGHTS, loadTrials, themeName, themeOf, type Trial } from "../looks";
 import { Icon } from "./Icon";
+import { NoGpu } from "./NoGpu";
 import { NoneThumb, Thumb } from "./Thumb";
 import { FX_ORDER, FxOptions, PanelHead, ScopeTag, skinned } from "./Panels";
 
@@ -45,7 +46,6 @@ export function LookScenes({ view, onUndo, onElements }: { view: EngineView; onU
   const [mine, setMine] = useState<MyLook[]>([]);
   const [trials, setTrials] = useState<Trial[]>([]);
   const [leftOut, setLeftOut] = useState<FxKind[]>([]);
-  const [gpu, setGpu] = useState(true);
   const [naming, setNaming] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   // the screensaver the profile had before a scene became it: back when that is switched off
@@ -53,7 +53,6 @@ export function LookScenes({ view, onUndo, onElements }: { view: EngineView; onU
   useEffect(() => {
     api.looksList().then((l) => setMine(Array.isArray(l) ? l : [])).catch(() => {});
     void loadTrials().then(setTrials);
-    api.livingGpu().then(setGpu).catch(() => {});
     api.livingPicking();
     api.livingLeftOut().then((l) => setLeftOut(Array.isArray(l) ? l : [])).catch(() => {});
   }, []);
@@ -171,7 +170,7 @@ export function LookScenes({ view, onUndo, onElements }: { view: EngineView; onU
             </button>
           </form>
         )}
-        {!gpu && <p className="help warn">{t("effects.noGpu")}</p>}
+        <NoGpu />
         {message && <p className="help">{message}</p>}
         {theme && colours && (
           <>

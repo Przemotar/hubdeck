@@ -9,11 +9,13 @@ import { api, type EngineView } from "../engine";
 import { t, useLanguage, type Key } from "../i18n";
 import { refreshNudge, useNudge } from "./Assistant";
 import { Finder, type FindGo } from "./Finder";
+import { Feedback } from "./Feedback";
+import { useAppVersion, useUpdateAvailable } from "../update";
 import { Icon, type IconName } from "./Icon";
 import { LookScenes, SceneTools } from "./LookScenes";
 import { NewProfile } from "./NewProfile";
 import { PluginsTab } from "./PluginsTab";
-import { appIcon, appName, Connections, DeckTextSettings, EdgeSettings, HelpMenu, LightsSettings, Logo, PanelHead, PluginsList, ProfileKeys, ProfilesList, RunSetting, SaverPanel, ScopeTag, ScreensSettings, useApps, useDismiss } from "./Panels";
+import { appIcon, appName, Connections, DeckTextSettings, EdgeSettings, LightsSettings, Logo, PanelHead, PluginsList, ProfileKeys, ProfilesList, RunSetting, SaverPanel, ScopeTag, ScreensSettings, useApps, useDismiss } from "./Panels";
 
 export type Place = "deck" | "look" | "assistant" | "services" | "settings";
 export type LookPart = "scenes" | "lights" | "saver" | "motion" | "controls" | "text";
@@ -69,8 +71,24 @@ function useNudgeDot(looking: boolean): boolean {
   return !!nudge && !looking && !nudgesSeen().includes(nudge.subject);
 }
 
+function VersionButton({ onUpdate }: { onUpdate: () => void }) {
+  const version = useAppVersion();
+  const [newer] = useUpdateAvailable();
+  if (newer)
+    return (
+      <button className="sh-version is-new" title={t("updates.available", { version: newer.version })} onClick={onUpdate}>
+        {t("version.newer", { version: newer.version })}
+      </button>
+    );
+  return version ? (
+    <button className="sh-version" title={t("version.help", { version })} aria-label={t("version.help", { version })} onClick={() => window.dispatchEvent(new CustomEvent("hubdeck:whats-new"))}>
+      {version}
+    </button>
+  ) : null;
+}
+
 /** The places of the window, always there, on the left. */
-export function Rail({ place, onGo }: { place: Place; onGo: (p: Place) => void }) {
+export function Rail({ place, onGo, onUpdate }: { place: Place; onGo: (p: Place) => void; onUpdate: () => void }) {
   useLanguage();
   const dot = useNudgeDot(place === "assistant");
   const go = (to: Place) => (
@@ -88,6 +106,7 @@ export function Rail({ place, onGo }: { place: Place; onGo: (p: Place) => void }
       {(["deck", "look", "assistant", "services"] as Place[]).map(go)}
       <span className="spacer" />
       {go("settings")}
+      <VersionButton onUpdate={onUpdate} />
     </nav>
   );
 }
@@ -164,7 +183,7 @@ export function Bar({ live, modules, onFind, plain, ...profile }: ProfileProps &
       <div className="sh-left">{plain ? <b className="sh-word">HubDeck</b> : <ProfileButton {...profile} />}</div>
       {plain ? <span /> : <Finder live={live} view={profile.view} go={onFind} />}
       <div className="sh-right">
-        <HelpMenu />
+        <Feedback />
         <div className="status" title={orientation ? t("topbar.baseLies", { orientation: t(`orientation.${orientation}`) }) : undefined}>
           <span className={`dot${count > 0 ? " is-on" : ""}`} />
           {t("topbar.modules", { count })}

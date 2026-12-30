@@ -127,7 +127,7 @@ export function DeckTextSettings() {
   return (
     <section className="sec">
       <IconMaterials value={s.iconMaterial ?? "enamel"} pick={(iconMaterial) => save({ iconMaterial })} />
-      <DialStyles value={s.dialFace ?? "steel"} pick={(dialFace) => save({ dialFace })} />
+      <DialStyles value={s.dialFace ?? "plain"} pick={(dialFace) => save({ dialFace })} />
       <div className="field">
         <label htmlFor="app-icons" className="label">
           {t("screens.appIcons")}

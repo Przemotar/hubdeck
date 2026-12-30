@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type InsightsView } from "../engine";
 import { t, useLanguage, type Key } from "../i18n";
+import { Demo } from "./Demo";
 import { Icon } from "./Icon";
 
 /**
@@ -137,29 +138,66 @@ function Decide({ asks, more, onAnswer, onClose }: { asks: boolean; more?: boole
   );
 }
 
-/** The one question, the day after the first start; either answer is kept. */
-export function InsightsBanner() {
+export function useInsightsAsks(): boolean {
+  const [view] = useInsights();
+  return !!view?.available && (view.ask || view.askWider);
+}
+
+export function InsightsCard() {
   useLanguage();
   const [view, first, wider] = useInsights();
   const [open, setOpen] = useState(false);
+  const [said, setSaid] = useState<boolean | null>(null);
+  if (said !== null)
+    return (
+      <div className="ask-card">
+        <div className="ask-done" role="status">
+          <Icon name="check" />
+          <div>
+            <b>{t(said ? "consent.thanks" : "consent.fine")}</b>
+            <p>{t(said ? "consent.thanksSay" : "consent.fineSay")}</p>
+          </div>
+        </div>
+      </div>
+    );
   if (!view?.available || !(view.ask || view.askWider)) return null;
-  // who said yes to the shorter list is asked once whether it may say more
   const more = !view.ask;
-  const answer = more ? wider : first;
+  const answer = (yes: boolean) => ((more ? wider : first)(yes), setOpen(false), setSaid(yes));
   return (
-    <>
-      <div className="banner is-info" role="status">
-        <Icon name="gauge" />
-        <span className="grow">{t(more ? "insights.askMore" : "insights.ask")}</span>
-        <button className="tool small" onClick={() => answer(false)}>
+    <div className="ask-card" role="group" aria-labelledby="consent-title">
+      <Demo id="help" />
+      <div>
+        <b id="consent-title">{t("consent.title")}</b>
+        <p>{t(more ? "insights.askMore" : "consent.say")}</p>
+      </div>
+      {!more && (
+        <ul className="ask-what">
+          <li>
+            <Icon name="check" />
+            <span>{t("consent.sends")}</span>
+          </li>
+          <li>
+            <Icon name="lock" />
+            <span>{t("consent.never")}</span>
+          </li>
+        </ul>
+      )}
+      <div className="ask-row">
+        <button className="tool primary" onClick={() => answer(true)}>
+          {t(more ? "insights.moreYes" : "consent.yes")}
+        </button>
+        <button className="tool" onClick={() => answer(false)}>
           {t(more ? "insights.moreNo" : "insights.no")}
         </button>
-        <button className="tool small primary" onClick={() => setOpen(true)}>
-          {t("insights.see")}
-        </button>
       </div>
+      <small>
+        {t("consent.later")}{" "}
+        <button className="link-btn" onClick={() => setOpen(true)}>
+          {t("consent.see")}
+        </button>
+      </small>
       {open && <Decide asks more={more} onClose={() => setOpen(false)} onAnswer={answer} />}
-    </>
+    </div>
   );
 }
 

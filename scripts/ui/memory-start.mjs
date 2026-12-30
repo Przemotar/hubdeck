@@ -22,7 +22,7 @@ for (const a of process.argv.slice(2)) {
     const start = mb(app.pid);
     for (let i = 0; i < 40 && !browser; i++) browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => sleep(300).then(() => null));
     const win = browser.contexts()[0].pages().find((p) => /localhost/.test(p.url()));
-    await win.evaluate(() => (localStorage.setItem("hubdeck.whatsNewSeen", "1.0"), 0));
+    await win.evaluate(() => (localStorage.setItem("hubdeck.whatsNewSeen", "99.0"), 0));
     await win.reload();
     await win.waitForSelector(".sh-rail", { timeout: 40000 });
     await win.locator('[data-place="look"]').click({ timeout: 20000 });

@@ -1,7 +1,8 @@
-// A graphics driver that ends HubDeck while a scene is compiled ahead (a user's Intel card, 2026-12-20): on a test copy
-// the program ends at the scene named in HUBDECK_GPU_DIES. The first run must end there, the second must live on with
-// nothing compiled ahead, and a run that is quit in time must leave no note.
+// A graphics driver that ends HubDeck (a user's Intel card, 2026-12-20; a Radeon RX 550 on several scenes, 2026-12-28): on a test copy the
+// program ends at the scene named in HUBDECK_GPU_DIES. It ends on one scene, then on another; the third run lives with a scene on the deck, leaves
+// the card alone and the window says so. A run that is quit in time leaves no note.
 //   node scripts/ui/gpu-dies.mjs [path to hubdeck.exe]
+import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -17,34 +18,61 @@ fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }
 fs.mkdirSync(dir, { recursive: true });
 const note = path.join(dir, "gpu-trouble.json");
 const log = () => (fs.existsSync(path.join(dir, "logs")) ? fs.readdirSync(path.join(dir, "logs")).filter((f) => f.endsWith(".log")).map((f) => fs.readFileSync(path.join(dir, "logs", f), "utf8")).join("") : "");
+const wear = (kind) => {
+  fs.mkdirSync(path.join(dir, "profiles"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "profiles", "s.json"), JSON.stringify({ version: 1, id: "s", name: "Scene", apps: [], pages: [], controls: { "keys.0": { action: "core.media", params: { command: "playPause" }, look: { label: "Play", icon: "play" } } }, effects: { layers: [{ kind }], theme: kind } }));
+  fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ onboarded: true, autoSwitch: false, autoProfiles: false, active: "s", fallback: "s", language: "en" }));
+};
+const running = [];
 const start = (port, dies) => {
   const app = spawn(exe, ["--hidden"], { env: { ...process.env, HUBDECK_AUTOMATION: dir, HUBDECK_CDP_PORT: port, HUBDECK_VIRTUAL_MODULES: "base@6.1.4.4,keys@6.2.3", ...(dies ? { HUBDECK_GPU_DIES: dies } : {}) }, stdio: "ignore" });
   app.ended = new Promise((r) => app.on("exit", (code) => r(code)));
+  running.push(app);
   return app;
 };
 const within = (app, ms) => Promise.race([app.ended.then(() => true), sleep(ms).then(() => false)]);
-
-const first = start("9511", "tokyorain");
-check("the first run ends at the scene", await within(first, 30000));
-check("and leaves its name", fs.existsSync(note) && JSON.parse(fs.readFileSync(note, "utf8")).running.includes("tokyorain"), fs.existsSync(note) ? fs.readFileSync(note, "utf8") : "no note");
-const second = start("9512", "tokyorain");
-check("the second lives on past the time scenes are compiled ahead", !(await within(second, 18000)));
-check("it says why", /ended while the graphics driver worked on tokyorain \(1\)/.test(log()));
-check("nothing was compiled ahead", !/scene programs compiled ahead/.test(log()));
-const quit = async () => {
-  const token = fs.readFileSync(path.join(dir, "api-token"), "utf8").trim();
-  const port = fs.readFileSync(path.join(dir, "api-http-port"), "utf8").trim();
-  await fetch(`http://127.0.0.1:${port}/api/quit`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+const noted = () => (fs.existsSync(note) ? JSON.parse(fs.readFileSync(note, "utf8")) : null);
+const quit = async (app) => {
+  const read = (f) => fs.readFileSync(path.join(dir, f), "utf8").trim();
+  await fetch(`http://127.0.0.1:${read("api-http-port")}/api/quit`, { method: "POST", headers: { Authorization: `Bearer ${read("api-token")}` } }).catch(() => {});
+  return within(app, 8000);
 };
-await quit();
-if (!(await within(second, 8000))) spawn("taskkill", ["/F", "/T", "/PID", String(second.pid)]);
-await sleep(1000);
+
+wear("midnightriver");
+const first = start("9511", "midnightriver");
+check("the first run ends at the scene on the deck", await within(first, 40000));
+check("and leaves its name", noted()?.running.includes("midnightriver"), JSON.stringify(noted()));
+await sleep(1500);
+wear("tokyorain");
+const second = start("9512", "tokyorain");
+check("the second ends at another scene", await within(second, 40000));
+check("the first end is kept", noted()?.ends.length === 1 && noted().running.includes("tokyorain"), JSON.stringify(noted()));
+check("nothing was compiled ahead after it", !/scene programs compiled ahead/.test(log()));
+await sleep(1500);
+const third = start("9513", "tokyorain");
+check("the third lives, with the same scene on the deck", !(await within(third, 25000)));
+check("the log says why", /worked on .*midnightriver.*, then on .*tokyorain.*; the graphics card is left alone until the next version/.test(log()));
+let browser;
+try {
+  for (let i = 0; i < 40 && !browser; i++) browser = await chromium.connectOverCDP("http://127.0.0.1:9513").catch(() => sleep(500).then(() => null));
+  const page = browser.contexts()[0].pages().find((p) => /localhost/.test(p.url()));
+  page.setDefaultTimeout(10000);
+  await page.evaluate(() => (localStorage.setItem("hubdeck.whatsNewSeen", "99.0"), localStorage.setItem("hubdeck.language", "en"), 0));
+  await page.reload();
+  await page.locator('[data-place="look"]').click();
+  await page.getByText(/leaves the card alone/).first().waitFor();
+  check("the window says so in Look", true);
+} catch (e) {
+  check("the window says so in Look", false, e.message.split("\n")[0]);
+}
+await browser?.close().catch(() => {});
+check("the third ends when it is quit", await quit(third));
 fs.rmSync(note, { force: true });
-const third = start("9513");
-await within(third, 11000); // in the middle of compiling ahead, or just after
-await quit();
-check("a run that is quit ends", await within(third, 8000));
-check("and leaves no note", !fs.existsSync(note), fs.existsSync(note) ? fs.readFileSync(note, "utf8") : "");
-for (const p of [first, second, third]) spawn("taskkill", ["/F", "/T", "/PID", String(p.pid)]);
+await sleep(1500);
+const fourth = start("9514");
+await within(fourth, 11000);
+check("a run that is quit in the middle ends", await quit(fourth));
+check("and leaves no note", !fs.existsSync(note), JSON.stringify(noted()));
+for (const p of running) spawn("taskkill", ["/F", "/T", "/PID", String(p.pid)]);
 console.log(`${results.filter(Boolean).length}/${results.length}`);
 process.exit(results.every(Boolean) ? 0 : 1);

@@ -877,10 +877,9 @@ fn icon_mode() -> String {
     "icon".into()
 }
 
-/// What a file without the word means: steel, as it was when that file was written. A new installation starts with the plain one (the
-/// owner, 2026-12-27, after 7 of 8 votes for it).
+/// The dial's face for everyone who has not picked one ([`Store::load`]).
 fn dial_face() -> String {
-    "steel".into()
+    "plain".into()
 }
 
 fn icon_material() -> String {
@@ -973,7 +972,7 @@ impl Default for Settings {
             count_presses: false,
             app_icons: icon_mode(),
             icon_material: icon_material(),
-            dial_face: "plain".into(),
+            dial_face: dial_face(),
             dial_picked: false,
             deck_font: None,
             date_order: None,
@@ -1011,7 +1010,10 @@ pub struct Store {
 impl Store {
     pub fn load(data_dir: &Path) -> Self {
         let settings_path = data_dir.join("settings.json");
-        let settings: Settings = std::fs::read(&settings_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut settings: Settings = std::fs::read(&settings_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if !settings.dial_picked {
+            settings.dial_face = dial_face();
+        }
         let dir = profiles_dir(data_dir, &settings);
         let profiles = Self::read_profiles(&dir);
         Self { dir, settings_path, profiles, settings, laid: Default::default() }
@@ -1275,6 +1277,22 @@ mod tests {
         assert!(store.reload_profiles());
         assert!(!store.profiles.contains_key(&a.id) && store.profiles.contains_key(&b.id));
         assert_eq!(folder_stamp(&dir.join("nowhere")), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_dial_is_plain_until_steel_is_picked() {
+        let dir = std::env::temp_dir().join(format!("mh-dial-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let face = |file: &str| {
+            std::fs::write(dir.join("settings.json"), file).unwrap();
+            Store::load(&dir).settings.dial_face
+        };
+        assert_eq!(face(r#"{"dialFace": "steel", "dialPicked": false}"#), "plain", "steel as it came");
+        assert_eq!(face(r#"{"dialFace": "steel"}"#), "plain", "a file of 1.0");
+        assert_eq!(face("{}"), "plain");
+        assert_eq!(face(r#"{"dialFace": "steel", "dialPicked": true}"#), "steel", "picked");
+        assert_eq!(face(r#"{"dialFace": "plain", "dialPicked": true}"#), "plain");
         let _ = std::fs::remove_dir_all(dir);
     }
 

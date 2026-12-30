@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.1
+
+- **"What's new" now tells you what 1.1 brought.** It stayed shut after the update to 1.1.0, so you may have missed it: more than one hub, lamps on a knob,
+  Twitch and more, each shown on a moving deck, with a button that takes you there. Skipped a few versions? You see them all, newest first.
+- **Write to me from HubDeck, no GitHub account needed.** *Feedback* opens a short form: something is wrong, an idea, or what you like. With a problem your
+  version, modules and last errors go along if you leave the tick on; you can look at them first.
+- **A feature shows what it does** in a small moving picture, when HubDeck asks whether to keep it on and in *What else can it do?*.
+- **The question about the daily report is one short card**: what it sends, what it never does, and yes or no in one press. The whole report is one press away.
+- **When a key does not work, the window says why in plain words**, with the key's name and a button to where it is mended. It stays until you close it.
+- **The first start shows each step in a small moving picture**, and at the end what HubDeck does by itself.
+- **The version you have stands under Settings**, on the left. Press it for what's new; when a newer one is out, it says so there.
+- **If your graphics driver ends HubDeck twice, it leaves the graphics card alone** until the next version and says so. The scenes behind the keys
+  are off then, everything else works.
+- **Build my deck step by step speaks your language**: its ideas were in English only. In Japanese the deck itself does, too.
+- **A coffee cup beside Feedback**, for who wants to buy me one. HubDeck is free and stays free.
+- **The plain dial is now everyone's**, not only a new deck's, unless you picked a look for the dial yourself in 1.1. Like the steel one better? Look >
+  Icons and text > *Volume on the dial*.
+
 ## 1.1.0
 
 - **More than one hub** (several of you asked). Up to eight, each with its own name, lights, profiles, pages, scene and screensaver, turned the way

@@ -1,3 +1,17 @@
+## 1.1.1
+
+- **„Co nowego” mówi teraz, co przyniosło 1.1.** Po aktualizacji do 1.1.0 okno się nie otworzyło, więc mogło Cię to ominąć: więcej niż jeden hub, lampy na gałce, Twitch i inne, każde pokazane na ruszającym się decku, z przyciskiem, który tam prowadzi. Kilka wersji przeskoczonych? Są tu wszystkie, od najnowszej.
+- **Napisz do mnie z HubDecka, bez konta na GitHubie.** „Opinia” otwiera krótki formularz: coś nie działa, pomysł albo co Ci się podoba. Przy problemie dołącza się wersja, moduły i ostatnie błędy, jeśli zostawisz zaznaczenie; możesz je najpierw zobaczyć.
+- **Funkcja pokazuje, co robi**, na małym ruchomym rysunku: gdy HubDeck pyta, czy ma ją zostawić, i w „Co jeszcze potrafi?”.
+- **Pytanie o dzienny raport to jedna krótka karta**: co wysyła, czego nigdy, i tak albo nie jednym kliknięciem. Cały raport jest o kliknięcie dalej.
+- **Gdy klawisz nie zadziała, okno mówi dlaczego, zwykłymi słowami**, z nazwą klawisza i przyciskiem do miejsca, w którym to naprawisz. Zostaje, aż je zamkniesz.
+- **Pierwsze uruchomienie pokazuje każdy krok na małym ruchomym rysunku**, a na końcu to, co HubDeck robi sam.
+- **Twoja wersja stoi pod Ustawieniami**, po lewej. Kliknij ją, żeby zobaczyć, co nowego; gdy wyjdzie nowsza, powie o tym w tym miejscu.
+- **Gdy sterownik grafiki zamknie HubDecka dwa razy, HubDeck zostawia kartę w spokoju** do następnej wersji i mówi o tym w oknie. Tła za klawiszami są wtedy wyłączone, reszta działa.
+- **„Zbuduj deck krok po kroku” mówi w Twoim języku**: pomysły były tam tylko po angielsku. Po japońsku mówi teraz też sam deck.
+- **Kubek obok „Opinii”**, dla chętnych, którzy chcą postawić mi kawę. HubDeck jest darmowy i taki zostanie.
+- **Prosty dial jest teraz u wszystkich**, nie tylko na nowych deckach, chyba że wygląd dialu był wybrany ręcznie w 1.1. Wolisz stal? Wygląd > Ikony i podpisy > „Głośność na dialu”.
+
 ## 1.1.0
 
 - **Więcej niż jeden hub** (prosiło o to kilka osób). Do ośmiu, każdy z własną nazwą, światłami, profilami, stronami, tłem i wygaszaczem, obrócony tak, jak stoi. W oknie są nad deckiem: kliknij jeden albo naciśnij na nim klawisz. Gdy program ma profil na dwóch hubach, zmieniają się oba. Przy jednym hubie nic nie wygląda ani nie działa inaczej. Mamy tu tylko jeden, więc napisz, jak działają dwa albo trzy.

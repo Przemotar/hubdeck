@@ -26,7 +26,7 @@ const controls = {
 fs.mkdirSync(path.join(dir, "profiles"));
 for (const [id, name, color] of [["a", "My deck", "#8c79ec"], ["b", "Music", "#79ecc2"], ["c", "Photoshop", "#79b6ec"], ["d", "Streaming", "#ec7993"]])
   fs.writeFileSync(path.join(dir, "profiles", `${id}.json`), JSON.stringify({ id, name, color, apps: [], controls, ...(scene ? { effects: { layers: [{ kind: scene }], theme: scene } } : {}) }));
-fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ onboarded: true, autoSwitch: false, active: "a", fallback: "a", ...(plainly ? { dialFace: "plain" } : {}), motion: { page: false, next: false } }));
+fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ onboarded: true, autoSwitch: false, active: "a", fallback: "a", dialPicked: true, dialFace: plainly ? "plain" : "steel", motion: { page: false, next: false } }));
 const app = spawn(exe, [], { env: { ...process.env, HUBDECK_AUTOMATION: dir, HUBDECK_CDP_PORT: String(port), HUBDECK_SAMPLE_LEVEL: "0.42" }, stdio: "ignore" });
 let bad = 0;
 const check = (what, ok, more = "") => (ok || bad++, console.log(`${ok ? "PASS" : "FAIL"}  ${what}${more ? `: ${more}` : ""}`));

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tauri::State;
 
 use super::profile::{Binding, Look, Profile};
+use super::sheet::Words;
 use super::{Engine, actions, gallery, house, images, live, plugins, render};
 
 /// One option for a control.
@@ -16,13 +17,9 @@ use super::{Engine, actions, gallery, house, images, live, plugins, render};
 #[serde(rename_all = "camelCase")]
 pub struct BuilderOption {
     pub id: String,
-    /// The theme it is shown under ("Music", "Work and focus"...).
     pub group: String,
-    pub name: String,
-    /// What turning and pressing do, in one line.
-    pub does: String,
-    /// Where it comes from and what it needs ("Built in, no setup", "Essentials for Spotify").
     pub source: String,
+    pub plugin: Option<String>,
     /// It needs a setup of its own first (an account, a key).
     pub setup: bool,
     pub binding: Binding,
@@ -41,41 +38,15 @@ fn binding(action: &str, params: Value, look: Look) -> Binding {
     Binding { action: action.into(), params, look, accel: false, look_on: None, swap_turns: false }
 }
 
-fn opt(id: &str, name: &str, does: &str, source: &str, binding: Binding, svg: Option<String>) -> BuilderOption {
-    BuilderOption { id: id.into(), group: String::new(), name: name.into(), does: does.into(), source: source.into(), setup: false, binding, svg, extra: Default::default() }
+fn opt(id: &str, source: &str, binding: Binding, svg: Option<String>) -> BuilderOption {
+    BuilderOption { id: id.into(), group: String::new(), source: source.into(), plugin: None, setup: false, binding, svg, extra: Default::default() }
 }
 
-/// A look of the dial gallery as an option, with what each gesture does and the double press and
-/// hold that go with it (owner, 2026-10-14: the creator's cards had none of the new looks).
-fn face_opt(previews: &[gallery::Preview], id: &str, name: &str, source: &str) -> Option<BuilderOption> {
+fn face_opt(previews: &[gallery::Preview], id: &str, source: &str) -> Option<BuilderOption> {
     let p = previews.iter().find(|p| p.face.id == id)?;
-    let does = p
-        .face
-        .gestures
-        .iter()
-        .map(|g| {
-            let what = match g.kind {
-                "turn" => "Turn",
-                "press" => "press",
-                "double" => "double press",
-                _ => "hold",
-            };
-            format!("{what}: {}", gesture_words(g.what))
-        })
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let mut o = opt(id, name, &does, source, p.face.binding.clone(), Some(p.svg.clone()));
+    let mut o = opt(id, source, p.face.binding.clone(), Some(p.svg.clone()));
     o.extra = gestures_of(&p.face);
     Some(o)
-}
-
-/// "Play / pause" reads "play / pause" after a colon; "CPU, memory" stays.
-fn gesture_words(what: &str) -> String {
-    let mut c = what.chars();
-    match (c.next(), c.next()) {
-        (Some(a), Some(b)) if a.is_uppercase() && b.is_lowercase() => a.to_lowercase().chain(what.chars().skip(1)).collect(),
-        _ => what.to_string(),
-    }
 }
 
 /// A gallery look's double press and hold, by `double` / `hold`.
@@ -83,12 +54,12 @@ fn gestures_of(face: &gallery::Face) -> std::collections::BTreeMap<String, Bindi
     face.extra.iter().map(|(g, b)| (g.trim_start_matches("dial:").to_string(), b.clone())).collect()
 }
 
-const MUSIC: &str = "Music";
-const WORK: &str = "Work and focus";
-const GLANCE: &str = "At a glance";
-const CONTROL: &str = "One dial, many jobs";
-const LOOKS: &str = "Looks";
-const FUN: &str = "Fun";
+const MUSIC: &str = "music";
+const WORK: &str = "work";
+const GLANCE: &str = "glance";
+const CONTROL: &str = "control";
+const LOOKS: &str = "looks";
+const FUN: &str = "fun";
 
 /// The same option under a theme.
 fn under(group: &str, mut o: BuilderOption) -> BuilderOption {
@@ -105,7 +76,8 @@ fn redo() -> String {
     if cfg!(target_os = "macos") { "Cmd+Shift+Z".into() } else { "Ctrl+Y".into() }
 }
 
-const BUILT_IN: &str = "Built in, no setup";
+const BUILT_IN: &str = "builtIn";
+const PLUGIN: &str = "plugin";
 
 /// A Stream Deck plugin's action installed here: (its action id, the plugin's name).
 fn plugin_action(uuid: &str) -> Option<(String, String)> {
@@ -124,6 +96,7 @@ fn song_svg(look: &Look, title: &str, line: &str, ring: Option<f32>) -> String {
 /// work and focus, things at a glance, one dial for several jobs, looks. The owner asked for more
 /// ambition than a list of single actions (2026-10-13).
 pub fn dial_options() -> Vec<BuilderOption> {
+    let w = Words::now();
     let faces = gallery::previews();
     let face_svg = |id: &str| faces.iter().find(|p| p.face.id == id).map(|p| p.svg.clone());
     // the songs on a double press and a hold, as on the gallery's Now playing
@@ -138,14 +111,8 @@ pub fn dial_options() -> Vec<BuilderOption> {
             MUSIC,
             BuilderOption {
                 setup: true,
-                ..opt(
-                    "spotifySong",
-                    "Song with its cover",
-                    "Turn: move in the song · hold and turn: songs · press: play",
-                    &plugin,
-                    b.clone(),
-                    Some(song_svg(&b.look, "Song title", "1:08 / 3:59", Some(0.3))),
-                )
+                plugin: Some(plugin),
+                ..opt("spotifySong", PLUGIN, b.clone(), Some(song_svg(&b.look, w.pick("Song title", "Tytuł piosenki", "曲名"), "1:08 / 3:59", Some(0.3))))
             },
         ));
     }
@@ -154,11 +121,9 @@ pub fn dial_options() -> Vec<BuilderOption> {
         MUSIC,
         opt(
             "nowPlayingSeek",
-            "What's playing",
-            "Turn: move in the song · press: play or pause · double press: next song · hold: previous song",
-            if cfg!(target_os = "macos") { "Built in: Spotify and Music" } else { BUILT_IN },
+            if cfg!(target_os = "macos") { "builtInMac" } else { BUILT_IN },
             binding(actions::NOW_PLAYING, json!({"turn": "seek"}), np.clone()),
-            Some(song_svg(&np, "Song title", "Artist", None)),
+            Some(song_svg(&np, w.pick("Song title", "Tytuł piosenki", "曲名"), w.pick("Artist", "Wykonawca", "アーティスト"), None)),
         ),
     ));
     if let Some(o) = out.last_mut() {
@@ -168,11 +133,9 @@ pub fn dial_options() -> Vec<BuilderOption> {
         MUSIC,
         opt(
             "nowPlayingTracks",
-            "What's playing, turn for songs",
-            "Turn: next or previous song · press: play or pause",
             BUILT_IN,
             binding(actions::NOW_PLAYING, json!({"turn": "tracks"}), np.clone()),
-            Some(song_svg(&np, "Song title", "Artist", None)),
+            Some(song_svg(&np, w.pick("Song title", "Tytuł piosenki", "曲名"), w.pick("Artist", "Wykonawca", "アーティスト"), None)),
         ),
     ));
     if let Some((id, plugin)) = plugin_action("com.ntanis.essentials-for-spotify.my-playlists-dial") {
@@ -181,14 +144,8 @@ pub fn dial_options() -> Vec<BuilderOption> {
             MUSIC,
             BuilderOption {
                 setup: true,
-                ..opt(
-                    "spotifyPlaylists",
-                    "Your playlists",
-                    "Turn: browse · press: play the one shown",
-                    &plugin,
-                    binding(&id, json!({}), l.clone()),
-                    Some(render::time_dial_svg(&Look { icon: None, ..l }, "Chill Mix", Some("12 / 48"), None, 0)),
-                )
+                plugin: Some(plugin),
+                ..opt("spotifyPlaylists", PLUGIN, binding(&id, json!({}), l.clone()), Some(render::time_dial_svg(&Look { icon: None, ..l }, "Chill Mix", Some("12 / 48"), None, 0)))
             },
         ));
     }
@@ -199,11 +156,9 @@ pub fn dial_options() -> Vec<BuilderOption> {
         WORK,
         opt(
             "agents",
-            "Your Claude Code sessions",
-            "Shows how many wait for you · turn: go through them · press: open it",
-            "Built in, Claude Code hooks",
+            "hooks",
             binding(actions::AGENTS, json!({}), agents.clone()),
-            Some(render::time_dial_svg(&Look { icon: None, ..agents }, "2", Some("waiting for you"), None, 0)),
+            Some(render::time_dial_svg(&Look { icon: None, ..agents }, "2", Some(w.pick("waiting for you", "czekają na Ciebie", "待っています")), None, 0)),
         ),
     ));
     let history = look("History", "undo-2", house::hue::TOOL);
@@ -211,24 +166,20 @@ pub fn dial_options() -> Vec<BuilderOption> {
         WORK,
         opt(
             "history",
-            "Undo and redo by turning",
-            "Turn back: undo · turn on: redo, in any app, step by step through your changes",
             BUILT_IN,
             binding("core.hotkey", json!({"clockwise": redo(), "counterClockwise": format!("{}+Z", cmd())}), history.clone()),
-            Some(render::time_dial_svg(&Look { icon: None, ..history }, "↶  ↷", Some("Undo · redo"), None, 0)),
+            Some(render::time_dial_svg(&Look { icon: None, ..history }, "↶  ↷", Some(w.pick("Undo · redo", "Cofnij · ponów", "元に戻す · やり直す")), None, 0)),
         ),
     ));
-    out.extend(face_opt(&faces, "pomodoro", "Pomodoro", BUILT_IN).map(|o| under(WORK, o)));
+    out.extend(face_opt(&faces, "pomodoro", BUILT_IN).map(|o| under(WORK, o)));
     let focus = look("Focus", "timer", house::hue::LIVE);
     out.push(under(
         WORK,
         opt(
             "focus",
-            "Focus timer",
-            "25 minutes with a ring that empties · press: start or pause · turn: change the minutes",
             BUILT_IN,
             binding(actions::TIMER, json!({"minutes": 25, "seconds": 0, "press": "startPause", "sound": "on"}), focus.clone()),
-            Some(render::time_dial_svg(&Look { icon: None, ..focus }, "18:42", Some("Focus"), Some(0.75), 0)),
+            Some(render::time_dial_svg(&Look { icon: None, ..focus }, "18:42", Some(w.pick("Focus", "Skupienie", "集中")), Some(0.75), 0)),
         ),
     ));
     let meeting = look("Next", "calendar", house::hue::LIVE);
@@ -238,11 +189,9 @@ pub fn dial_options() -> Vec<BuilderOption> {
             setup: true,
             ..opt(
                 "meeting",
-                "Next meeting",
-                "Counts down to your next event",
-                "Built in, your calendar's link (ICS)",
+                "calendar",
                 binding(live::ACTION, json!({"source": "calendar", "url": ""}), meeting.clone()),
-                Some(render::time_dial_svg(&Look { icon: None, ..meeting }, "in 18 min", Some("Standup"), None, 0)),
+                Some(render::time_dial_svg(&Look { icon: None, ..meeting }, w.pick("in 18 min", "za 18 min", "18分後"), Some(w.pick("Standup", "Spotkanie", "会議")), None, 0)),
             )
         },
     ));
@@ -251,18 +200,16 @@ pub fn dial_options() -> Vec<BuilderOption> {
         WORK,
         opt(
             "zoom",
-            "Zoom in any app",
-            "Turn: zoom in and out (design apps, browsers, documents)",
             BUILT_IN,
             binding("core.hotkey", json!({"clockwise": format!("{}+=", cmd()), "counterClockwise": format!("{}+-", cmd())}), zoom.clone()),
-            Some(render::dial_svg(&zoom, Some((Some(0.6), "Zoom")), 0)),
+            Some(render::dial_svg(&zoom, Some((Some(0.6), w.pick("Zoom", "Zoom", "ズーム"))), 0)),
         ),
     ));
 
     // at a glance: the gallery's looks, each with its double press and hold
-    out.extend(face_opt(&faces, "clock", "Clock, date and a stopwatch", BUILT_IN).map(|o| under(GLANCE, o)));
-    out.extend(face_opt(&faces, "weather", "Weather outside", "Built in, the city from your time zone").map(|o| under(GLANCE, o)));
-    out.extend(face_opt(&faces, "cpu", "Computer load", BUILT_IN).map(|o| under(GLANCE, o)));
+    out.extend(face_opt(&faces, "clock", BUILT_IN).map(|o| under(GLANCE, o)));
+    out.extend(face_opt(&faces, "weather", "timeZone").map(|o| under(GLANCE, o)));
+    out.extend(face_opt(&faces, "cpu", BUILT_IN).map(|o| under(GLANCE, o)));
 
     // one dial, many jobs
     let modes = look("Modes", "layers", house::hue::NAV);
@@ -270,8 +217,6 @@ pub fn dial_options() -> Vec<BuilderOption> {
         CONTROL,
         opt(
             "modes",
-            "Volume, scroll and zoom in one",
-            "Turn: the current job · press: the next job, its name shows on the dial",
             BUILT_IN,
             binding(
                 actions::MODES,
@@ -282,29 +227,25 @@ pub fn dial_options() -> Vec<BuilderOption> {
                 ]}),
                 modes.clone(),
             ),
-            Some(render::time_dial_svg(&Look { icon: None, ..modes }, "Volume", Some("press: Scroll · Zoom"), None, 0)),
+            Some(render::time_dial_svg(
+                &Look { icon: None, ..modes },
+                w.pick("Volume", "Głośność", "音量"),
+                Some(w.pick("press: Scroll · Zoom", "naciśnij: Przewijanie · Zoom", "押す: スクロール · ズーム")),
+                None,
+                0,
+            )),
         ),
     ));
-    out.extend(face_opt(&faces, "volume", "Volume, big", BUILT_IN).map(|o| under(CONTROL, o)));
-    out.push(under(
-        CONTROL,
-        opt(
-            "profiles",
-            "Switch profiles",
-            "Turn: next or previous profile, its name on the dial",
-            BUILT_IN,
-            binding("core.profile", json!({"which": "next"}), look("Profiles", "layers", house::hue::NAV)),
-            face_svg("profile"),
-        ),
-    ));
+    out.extend(face_opt(&faces, "volume", BUILT_IN).map(|o| under(CONTROL, o)));
+    out.push(under(CONTROL, opt("profiles", BUILT_IN, binding("core.profile", json!({"which": "next"}), look("Profiles", "layers", house::hue::NAV)), face_svg("profile"))));
 
     // fun: Mochi, the pet that lives on the dial
-    out.extend(face_opt(&faces, "pet", "Mochi, a pet on your dial", BUILT_IN).map(|o| under(FUN, o)));
+    out.extend(face_opt(&faces, "pet", BUILT_IN).map(|o| under(FUN, o)));
 
     // looks: the animations, still a real dial underneath
-    for (id, name) in [("aurora", "Aurora, turn for volume"), ("orbit", "Orbit, press to play")] {
+    for id in ["aurora", "orbit"] {
         if let Some(f) = faces.iter().find(|p| p.face.id == id) {
-            out.push(under(LOOKS, opt(id, name, "An animated picture that keeps moving; the dial still works", BUILT_IN, f.face.binding.clone(), Some(f.svg.clone()))));
+            out.push(under(LOOKS, opt(id, BUILT_IN, f.face.binding.clone(), Some(f.svg.clone()))));
         }
     }
     out
@@ -313,108 +254,23 @@ pub fn dial_options() -> Vec<BuilderOption> {
 /// Options for a knob (no screen: what it changes shows on the dial for a moment).
 pub fn knob_options() -> Vec<BuilderOption> {
     let mut out = vec![
-        under(
-            CONTROL,
-            opt("volume", "System volume", "Turn: volume · press: mute", BUILT_IN, binding("core.volume", json!({"target": "system", "step": 2}), look("System", "volume-2", house::hue::SOUND)), None),
-        ),
-        under(
-            MUSIC,
-            opt(
-                "tracks",
-                "Songs",
-                "Turn: next or previous song · press: play or pause",
-                BUILT_IN,
-                binding(actions::NOW_PLAYING, json!({"turn": "tracks"}), look("Songs", "music", house::hue::MEDIA)),
-                None,
-            ),
-        ),
-        under(
-            MUSIC,
-            opt(
-                "seek",
-                "Move in the song",
-                "Turn: five seconds a step · press: play or pause",
-                BUILT_IN,
-                binding(actions::NOW_PLAYING, json!({"turn": "seek"}), look("Seek", "music", house::hue::MEDIA)),
-                None,
-            ),
-        ),
+        under(CONTROL, opt("volume", BUILT_IN, binding("core.volume", json!({"target": "system", "step": 2}), look("System", "volume-2", house::hue::SOUND)), None)),
+        under(MUSIC, opt("tracks", BUILT_IN, binding(actions::NOW_PLAYING, json!({"turn": "tracks"}), look("Songs", "music", house::hue::MEDIA)), None)),
+        under(MUSIC, opt("seek", BUILT_IN, binding(actions::NOW_PLAYING, json!({"turn": "seek"}), look("Seek", "music", house::hue::MEDIA)), None)),
+        under(WORK, opt("history", BUILT_IN, binding("core.hotkey", json!({"clockwise": redo(), "counterClockwise": format!("{}+Z", cmd())}), look("History", "undo-2", house::hue::TOOL)), None)),
         under(
             WORK,
-            opt(
-                "history",
-                "Undo and redo",
-                "Turn back: undo · turn on: redo, in any app",
-                BUILT_IN,
-                binding("core.hotkey", json!({"clockwise": redo(), "counterClockwise": format!("{}+Z", cmd())}), look("History", "undo-2", house::hue::TOOL)),
-                None,
-            ),
+            opt("zoom", BUILT_IN, binding("core.hotkey", json!({"clockwise": format!("{}+=", cmd()), "counterClockwise": format!("{}+-", cmd())}), look("Zoom", "zoom-in", house::hue::TOOL)), None),
         ),
-        under(
-            WORK,
-            opt(
-                "zoom",
-                "Zoom",
-                "Turn: zoom in and out in any app",
-                BUILT_IN,
-                binding("core.hotkey", json!({"clockwise": format!("{}+=", cmd()), "counterClockwise": format!("{}+-", cmd())}), look("Zoom", "zoom-in", house::hue::TOOL)),
-                None,
-            ),
-        ),
-        under(
-            CONTROL,
-            opt(
-                "mic",
-                "Microphone level",
-                "Turn: input level · press: mute the microphone",
-                BUILT_IN,
-                binding("core.volume", json!({"target": "mic", "step": 2}), look("Mic", "mic", house::hue::MIC)),
-                None,
-            ),
-        ),
-        under(
-            CONTROL,
-            opt(
-                "scroll",
-                "Scroll",
-                "Turn: scroll the window under the pointer",
-                BUILT_IN,
-                binding("core.scroll", json!({"axis": "vertical", "amount": 3}), look("Scroll", "arrow-up-down", house::hue::TOOL)),
-                None,
-            ),
-        ),
-        under(
-            CONTROL,
-            opt("profiles", "Switch profiles", "Turn: next or previous profile", BUILT_IN, binding("core.profile", json!({"which": "next"}), look("Profiles", "layers", house::hue::NAV)), None),
-        ),
+        under(CONTROL, opt("mic", BUILT_IN, binding("core.volume", json!({"target": "mic", "step": 2}), look("Mic", "mic", house::hue::MIC)), None)),
+        under(CONTROL, opt("scroll", BUILT_IN, binding("core.scroll", json!({"axis": "vertical", "amount": 3}), look("Scroll", "arrow-up-down", house::hue::TOOL)), None)),
+        under(CONTROL, opt("profiles", BUILT_IN, binding("core.profile", json!({"which": "next"}), look("Profiles", "layers", house::hue::NAV)), None)),
     ];
     if let Some((id, plugin)) = plugin_action("com.ntanis.essentials-for-spotify.volume-control-dial") {
-        out.insert(
-            1,
-            under(
-                MUSIC,
-                BuilderOption {
-                    setup: true,
-                    ..opt("spotifyVolume", "Spotify volume", "Turn: Spotify's own volume · press: mute", &plugin, binding(&id, json!({}), look("Spotify", "volume-2", house::hue::MEDIA)), None)
-                },
-            ),
-        );
+        out.insert(1, under(MUSIC, BuilderOption { setup: true, plugin: Some(plugin), ..opt("spotifyVolume", PLUGIN, binding(&id, json!({}), look("Spotify", "volume-2", house::hue::MEDIA)), None) }));
     }
     if let Some((id, plugin)) = plugin_action("com.ntanis.essentials-for-spotify.my-playlists-dial") {
-        out.push(under(
-            MUSIC,
-            BuilderOption {
-                setup: true,
-                ..opt(
-                    "spotifyPlaylists",
-                    "Your playlists",
-                    "Turn: browse (the dial shows the name) · press: play",
-                    &plugin,
-                    binding(&id, json!({}), look("Playlists", "music", house::hue::MEDIA)),
-                    None,
-                )
-            },
-        ));
+        out.push(under(MUSIC, BuilderOption { setup: true, plugin: Some(plugin), ..opt("spotifyPlaylists", PLUGIN, binding(&id, json!({}), look("Playlists", "music", house::hue::MEDIA)), None) }));
     }
     out
 }
@@ -457,7 +313,6 @@ mod tests {
         let catalog = actions::catalog();
         for o in dial_options().into_iter().chain(knob_options()) {
             assert!(catalog.iter().any(|a| a.id == o.binding.action) || plugins::is_plugin_action(&o.binding.action), "{}: unknown action {}", o.id, o.binding.action);
-            assert!(!o.does.is_empty() && !o.source.is_empty());
         }
         assert!(dial_options().iter().all(|o| o.svg.as_deref().is_some_and(|s| s.starts_with("<svg"))), "every dial option has a picture");
     }
@@ -472,9 +327,28 @@ mod tests {
                 assert!(actions::catalog().iter().any(|a| a.id == b.action), "{id} {g}: {}", b.action);
             }
         }
-        let pet = all.iter().find(|o| o.id == "pet").unwrap();
-        assert_eq!((pet.group.as_str(), pet.does.as_str()), (FUN, "Turn: play · press: pet it · double press: feed it · hold: bed / wake up"));
         assert!(!all.iter().find(|o| o.id == "weather").unwrap().setup, "the city comes from the time zone");
-        assert_eq!(gesture_words("CPU, memory"), "CPU, memory");
+    }
+
+    #[test]
+    fn the_window_has_each_options_words_in_english_polish_and_japanese() {
+        let (window, japanese) = (include_str!("../../../src/i18n.ts"), include_str!("../../../src/locales/ja.json"));
+        let of_plugins = [("dial", "spotifySong"), ("dial", "spotifyPlaylists"), ("knobs", "spotifyVolume"), ("knobs", "spotifyPlaylists")];
+        let mut keys: Vec<String> = ["builtIn", "builtInMac"].map(|s| format!("builder.from.{s}")).into();
+        let words = |kind: &str, id: &str| [format!("builder.{kind}.{id}"), format!("builder.{kind}.{id}.does")];
+        keys.extend(of_plugins.iter().flat_map(|(kind, id)| words(kind, id)));
+        for (kind, options) in [("dial", dial_options()), ("knobs", knob_options())] {
+            for o in options {
+                keys.extend(words(kind, &o.id));
+                keys.push(format!("builder.group.{}", o.group));
+                if o.plugin.is_none() {
+                    keys.push(format!("builder.from.{}", o.source));
+                }
+            }
+        }
+        for key in keys {
+            let quoted = format!("\"{key}\":");
+            assert_eq!((window.matches(&quoted).count(), japanese.matches(&quoted).count()), (2, 1), "{key} in English and Polish (i18n.ts) and in Japanese (ja.json)");
+        }
     }
 }

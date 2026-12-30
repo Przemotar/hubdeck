@@ -49,7 +49,7 @@ try {
   await save("after-a-press");
   // the way a person takes: Services, plugins > Installed plugins > the plugin's card
   await win.setViewportSize({ width: 1280, height: 820 });
-  await win.evaluate(() => localStorage.setItem("hubdeck.whatsNewSeen", "1.0"));
+  await win.evaluate(() => localStorage.setItem("hubdeck.whatsNewSeen", "99.0"));
   for (let i = 0; i < 3 && (await win.locator(".sheet-backdrop, .confirm-backdrop, .wn").count()); i++) (await win.keyboard.press("Escape"), await sleep(400));
   await win.locator('[data-place="services"]').click({ timeout: 8000 });
   await sleep(600);

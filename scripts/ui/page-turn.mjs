@@ -17,7 +17,7 @@ for (const [n, p] of order.entries()) for (let i = 0; i < 15; i++) controls[`${p
 controls["keys.0"] = { action: "core.page", params: { page: "p0" }, look: { label: "Music", icon: "music" } };
 fs.mkdirSync(path.join(dir, "profiles"));
 fs.writeFileSync(path.join(dir, "profiles", "a.json"), JSON.stringify({ id: "a", name: "A", apps: [], pages, controls }));
-fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ onboarded: true, autoSwitch: false, active: "a", fallback: "a", ...(plain ? { dialFace: "plain" } : {}), ...(still ? { motion: { page: false, next: false } } : {}) }));
+fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ onboarded: true, autoSwitch: false, active: "a", fallback: "a", dialPicked: true, dialFace: plain ? "plain" : "steel", ...(still ? { motion: { page: false, next: false } } : {}) }));
 const app = spawn(exe, [], { env: { ...process.env, HUBDECK_AUTOMATION: dir, HUBDECK_CDP_PORT: plain ? "9571" : still ? "9572" : "9570", HUBDECK_SAMPLE_LEVEL: "0.42" }, stdio: "ignore" });
 let bad = 0;
 const check = (what, ok, more = "") => (ok || bad++, console.log(`${ok ? "PASS" : "FAIL"}  ${what}${more ? `: ${more}` : ""}`));

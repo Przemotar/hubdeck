@@ -57,10 +57,14 @@ const CLICKS_A_DAY = 5000;
 
 /** The coffee button of HubDeck's card: on to Ko-fi, whatever happens here, and one more for the day. Nothing of the
  *  request is kept: no address, no browser, no time. A program that calls itself a robot is not counted. */
+const FROM = ["cup", "card", "sent", "news"];
+
 async function coffee(request, env, counted) {
+  const from = new URL(request.url).searchParams.get("from");
+  const what = FROM.includes(from) ? `coffee.${from}` : "coffee";
   if (counted && !/bot|crawl|spider|preview|curl|wget|python/i.test(request.headers.get("user-agent") ?? "bot")) {
     try {
-      await env.INSIGHTS.prepare("INSERT INTO clicks (day, what, n) VALUES (?1, 'coffee', 1) ON CONFLICT (day, what) DO UPDATE SET n = n + 1 WHERE n < ?2").bind(day(), CLICKS_A_DAY).run();
+      await env.INSIGHTS.prepare("INSERT INTO clicks (day, what, n) VALUES (?1, ?3, 1) ON CONFLICT (day, what) DO UPDATE SET n = n + 1 WHERE n < ?2").bind(day(), CLICKS_A_DAY, what).run();
     } catch (e) {
       console.error(e?.message);
     }

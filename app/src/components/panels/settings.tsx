@@ -549,10 +549,9 @@ function HelpFeedback() {
     <section id="set-feedback" className="sec">
       <h3 className="sec-title">{t("help.title")}</h3>
       <div className="help-rows">
-        <HelpRow icon="alert" name={t("help.report")} text={t("help.reportLine")} onClick={() => api.openLink(form("bug.yml", versionField)).catch(() => {})} />
-        <HelpRow icon="download" name={t("help.saveDiagnostics")} text={t("help.diagnosticsLine")} onClick={() => share.saveDiagnostics().then(() => setSaved(t("help.diagnosticsSaved")), (e) => setSaved(String(e)))} />
-        <HelpRow icon="sparkles" name={t("help.suggest")} text={t("help.suggestLine")} onClick={() => api.openLink(form("feature.yml")).catch(() => {})} />
         <HelpRow icon="pencil" name={t("letter.settings")} text={t("letter.settingsHelp")} onClick={openLetter} />
+        <HelpRow icon="download" name={t("help.saveDiagnostics")} text={t("help.diagnosticsLine")} onClick={() => share.saveDiagnostics().then(() => setSaved(t("help.diagnosticsSaved")), (e) => setSaved(String(e)))} />
+        <HelpRow icon="message-square" name={t("help.github")} text={t("help.githubLine")} onClick={() => api.openLink(form("bug.yml", versionField)).catch(() => {})} />
       </div>
       {saved && <p className="help">{saved}</p>}
     </section>

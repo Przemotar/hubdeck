@@ -33,7 +33,7 @@ for (let r = 0; r < runs; r++)
           return t && fs.existsSync(f) ? route.fulfill({ body: fs.readFileSync(f), contentType: t }) : route.continue();
         });
       await win.addInitScript((css) => {
-        localStorage.setItem("hubdeck.whatsNewSeen", "1.0");
+        localStorage.setItem("hubdeck.whatsNewSeen", "99.0");
         const m = (window.__m = { gaps: [], last: 0 });
         const tick = (t) => (m.last && m.gaps.push([t, t - m.last]), (m.last = t), requestAnimationFrame(tick));
         requestAnimationFrame(tick);
