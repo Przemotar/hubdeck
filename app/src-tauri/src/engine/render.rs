@@ -61,13 +61,55 @@ thread_local! {
 
 /// Use `family` for text on the deck; one this computer does not have falls back to HubDeck's own.
 pub fn set_deck_font(family: Option<&str>) {
-    let family = family.map(str::trim).filter(|f| !f.is_empty() && *f != FONT_FAMILY && deck_fonts().iter().any(|x| x == f)).map(str::to_string);
+    let family = known_font(family);
     #[cfg(not(test))]
     {
         *DECK_FONT.write().unwrap_or_else(|e| e.into_inner()) = family;
     }
     #[cfg(test)]
     DECK_FONT.with(|f| *f.borrow_mut() = family);
+}
+
+fn known_font(family: Option<&str>) -> Option<String> {
+    family.map(str::trim).filter(|f| !f.is_empty() && *f != FONT_FAMILY && deck_fonts().iter().any(|x| x == f)).map(str::to_string)
+}
+
+/// How a hub with icons and letters of its own is drawn (`hubs::TextStyle`).
+struct OwnText {
+    of: super::hubs::TextStyle,
+    material: Material,
+    app_icons: &'static str,
+    font: Option<String>,
+}
+
+thread_local! {
+    /// The looks of the hubs that have their own, and the one being drawn now: over the settings above, and for the engine's thread
+    /// alone, as the window draws its samples on others.
+    static OWN_TEXT: std::cell::RefCell<(Vec<OwnText>, Option<usize>)> = const { std::cell::RefCell::new((Vec::new(), None)) };
+}
+
+/// What this thread draws from now on is for a hub with these icons and letters; None: as the settings say.
+pub fn own_text(style: Option<&super::hubs::TextStyle>) {
+    OWN_TEXT.with(|o| {
+        let (made, now) = &mut *o.borrow_mut();
+        *now = style.map(|s| {
+            made.iter().position(|t| t.of == *s).unwrap_or_else(|| {
+                // one for each hub, and what was tried before
+                if made.len() >= 16 {
+                    made.clear();
+                }
+                made.push(OwnText { of: s.clone(), material: Material::of(&s.icon_material), app_icons: icons_shown(&s.app_icons), font: known_font(s.deck_font.as_deref()) });
+                made.len() - 1
+            })
+        });
+    });
+}
+
+fn of_own<T>(get: impl FnOnce(&OwnText) -> T) -> Option<T> {
+    OWN_TEXT.with(|o| {
+        let (made, now) = &*o.borrow();
+        now.and_then(|i| made.get(i)).map(get)
+    })
 }
 
 thread_local! {
@@ -101,6 +143,9 @@ impl Drop for KeyFont {
 pub fn font_family() -> String {
     if let Some(f) = KEY_FONT.with(|k| k.borrow().clone()) {
         return escape(&f);
+    }
+    if let Some(own) = of_own(|t| t.font.clone()) {
+        return own.map_or_else(|| FONT_FAMILY.to_string(), |f| escape(&f));
     }
     #[cfg(not(test))]
     let chosen = DECK_FONT.read().unwrap_or_else(|e| e.into_inner()).clone();
@@ -253,6 +298,9 @@ pub fn set_icon_material(name: &str) {
 }
 
 fn material() -> Material {
+    if let Some(own) = of_own(|t| t.material) {
+        return own;
+    }
     #[cfg(not(test))]
     return *MATERIAL.read().unwrap_or_else(|e| e.into_inner());
     #[cfg(test)]
@@ -366,14 +414,21 @@ pub(super) fn solid_mark(name: &str, x: f32, y: f32, size: f32, fg: &str) -> Str
 static APP_ICONS: std::sync::Mutex<&'static str> = std::sync::Mutex::new("fillLabel");
 
 pub fn set_app_icons(mode: &str) {
-    *APP_ICONS.lock().unwrap_or_else(|e| e.into_inner()) = match mode {
+    *APP_ICONS.lock().unwrap_or_else(|e| e.into_inner()) = icons_shown(mode);
+}
+
+fn icons_shown(mode: &str) -> &'static str {
+    match mode {
         "fill" => "fill",
         "fillLabel" => "fillLabel",
         _ => "icon",
-    };
+    }
 }
 
 fn app_icons() -> &'static str {
+    if let Some(own) = of_own(|t| t.app_icons) {
+        return own;
+    }
     *APP_ICONS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -669,7 +724,8 @@ fn key_parts_plain(look: &Look) -> (String, String, String, String) {
         };
         let (main_rows, size) = fit(main, start, 9.0, w - 6.0, false);
         // a share of a whole has its bar between the number and the name
-        let share = second.and(main.strip_suffix('%')).and_then(|v| v.trim().parse::<f32>().ok()).filter(|_| of != Material::Line);
+        // (a battery's is told by `share`: a full one is no alarm)
+        let share = second.and(main.strip_suffix('%')).and_then(|v| v.trim().parse::<f32>().ok()).filter(|_| of != Material::Line && look.share.is_none());
         if let (Some(v), Some(second)) = (share, second) {
             let tone = if v > 85.0 {
                 "#ff7a5c".to_string()

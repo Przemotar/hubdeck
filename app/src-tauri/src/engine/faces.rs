@@ -15,7 +15,7 @@ const DIM: &str = "#aeabba";
 const WHITE: &str = "#ffffff";
 
 /// A colour as SVG takes it: hue, saturation and lightness in percent.
-fn hsl(h: f32, s: f32, l: f32) -> String {
+pub(super) fn hsl(h: f32, s: f32, l: f32) -> String {
     let (s, l) = (s / 100.0, l / 100.0);
     let a = s * l.min(1.0 - l);
     let f = |n: f32| {
@@ -82,7 +82,7 @@ fn face(look: &Look, h: f32, glow: f32, body: &str, rotation: i32) -> String {
 }
 
 /// The groove a lit arc runs in.
-fn track(r: f32, from: f32, to: f32, w: f32) -> String {
+pub(super) fn track(r: f32, from: f32, to: f32, w: f32) -> String {
     let d = arc(r, from, to);
     format!(
         r##"<path d="{d}" fill="none" stroke="#000" stroke-opacity="0.42" stroke-width="{}" stroke-linecap="round"/><path d="{d}" fill="none" stroke="#fff" stroke-opacity="0.08" stroke-width="{w}" stroke-linecap="round"/>"##,
@@ -90,8 +90,21 @@ fn track(r: f32, from: f32, to: f32, w: f32) -> String {
     )
 }
 
+/// A lit tube all the way round: no end, so no bead.
+fn hoop(r: f32, h: f32, h2: f32, much: f32, w: f32) -> String {
+    let mut all = tube_of(r, 0.0, 359.9, h, h2, much, w);
+    all.truncate(all.find("<circle").unwrap_or(all.len()));
+    all
+}
+
 /// A lit tube: a halo of wider, fainter strokes, the tube from `h2` to `h`, a hot line in it, a bead at its end.
-fn tube(r: f32, from: f32, to: f32, h: f32, h2: f32, w: f32) -> String {
+pub(super) fn tube(r: f32, from: f32, to: f32, h: f32, h2: f32, w: f32) -> String {
+    tube_of(r, from, to, h, h2, 1.0, w)
+}
+
+/// [`tube`] with `much` of its colour, 0 for white light.
+fn tube_of(r: f32, from: f32, to: f32, h: f32, h2: f32, much: f32, w: f32) -> String {
+    let hsl = |h: f32, s: f32, l: f32| hsl(h, s * much, l);
     let to = to.max(from + 0.2);
     let d = arc(r, from, to);
     let mut out = format!(
@@ -177,8 +190,18 @@ pub fn waiting(look: &Look, mark: impl Fn(f32, f32, f32) -> String, name: &str, 
 
 /// A load in percent, with the last minutes as a landscape at the foot; warmer when it is high.
 pub fn load(look: &Look, v: Option<f32>, caption: &str, sub: Option<&str>, history: &[f32], h: f32, rotation: i32) -> String {
+    let says = v.map(|v| (format!("{}", (v * 100.0).round() as i32), "%"));
+    rate(look, v, says, caption, sub, history, h, rotation)
+}
+
+/// The same for what has no hundred percent: `v` is its share of the most it was lately, and much of it is no alarm.
+#[allow(clippy::too_many_arguments)]
+pub fn rate(look: &Look, v: Option<f32>, says: Option<(String, &str)>, caption: &str, sub: Option<&str>, history: &[f32], h: f32, rotation: i32) -> String {
     let now = v.unwrap_or(0.0).clamp(0.0, 1.0);
-    let h = if now > 0.85 {
+    let alarms = says.as_ref().is_some_and(|(_, unit)| *unit == "%");
+    let h = if !alarms {
+        h
+    } else if now > 0.85 {
         8.0
     } else if now > 0.6 {
         38.0
@@ -214,12 +237,13 @@ pub fn load(look: &Look, v: Option<f32>, caption: &str, sub: Option<&str>, histo
         body += &if v.is_some() && q < now { tick(112.0, 105.0, q * 360.0, &hsl(h + 20.0 * q, 92.0, 68.0), 1.0, 2.8) } else { tick(112.0, 105.0, q * 360.0, WHITE, 0.13, 2.8) };
     }
     body += &line(58.0, 16.0, DIM, 600, 20.0, caption);
-    match v {
-        Some(v) => {
-            let number = format!("{}", (v * 100.0).round() as i32);
+    match says {
+        Some((number, unit)) => {
             let w = super::render::text_width(&number, 62.0);
-            body += &t(C - 12.0, 112.0, 62.0, WHITE, 500, &number);
-            body += &t(C - 12.0 + w / 2.0 + 16.0, 112.0, 27.0, &hsl(h, 90.0, 80.0), 600, "%");
+            // a longer unit is smaller, and the two together stay in the middle
+            let (size, aside, gap) = if alarms { (27.0, 12.0, 16.0) } else { (19.0, 27.0, 27.0) };
+            body += &t(C - aside, 112.0, 62.0, WHITE, 500, &number);
+            body += &t(C - aside + w / 2.0 + gap, 112.0, size, &hsl(h, 90.0, 80.0), 600, unit);
         }
         None => body += &t(C, 112.0, 62.0, WHITE, 500, "…"),
     }
@@ -474,14 +498,13 @@ pub fn playing(look: &Look, title: &str, artist: &str, paused: bool, cover: Opti
 pub fn ask(question: &str, rotation: i32) -> String {
     let h = 265.0;
     let look = Look { bg: Some(super::house::BG.into()), ..Look::default() };
-    let (rows, px) = fit(question, 25.0, 17.0, 2.0 * dial_chord(C + 16.0) - 40.0, true);
-    let mut body = format!(
-        r#"<circle cx="120" cy="64" r="34" fill="{}" fill-opacity="0.14"/><circle cx="120" cy="64" r="25" fill="{}"/>{}"#,
-        hsl(h, 90.0, 65.0),
-        hsl(h, 85.0, 70.0),
-        t(C, 74.0, 29.0, "#17131f", 600, "?")
-    );
-    let y = 146.0 - (rows.len() - 1) as f32 * px * 0.56;
+    let (rows, px) = fit(question, 26.0, 17.0, 2.0 * dial_chord(C + 28.0) - 40.0, true);
+    let more = (rows.len() - 1) as f32;
+    // one line stands lower under a larger mark, more of them need the room
+    let size = 84.0 - 9.0 * more.min(2.0);
+    let top = 38.0 - 6.0 * more.min(2.0);
+    let mut body = solid_mark("message-square", C - size / 2.0, top, size, &super::house::icon_color(h)) + &t(C, top + size * 0.57, size * 0.44, WHITE, 700, "?");
+    let y = 38.0 + size + 40.0 - 6.0 * more.min(2.0) - 3.0 * more;
     for (i, row) in rows.iter().enumerate() {
         body += &t(C, y + i as f32 * px * 1.14, px, WHITE, 600, row);
     }
@@ -506,50 +529,104 @@ pub fn empty_desk(title: &str, state: &str, todo: &str, whose: &str, back: &str,
     face(&look, 217.0, 0.30, &body, rotation)
 }
 
+/// The light of a notice, from its tone: a grey one has none, its ring is white light on a grey ground.
+struct Lit {
+    h: f32,
+    much: f32,
+    look: Look,
+    icon: String,
+}
+
+impl Lit {
+    fn of(tone: &str) -> Lit {
+        // a grey with a breath of blue is a grey
+        let grey = super::leds::parse_hex(tone).is_some_and(|c| c.iter().max().unwrap_or(&0) - c.iter().min().unwrap_or(&0) < 28);
+        match super::house::hue_of(tone).filter(|_| !grey) {
+            Some(h) => Lit { h, much: 1.0, look: Look::default(), icon: super::house::icon_color(h) },
+            None => Lit { h: 217.0, much: 0.12, look: Look { bg: Some(mix(tone, "#07080c", 0.86)), ..Look::default() }, icon: mix(tone, "#ffffff", 0.35) },
+        }
+    }
+
+    /// How long it stays, or how much there is of it: the lit tube of a plain level, along the edge.
+    fn ring(&self, share: f32) -> String {
+        // a warm colour leans to red, a cold one to blue: never to yellow or orange
+        let h2 = self.h + if (90.0..300.0).contains(&self.h) { 30.0 } else { -12.0 };
+        match share.clamp(0.0, 1.0) {
+            v if v > 0.998 => hoop(107.0, self.h, h2, self.much, 7.0),
+            v if v > 0.002 => track(107.0, 0.0, 359.9, 7.0) + &tube_of(107.0, 0.0, 359.9 * v, self.h, h2, self.much, 7.0),
+            _ => String::new(),
+        }
+    }
+
+    fn face(&self, body: &str, rotation: i32) -> String {
+        face(&self.look, self.h, if self.much < 1.0 { 0.06 } else { 0.30 }, body, rotation)
+    }
+}
+
 /// A moment that has the dial (`moments.rs`): a picture or an icon, a large word, a small one, what a press does, the
-/// ring round it; `dots`: how many wait and which one this is.
+/// ring round it; `dots`: how many wait and which one this is. In the style of the plain level: a solid icon, a lit tube.
 #[allow(clippy::too_many_arguments)]
 pub fn moment(icon: &str, title: &str, sub: &str, verb: Option<&str>, picture: Option<&str>, ring: f32, dots: (usize, usize), tone: &str, rotation: i32) -> String {
-    let look = Look { bg: Some(mix(tone, "#07080c", 0.84)), ..Look::default() };
+    let lit = Lit::of(tone);
     let mut body = String::new();
     if let Some(uri) = picture {
         let _ = write!(
             body,
             r##"<image href="{uri}" width="{DIAL_PX}" height="{DIAL_PX}" preserveAspectRatio="xMidYMid slice"/><defs><linearGradient id="fm" x1="0" y1="0" x2="0" y2="1"><stop offset="0.36" stop-color="#07060b" stop-opacity="0"/><stop offset="0.62" stop-color="#07060b" stop-opacity="0.82"/><stop offset="1" stop-color="#07060b" stop-opacity="0.97"/></linearGradient></defs><rect width="{DIAL_PX}" height="{DIAL_PX}" fill="url(#fm)"/>"##
         );
-    } else if let Some(paths) = super::render::icon_body(icon) {
-        let _ = write!(
-            body,
-            r##"<circle cx="120" cy="80" r="42" fill="{tone}" fill-opacity="0.2"/><g transform="translate(88 48) scale(2.667)" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">{paths}</g>"##
-        );
+    } else {
+        // with nothing under the title the icon has more room
+        let (size, y) = if sub.is_empty() && verb.is_none() { (88.0, 46.0) } else { (74.0, 38.0) };
+        body += &solid_mark(icon, C - size / 2.0, y, size, &lit.icon);
     }
-    body += &track(111.0, 0.0, 359.9, 8.0);
-    if ring > 0.002 {
-        let _ = write!(body, r##"<path d="{}" fill="none" stroke="{tone}" stroke-width="8" stroke-linecap="round"/>"##, arc(111.0, 0.0, 359.9 * ring.clamp(0.0, 1.0)));
-    }
+    body += &lit.ring(ring);
     // a word more to read moves up for what a press does
-    body += &line(if sub.is_empty() { 160.0 } else { 151.0 }, 27.0, WHITE, 600, 14.0, title);
+    body += &line(if sub.is_empty() { 154.0 } else { 145.0 }, 26.0, WHITE, 600, 21.0, title);
     if !sub.is_empty() {
-        body += &line(174.0, 18.0, &mix(tone, "#ffffff", 0.62), 500, 16.0, sub);
+        body += &line(167.5, 18.0, &mix(tone, "#ffffff", 0.62), 500, 22.0, sub);
     }
     if let Some(verb) = verb {
-        let (rows, px) = fit(verb, 17.0, 13.0, 112.0, false);
-        let w = super::render::text_width(&rows[0], px) + 26.0;
-        let _ = write!(body, r##"<rect x="{:.1}" y="184" width="{w:.1}" height="27" rx="13.5" fill="{tone}"/>{}"##, C - w / 2.0, t(C, 203.0, px, "#0d0e12", 600, &rows[0]));
+        let (rows, px) = fit(verb, 16.0, 12.5, 106.0, false);
+        let w = super::render::text_width(&rows[0], px) + 24.0;
+        let _ = write!(
+            body,
+            r##"<rect x="{:.1}" y="177" width="{w:.1}" height="25" rx="12.5" fill="{tone}" fill-opacity="0.2" stroke="{tone}" stroke-opacity="0.75" stroke-width="1.4"/>{}"##,
+            C - w / 2.0,
+            t(C, 189.5 + px * 0.35, px, WHITE, 600, &rows[0])
+        );
     }
     if dots.0 > 1 {
         for i in 0..dots.0 {
             let on = i == dots.1;
             let _ = write!(
                 body,
-                r##"<circle cx="{:.1}" cy="24" r="{}" fill="#fff" fill-opacity="{}"/>"##,
-                C + (i as f32 - (dots.0 - 1) as f32 / 2.0) * 15.0,
-                if on { 5.0 } else { 3.6 },
+                r##"<circle cx="{:.1}" cy="28" r="{}" fill="#fff" fill-opacity="{}"/>"##,
+                C + (i as f32 - (dots.0 - 1) as f32 / 2.0) * 14.0,
+                if on { 4.6 } else { 3.4 },
                 if on { 1.0 } else { 0.42 }
             );
         }
     }
-    face(&look, 0.0, 0.0, &body, rotation)
+    lit.face(&body, rotation)
+}
+
+/// What did not work and why (`opening.rs`): the key's icon with a sign on it, its name, the reason in a line or two.
+pub fn trouble(icon: &str, title: &str, why: &str, ring: f32, tone: &str, rotation: i32) -> String {
+    let lit = Lit::of(tone);
+    let mut body = solid_mark(icon, C - 36.0, 33.0, 72.0, &lit.icon);
+    let _ = write!(
+        body,
+        r##"<circle cx="153" cy="95" r="13.5" fill="{tone}" stroke="{dark}" stroke-width="4"/><path d="M153 88.3v7.6M153 100.8v.2" stroke="{dark}" stroke-width="3.4" stroke-linecap="round"/>"##,
+        dark = mix(tone, "#07080c", 0.88)
+    );
+    body += &lit.ring(ring);
+    body += &line(138.0, 26.0, WHITE, 600, 21.0, title);
+    let (rows, px) = fit(why, 19.0, 15.0, 2.0 * (dial_chord(186.0) - 22.0), true);
+    let first = if rows.len() > 1 { 162.0 } else { 167.0 };
+    for (i, row) in rows.iter().enumerate() {
+        body += &t(C, first + i as f32 * px * 1.18, px, &mix(tone, "#ffffff", 0.66), 500, row);
+    }
+    lit.face(&body, rotation)
 }
 
 #[cfg(test)]
@@ -582,6 +659,9 @@ mod tests {
             words(&look, long, Some(long), Some(0.5), 258.0, 0),
             playing(&look, long, long, true, None, Some(1.0), 250.0, 0),
             ask(long, 0),
+            moment("mic", long, long, Some(long), None, 1.0, (3, 1), "#79ecc2", 0),
+            moment("pause", long, long, Some(long), None, 0.4, (9, 1), "#cfd6de", 90),
+            trouble("app-window", long, long, 0.7, "#ec7993", 0),
         ] {
             let pm = r.pixmap(&svg).unwrap();
             // light text or drawing outside the glass would be cut by the round frame
@@ -610,23 +690,38 @@ mod tests {
         assert!(red.0 > 120 && red.1 < 60, "{red:?}");
     }
 
-    /// `cargo test -p hubdeck moment_faces -- --ignored`: every moment's face, to look at (`target/moment-*.png`).
+    /// Every notice, question and trouble of the dial, to look at: `HUBDECK_OUT=<dir> cargo test -p hubdeck moment_faces -- --ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "writes pictures"]
     fn moment_faces() {
+        let out = std::path::PathBuf::from(std::env::var("HUBDECK_OUT").expect("HUBDECK_OUT"));
         let r = super::super::render::Renderer::default();
+        super::super::render::set_icon_material("enamel");
+        let save = |name: &str, svg: String| r.pixmap(&svg).unwrap().save_png(out.join(format!("{name}.png"))).unwrap();
         for (n, icon, title, sub, verb, ring, dots, tone) in [
-            ("call", "mic", "Mówisz", "4:12", Some("wycisz"), 1.0, (1, 0), "#37d67a"),
+            ("call", "mic", "Mic is on", "Discord", Some("press to mute"), 1.0, (1, 0), "#79ecc2"),
+            ("download", "download", "Download done", "holiday-photos.zip", Some("press to open"), 0.67, (2, 0), "#79b6ec"),
             ("muted", "mic-off", "Wyciszony", "4:30", Some("włącz"), 0.7, (2, 0), "#ff6a5a"),
             ("claude", "bot", "Claude czeka", "a-very-long-project-name", Some("otwórz"), 1.0, (3, 1), "#ff9a3d"),
             ("timer", "bell", "Herbata", "obrót: jeszcze minuta", Some("wyłącz"), 1.0, (1, 0), "#ffd23d"),
             ("file", "check", "Pobrane", "raport kwartalny 2026 ostateczny.pdf", Some("otwórz"), 1.0, (1, 0), "#8ee0d0"),
             ("song", "music", "Piosenka o bardzo długim tytule", "Wykonawca", None, 0.4, (1, 0), "#ff8f3a"),
+            ("records", "circle-dot", "Nagrywam", "raz, na klawiaturze", Some("wciśnij: gotowe"), 1.0, (0, 0), "#ff5a4f"),
+            ("turns", "refresh-cw", "12 ×", "kręć, żeby powtórzyć", Some("wciśnij: koniec"), 1.0, (0, 0), "#6fe3ff"),
+            ("break", "pause", "2:41", "przerwa", Some("wróć"), 0.68, (0, 0), "#cfd6de"),
+            ("no-windows", "monitor", "Brak okien", "", Some("zamknij"), 0.0, (0, 0), "#8a93a3"),
+            ("held-volume", "volume-2", "42 %", "Spotify", None, 0.42, (0, 0), "#8ecbff"),
+            ("lamp", "lightbulb", "80 %", "Biurko", None, 0.8, (0, 0), "#ffd86b"),
+            ("opening", "app-window", "Photoshop", "otwiera się", None, 0.0, (0, 0), "#79b6ec"),
         ] {
-            for turn in [0, 90] {
-                let png = r.pixmap(&moment(icon, title, sub, verb, None, ring, dots, tone, turn)).unwrap().encode_png().unwrap();
-                std::fs::write(format!("{}/../../logs/moment-{n}-{turn}.png", env!("CARGO_MANIFEST_DIR")), png).unwrap();
-            }
+            save(n, moment(icon, title, sub, verb, None, ring, dots, tone, 0));
         }
+        save("turned", moment("mic", "Mic is on", "Discord", Some("press to mute"), None, 0.7, (1, 0), "#79ecc2", 90));
+        save("question", ask("Keep this deck?", 0));
+        save("question-2", ask("Should I send the mail to Anna now?", 0));
+        save("trouble", trouble("app-window", "Photoshop", "The program is not on this computer", 0.67, "#ec7993", 0));
+        save("trouble-1", trouble("lightbulb", "Biurko", "Lampa nie odpowiada", 0.3, "#ec7993", 0));
+        super::super::render::set_icon_material("line");
+        save("line", moment("mic", "Mic is on", "Discord", Some("press to mute"), None, 1.0, (1, 0), "#79ecc2", 0));
     }
 }

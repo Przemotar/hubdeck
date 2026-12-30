@@ -1,4 +1,4 @@
-import { t, useLanguage } from "../../i18n";
+import { localizeError, t, useLanguage } from "../../i18n";
 import { useEffect, useState } from "react";
 import { api, type CrashReport, type EngineView } from "../../engine";
 import { Icon } from "../Icon";
@@ -78,13 +78,14 @@ export function CrashBanner() {
   }, []);
   if (!report) return null;
   const at = report.at.slice(11, 16);
-  const head = [`HubDeck ended without quitting at ${report.at}${report.restarted ? " (started again by its guard)" : ""}.`, report.panic ?? ""];
+  const ran = report.ranSeconds === undefined ? "" : ` It had run for ${report.ranSeconds < 120 ? `${report.ranSeconds} s` : `${Math.round(report.ranSeconds / 60)} min`}; exit code ${report.exit ?? "not known"}.`;
+  const head = [`HubDeck ended without quitting at ${report.at}${report.restarted ? " (started again by its guard)" : ""}.${ran}`, report.panic ?? ""];
   const brief = [...head, ...report.log.slice(-25).map((l) => l.slice(0, 220))].join("\n").slice(0, 5000);
   const onGitHub = () => {
     const version = `&version=${encodeURIComponent(`HubDeck ${appVersion ?? "?"}, ${osName()}`)}`;
     api.openLink(`${REPO}/issues/new?template=bug.yml&title=${encodeURIComponent(`HubDeck stopped at ${at}`)}${version}&diagnostics=${encodeURIComponent(brief)}`).catch(() => {});
   };
-  const details = [`HubDeck ended without quitting at ${report.at}${report.restarted ? " (started again by its guard)" : ""}.`, report.panic ?? "", "", ...report.log].join("\n");
+  const details = [...head, "", ...report.log].join("\n");
   return (
     <div className="banner is-warn" role="status">
       <Icon name="alert" />
@@ -144,6 +145,10 @@ export function UpdateBanner() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const version = info?.version;
+  useEffect(() => {
+    if (version) api.insightsStep("update.seen");
+  }, [version]);
   if (!info) return null;
   return (
     <>
@@ -151,7 +156,7 @@ export function UpdateBanner() {
         <Icon name="sparkles" />
         <span className="grow">
           {t("updates.available", { version: info.version })}
-          {error && <span className="banner-note"> ({error})</span>}
+          {error && <span className="banner-note"> ({localizeError(error)})</span>}
         </span>
         {info.notes && (
           <button className="tool ghost small" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -164,13 +169,14 @@ export function UpdateBanner() {
           onClick={() => {
             setBusy(true);
             setError(null);
+            api.insightsStep("update.install");
             updates.install().catch((e) => (setError(String(e)), setBusy(false)));
           }}
         >
           <Icon name="download" />
           {busy ? t("updates.installing") : t("updates.install")}
         </button>
-        <button className="icon-btn" aria-label={t("updates.later")} title={t("updates.later")} onClick={dismiss}>
+        <button className="icon-btn" aria-label={t("updates.later")} title={t("updates.later")} onClick={() => (api.insightsStep("update.later"), dismiss())}>
           <Icon name="x" />
         </button>
       </div>

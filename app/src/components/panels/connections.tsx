@@ -1,11 +1,12 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { type Key, t, useLanguage } from "../../i18n";
 import { refreshServices, SERVICE_NAME, type ServiceId } from "../../services";
 import { Icon } from "../Icon";
 import { PanelHead, Sheet } from "./parts";
-import { api, type AppsState } from "../../engine";
+import { api, type AppsState, type TwitchStatus } from "../../engine";
 import { demoParam } from "../../demo/params";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 /** The service opened from elsewhere (its actions, the search): its fields show at once. */
 const OpenService = createContext<string | null>(null);
@@ -342,15 +343,9 @@ function SpotifyConnection() {
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   useEffect(() => {
     api.spotifyStatus().then(([id, ok]) => (setClientId(id), setConnected(ok)), () => {});
   }, []);
-  const copyRedirect = () =>
-    navigator.clipboard.writeText(SPOTIFY_REDIRECT).then(
-      () => (setCopied(true), setTimeout(() => setCopied(false), 1600)),
-      (e) => setMessage(String(e)),
-    );
   const connect = () => {
     setBusy(true);
     setMessage(t("connections.spotifyWaiting"));
@@ -370,47 +365,21 @@ function SpotifyConnection() {
       {connected ? t("connections.spotifyReconnect") : t("connections.spotifyConnect")}
     </button>
   );
+  const wrong = idTrouble(clientId, /^[0-9a-f]{32}$/i);
   const steps = (
     <div className="steps spotify-steps">
-      <div className="step">
-        <div className="step-head">
-          <span className="step-n">1</span>
-          <span className="grow">{t("connections.spotifyStep1")}</span>
-        </div>
-        <button className="tool ghost align-start" onClick={() => api.openLink("https://developer.spotify.com/dashboard")}>
-          <Icon name="globe" />
-          {t("connections.spotifyOpenDashboard")}
-        </button>
-      </div>
-      <div className="step">
-        <div className="step-head">
-          <span className="step-n">2</span>
-          <span className="grow">{t("connections.spotifyStep2")}</span>
-        </div>
-      </div>
-      <div className="step">
-        <div className="step-head">
-          <span className="step-n">3</span>
-          <span className="grow">{t("connections.spotifyStep3")}</span>
-        </div>
-        <div className="row">
-          <code className="input mono grow spotify-uri">{SPOTIFY_REDIRECT}</code>
-          <button className="tool ghost" onClick={copyRedirect}>
-            <Icon name={copied ? "check" : "copy"} />
-            {copied ? t("connections.mcpCopied") : t("connections.spotifyCopy")}
-          </button>
-        </div>
-      </div>
-      <div className="step">
-        <div className="step-head">
-          <span className="step-n">4</span>
-          <label htmlFor="spotify-id" className="grow">
-            {t("connections.spotifyStep4")}
-          </label>
-        </div>
+      <SetupStep n={1} says={t("connections.spotifyStep1")}>
+        <LinkButton url="https://developer.spotify.com/dashboard" says={t("connections.spotifyOpenDashboard")} />
+      </SetupStep>
+      <SetupStep n={2} says={t("connections.spotifyStep2")} />
+      <SetupStep n={3} says={t("connections.spotifyStep3")}>
+        <CopyLine text={SPOTIFY_REDIRECT} />
+      </SetupStep>
+      <SetupStep n={4} says={t("connections.spotifyStep4")} of="spotify-id">
         <input id="spotify-id" className="input mono" placeholder={t("connections.spotifyIdPlaceholder")} value={clientId} onChange={(e) => setClientId(e.target.value)} />
+        {wrong && <p className="help is-wrong">{t(wrong, { example: t("connections.spotifyIdPlaceholder") })}</p>}
         <div className="row wrap">{button}</div>
-      </div>
+      </SetupStep>
     </div>
   );
   return (
@@ -440,42 +409,195 @@ function SpotifyConnection() {
   );
 }
 
-function TwitchConnection() {
-  useLanguage();
-  const [available, setAvailable] = useState(false);
-  const [connected, setConnected] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  useEffect(() => {
-    api.twitchStatus().then(([ok, signedIn]) => (setAvailable(ok), setConnected(signedIn)), () => {});
-  }, []);
-  // a build without a Twitch app id cannot connect: not shown at all
-  if (!available) return null;
+/** One step of a setup in somebody else's page: its number, one thing to do, what it takes. */
+function SetupStep({ n, says, of, children }: { n: number; says: string; of?: string; children?: React.ReactNode }) {
   return (
-    <Service id="twitch" icon="twitch" hue="#a970ff" name={t("connections.twitch")} line="connections.twitchLine" state={[connected, connected ? t("connections.stateConnected") : available ? t("connections.stateOff") : t("connections.stateUnavailable")]}>
-      <div className="row wrap">
-        <button
-          className="tool"
-          disabled={busy || !available}
-          onClick={() => {
-            setBusy(true);
-            setMessage(t("connections.twitchWaiting"));
-            api.twitchConnect().then(
-              () => (setConnected(true), setMessage(t("connections.twitchConnected")), setBusy(false)),
-              (e) => (setMessage(String(e)), setBusy(false)),
-            );
-          }}
-        >
-          <Icon name="link" />
-          {connected ? t("connections.spotifyReconnect") : t("connections.twitchConnect")}
-        </button>
-        {connected && (
-          <button className="tool ghost" onClick={() => api.twitchDisconnect().then(() => (setConnected(false), setMessage(null)))}>
-            {t("connections.spotifyDisconnect")}
-          </button>
+    <div className="step">
+      <div className="step-head">
+        <span className="step-n">{n}</span>
+        {of ? (
+          <label htmlFor={of} className="grow">
+            {says}
+          </label>
+        ) : (
+          <span className="grow">{says}</span>
         )}
       </div>
-      <p className="help">{message ?? (available ? t("connections.twitchHelp") : t("connections.twitchNotSetUp"))}</p>
+      {children}
+    </div>
+  );
+}
+
+function LinkButton({ url, says, onOpen }: { url: string; says: string; onOpen?: () => void }) {
+  return (
+    <button type="button" className="tool ghost align-start" onClick={() => (onOpen?.(), api.openLink(url).catch(() => {}))}>
+      <Icon name="globe" />
+      {says}
+    </button>
+  );
+}
+
+/** What has to be typed there, to copy; `onChange`: it may be changed first. */
+function CopyLine({ text, onChange, id }: { text: string; onChange?: (text: string) => void; id?: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => navigator.clipboard.writeText(text).then(() => (setCopied(true), window.setTimeout(() => setCopied(false), 1600)), () => {});
+  return (
+    <div className="row">
+      {onChange ? <input id={id} className="input mono grow" value={text} onChange={(e) => onChange(e.target.value)} /> : <code className="input mono grow spotify-uri">{text}</code>}
+      <button type="button" className="tool ghost" onClick={copy}>
+        <Icon name={copied ? "check" : "copy"} />
+        {copied ? t("connections.mcpCopied") : t("connections.spotifyCopy")}
+      </button>
+    </div>
+  );
+}
+
+/** What is wrong with a pasted ID, in plain words; null while the field is empty or it is one. */
+export function idTrouble(text: string, one: RegExp): Key | null {
+  const id = text.trim();
+  if (!id || one.test(id)) return null;
+  return /[/:.]/.test(id) ? "connections.idAddress" : "connections.idWrong";
+}
+
+/** The ID in what was pasted from Twitch: itself, or the one in the address of the app's own page there. */
+export const twitchId = (text: string) => /^https:\/\/dev\.twitch\.tv\/console\/apps\/([a-z0-9]{30})$/.exec(text.trim())?.[1] ?? text.trim();
+export const TWITCH_ID = /^[a-z0-9]{30}$/;
+/** What the engine says went wrong (`twitch.rs` `Trouble`), as a sentence with what to do. */
+const TWITCH_TROUBLE: Record<string, Key> = { type: "twitch.wrongType", id: "twitch.unknownId", expired: "twitch.expired", denied: "twitch.denied", offline: "twitch.offline" };
+
+/**
+ * Twitch by an app of the user's own, as with Spotify (the owner, 2026-12-29: "an identifier of their own for everyone, made so
+ * that it is easy for the user"): one thing to do in each step, in the words of Twitch's page. A build that has an ID of
+ * HubDeck's asks only for the sign-in.
+ */
+function TwitchConnection() {
+  useLanguage();
+  const [status, setStatus] = useState<TwitchStatus | null>(null);
+  const [id, setId] = useState("");
+  // any word makes the name one that nobody has yet
+  const [name, setName] = useState(() => `HubDeck ${Math.random().toString(36).slice(2, 6)}`);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const tried = useRef("");
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    api.twitchStatus().then((s) => (setStatus(s), setId(s.clientId), (tried.current = s.clientId)), () => {});
+  }, []);
+  // the code Twitch shows on its page, to see that it is this sign-in
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    const off = listen<string>("twitch://code", (e) => setMessage(t("twitch.code", { code: e.payload })));
+    return () => void off.then((f) => f());
+  }, []);
+  const connected = !!status?.connected;
+  // seen once somebody opens it, and only while there is something to set up
+  useEffect(() => {
+    const box = row.current?.closest("details");
+    if (!box || !status || connected) return;
+    let said = false;
+    const seen = () => {
+      if (!box.open || said) return;
+      said = true;
+      api.insightsStep("twitch.seen");
+    };
+    seen();
+    box.addEventListener("toggle", seen);
+    return () => box.removeEventListener("toggle", seen);
+  }, [status, connected]);
+  const connect = (clientId: string) => {
+    tried.current = clientId;
+    setBusy(true);
+    setFailed(false);
+    setMessage(t("connections.twitchWaiting"));
+    api.twitchConnect(clientId).then(
+      (who) => {
+        api.insightsStep("twitch.done");
+        setStatus((s) => s && { ...s, clientId, connected: true });
+        setMessage(who ? t("twitch.as", { name: who }) : t("connections.twitchConnected"));
+        setBusy(false);
+        void refreshServices();
+      },
+      (e) => {
+        api.insightsStep("twitch.failed");
+        const known = TWITCH_TROUBLE[String(e)];
+        setMessage(known ? t(known) : String(e));
+        setFailed(true);
+        setBusy(false);
+      },
+    );
+  };
+  // a whole ID begins the sign-in by itself, each once
+  const paste = (text: string) => {
+    const clean = twitchId(text);
+    setId(clean);
+    if (!TWITCH_ID.test(clean) || clean === tried.current || busy) return;
+    api.insightsStep("twitch.id");
+    connect(clean);
+  };
+  const own = TWITCH_ID.test(id);
+  const wrong = idTrouble(id, TWITCH_ID);
+  const button = (
+    <button className="tool" disabled={busy || !(own || status?.builtIn)} onClick={() => connect(own ? id : "")}>
+      <Icon name="link" />
+      {connected ? t("connections.spotifyReconnect") : t("twitch.signIn")}
+    </button>
+  );
+  const says = message && <p className={`help${failed ? " is-wrong" : ""}`}>{message}</p>;
+  const steps = (
+    <div className="steps spotify-steps">
+      <SetupStep n={1} says={t("twitch.step1")}>
+        <LinkButton url="https://www.twitch.tv/settings/security" says={t("twitch.openSecurity")} />
+      </SetupStep>
+      <SetupStep n={2} says={t("twitch.step2")}>
+        <LinkButton url="https://dev.twitch.tv/console/apps/create" says={t("twitch.openForm")} onOpen={() => api.insightsStep("twitch.form")} />
+      </SetupStep>
+      <SetupStep n={3} says={t("twitch.step3")} of="twitch-name">
+        <CopyLine id="twitch-name" text={name} onChange={setName} />
+      </SetupStep>
+      <SetupStep n={4} says={t("twitch.step4")}>
+        <CopyLine text="http://localhost" />
+      </SetupStep>
+      <SetupStep n={5} says={t("twitch.step5")} />
+      <SetupStep n={6} says={t("twitch.step6")}>
+        <p className="help">{t("twitch.step6Look")}</p>
+      </SetupStep>
+      <SetupStep n={7} says={t("twitch.step7")}>
+        <p className="help">{t("twitch.step7Agreement")}</p>
+      </SetupStep>
+      <SetupStep n={8} says={t("twitch.step8")} of="twitch-id">
+        <input id="twitch-id" className="input mono" autoComplete="off" spellCheck={false} placeholder={t("twitch.idPlaceholder")} value={id} disabled={busy} onChange={(e) => paste(e.target.value)} />
+        {wrong && <p className="help is-wrong">{t(wrong, { example: t("twitch.idPlaceholder") })}</p>}
+        <div className="row wrap">{button}</div>
+        {!connected && says}
+      </SetupStep>
+    </div>
+  );
+  return (
+    <Service id="twitch" icon="twitch" hue="#a970ff" name={t("connections.twitch")} line="connections.twitchLine" state={[connected, connected ? t("connections.stateConnected") : t("connections.stateOff")]}>
+      <div ref={row} />
+      {connected || status?.builtIn ? (
+        <>
+          <div className="row wrap">
+            {button}
+            {connected && (
+              <button className="tool ghost" onClick={() => api.twitchDisconnect().then(() => (setStatus((s) => s && { ...s, connected: false }), setMessage(null)))}>
+                {t("connections.spotifyDisconnect")}
+              </button>
+            )}
+          </div>
+          {says || <p className="help">{t("connections.twitchHelp")}</p>}
+          <details className="spotify-how">
+            <summary className="help">{t(status?.builtIn ? "twitch.ownId" : "connections.spotifyHowAgain")}</summary>
+            {steps}
+          </details>
+        </>
+      ) : (
+        <>
+          <p className="help">{t("twitch.why")}</p>
+          {steps}
+        </>
+      )}
     </Service>
   );
 }

@@ -16,6 +16,12 @@ export type Services = Partial<Record<ServiceId, ServiceState>>;
 /** The service an action needs (`obs.scene` -> obs), none for the rest and for plugins. */
 export const serviceOf = (action: string): ServiceId | undefined => (action.includes("/") ? undefined : SERVICE_OF[action.split(".")[0]]);
 
+/** An action of a service that does nothing until somebody signed in to it (OBS may only be closed). */
+export const needsSignIn = (action: string, services: Services): boolean => {
+  const id = serviceOf(action);
+  return (id === "twitch" || id === "spotify" || id === "homeassistant") && services[id] === "off";
+};
+
 let known: Services = {};
 let asking: Promise<Services> | null = null;
 const listeners = new Set<(s: Services) => void>();
@@ -34,8 +40,7 @@ export function refreshServices(): Promise<Services> {
         }),
       ),
       part(api.spotifyStatus().then(([, ok]) => void (next.spotify = ok ? "on" : "off"))),
-      // a build without a Twitch app id cannot connect: nothing to say about it
-      part(api.twitchStatus().then(([can, ok]) => void (can && (next.twitch = ok ? "on" : "off")))),
+      part(api.twitchStatus().then((s) => void (next.twitch = s.connected ? "on" : "off"))),
       part(invoke<boolean>("claude_status").then((on) => void (next.claude = on ? "on" : "off"))),
     ]);
     asking = null;

@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use super::exec::{InputEvent, Picked};
-use super::profile::{Binding, Look};
+use super::exec::{Feedback, InputEvent, Picked};
+use super::profile::{Binding, Look, Profile};
 use super::sheet::Words;
 use super::{Worker, actions, audiodev, faces, house, render, steel};
 
@@ -176,6 +176,19 @@ fn device_icon(name: &str, input: bool) -> &'static str {
     }
 }
 
+/// The key pages in their order, the main one first, each with the icon of a key that opens it.
+fn page_names(p: &Profile, main: &str) -> Vec<(String, String)> {
+    let icon = |id: &str| {
+        p.controls
+            .values()
+            .find(|b| b.action == "core.page" && actions::param_str(&b.params, "page") == id && b.look.icon.as_deref().is_some_and(|i| render::icon_svg(i).is_some()))
+            .and_then(|b| b.look.icon.clone())
+            .unwrap_or_else(|| "layers".into())
+    };
+    // a key back to the main page has an arrow, which says nothing about the page
+    std::iter::once((main.to_string(), "house".to_string())).chain(p.pages.iter().map(|x| (x.name.clone(), icon(&x.id)))).collect()
+}
+
 fn item(name: String, icon: &str, hue: f32) -> steel::Item {
     let look = Look { icon: Some(icon.into()), icon_color: Some(house::icon_color(hue)), ..Look::default() };
     steel::Item { name, mark: render::dial_mark(&look), hue }
@@ -183,14 +196,15 @@ fn item(name: String, icon: &str, hue: f32) -> steel::Item {
 
 impl Worker {
     fn steel_face(&self) -> bool {
-        self.lock().store.settings.dial_face != "plain"
+        let s = self.lock();
+        if self.drawn_for > 0 { s.store.settings.text_on(self.drawn_for).dial_face != "plain" } else { s.store.settings.dial_face != "plain" }
     }
 
     /// A press or a turn chose one of several: it is said with its neighbours. Called after the feedback is set.
     pub(super) fn chose(&mut self, picked: Picked, items: Vec<steel::Item>) {
         let Some((_, at)) = self.feedback else { return };
         let n = items.len() as f32;
-        if items.is_empty() || !self.steel_face() {
+        if items.is_empty() {
             return;
         }
         let now = Instant::now();
@@ -212,7 +226,7 @@ impl Worker {
         let input = actions::param_str(&binding.params, "kind") == "input";
         let paired: Vec<(String, String)> = {
             let s = self.lock();
-            let keys = s.active_profile().map(|p| p.controls.values().cloned().collect::<Vec<_>>()).unwrap_or_default();
+            let keys: Vec<Binding> = s.worn().flat_map(|p| p.controls.values().cloned()).collect();
             std::iter::once(binding)
                 .chain(keys.iter())
                 .filter(|b| (actions::param_str(&b.params, "kind") == "input") == input)
@@ -270,20 +284,37 @@ impl Worker {
             .collect()
     }
 
+    /// The page a turn came to, said on the dial with its neighbours. `step`: the way through the pages.
+    pub(super) fn page_turned(&mut self, hub: usize, step: i32) {
+        let (pages, at) = {
+            let s = self.lock();
+            let Some(p) = s.on_hub(hub) else { return };
+            let main = Words::of(&s.store.settings.language).pick("Main", "Główna", "メイン");
+            (page_names(p, main), s.of(hub).page.as_ref().and_then(|id| p.pages.iter().position(|x| x.id == *id)).map_or(0, |i| i + 1))
+        };
+        self.feedback = Some((Feedback { value: None, caption: pages[at].0.clone() }, Instant::now()));
+        self.dial_dirty = true;
+        let items = pages.into_iter().map(|(name, icon)| item(name, &icon, house::hue::NAV)).collect();
+        self.chose(Picked { at, names: Vec::new(), step }, items);
+    }
+
     /// The sources of a monitor.
     #[cfg(windows)]
     pub(super) fn input_items(names: Vec<String>) -> Vec<steel::Item> {
         names.into_iter().map(|name| item(name, "monitor", house::hue::SHOW)).collect()
     }
 
-    /// The face of one of several that was just chosen, in steel.
+    /// The face of one of several that was just chosen: a table with its neighbours, with a steel edge or, beside the plain level, a smooth one.
     pub(super) fn choice_svg(&mut self, look: &Look, rotation: i32, now: Instant) -> Option<String> {
         let at = self.feedback.as_ref()?.1;
-        let steel_face = self.steel_face();
-        let c = self.turning.chosen.as_mut().filter(|c| c.at == at && steel_face)?;
+        let edge = if self.steel_face() { steel::Edge::Fluted } else { steel::Edge::Smooth };
+        let c = self.turning.chosen.as_mut().filter(|c| c.at == at)?;
         c.soft.tick(now);
         self.turning.moves |= c.soft.moves(now);
-        Some(steel::choice(&self.renderer, &steel::Choice { items: &c.items, ground: steel::ground(look), at: c.soft.v, chosen: c.chosen, since: c.soft.since(now), speed: c.soft.speed, rotation }))
+        Some(steel::choice(
+            &self.renderer,
+            &steel::Choice { edge, items: &c.items, ground: steel::ground(look), at: c.soft.v, chosen: c.chosen, since: c.soft.since(now), speed: c.soft.speed, rotation },
+        ))
     }
 
     /// The face of a level on the dial `dial`: in steel, or the plain one when that is chosen in Look. `by_hand`: it is turned now.
@@ -372,6 +403,22 @@ mod tests {
         assert_eq!(who("Music: muted"), ("Music", true));
         assert_eq!(who("Muzyka: wyciszone"), ("Muzyka", true));
         assert_eq!(who("Desk: left"), ("Desk: left", false));
+    }
+
+    #[test]
+    fn the_pages_are_said_in_their_order_the_main_one_first() {
+        let p: Profile = serde_json::from_value(serde_json::json!({
+            "id": "p", "name": "P", "pages": [{"id": "b", "name": "Music"}, {"id": "a", "name": "Work"}],
+            "controls": {
+                "keys.0": {"action": "core.page", "params": {"page": "b"}, "look": {"icon": "music"}},
+                "keys.1": {"action": "core.page", "params": {"page": "a"}, "look": {"icon": "no-such-icon"}},
+                "b/keys.10": {"action": "core.page", "params": {"page": ""}, "look": {"icon": "arrow-left"}}
+            }
+        }))
+        .unwrap();
+        let said = page_names(&p, "Main");
+        assert_eq!(said.iter().map(|(n, i)| (n.as_str(), i.as_str())).collect::<Vec<_>>(), [("Main", "house"), ("Music", "music"), ("Work", "layers")]);
+        assert!(said.iter().all(|(_, i)| render::icon_svg(i).is_some()));
     }
 
     #[test]

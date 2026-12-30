@@ -8,6 +8,16 @@ const SLOT_TABLE = slotTable as unknown as Record<string, Placement & { verified
 export const GRID_COLS = 4;
 export const GRID_ROWS = 6;
 
+/** The drawing's own units: a cell of the base, its rim around the grid, the room around the board (the glow may
+ * spill past the drawing). */
+export const U = 100;
+export const MARGIN = 20;
+export const PAD = 14;
+export const GW = GRID_COLS * U;
+export const GH = GRID_ROWS * U;
+export const CX = GW / 2;
+export const CY = GH / 2;
+
 /** Footprint on the 4x6 base grid (columns, rows) with the base standing portrait, unrotated. */
 export const FOOTPRINT: Record<ModuleKind, [number, number]> = {
   base: [4, 6],
@@ -118,6 +128,19 @@ export function placeModules(modules: ModuleInfo[], saved: Record<string, Placem
   return placed.sort((a, b) => attached.indexOf(a.module) - attached.indexOf(b.module));
 }
 
+/** What a drawing of a base turned clockwise by `turn` shows (`box`: x, y, width, height), its modules whole: one that hangs
+ * over the edge widens it on that side (keys in 1-1-1, #4). `bw` and `bh`: the board alone, as it is turned. */
+export function stageBox(placed: { col: number; row: number; cols: number; rows: number }[], turn: number): { box: [number, number, number, number]; bw: number; bh: number } {
+  const sideways = turn % 180 !== 0;
+  const bw = (sideways ? GH : GW) + 2 * MARGIN;
+  const bh = (sideways ? GW : GH) + 2 * MARGIN;
+  // top, right, bottom, left
+  const over = placed.reduce((o, p) => [-p.row * U, (p.col + p.cols) * U - GW, (p.row + p.rows) * U - GH, -p.col * U].map((v, i) => Math.max(o[i], v)), [0, 0, 0, 0]);
+  // the same as seen on screen once the base is turned (clockwise: left goes to the top)
+  const [ot, or, ob, ol] = [0, 1, 2, 3].map((i) => over[(i - turn / 90 + 4) % 4]);
+  return { box: [CX - bw / 2 - PAD - ol, CY - bh / 2 - PAD - ot, bw + 2 * PAD + ol + or, bh + 2 * PAD + ot + ob], bw, bh };
+}
+
 /** Slot of a placement entry for a module the user owns but has not attached yet. */
 export const OWNED_SLOT = "owned";
 export const ownedKey = (kind: ModuleKind) => `${kind}@${OWNED_SLOT}`;
@@ -129,11 +152,11 @@ export const isDetached = (moduleId: string) => moduleId.startsWith("detached:")
 
 /**
  * Modules the user owns that are not attached now: every placement entry (a module seen on the
- * base before, or one added by hand with slot `owned`) whose kind has no attached module.
+ * base before, or one added by hand with slot `owned`) whose kind has no attached module, on another hub either (`elsewhere`).
  * Profiles bind controls by kind, so one per kind is enough.
  */
-export function detachedKinds(modules: ModuleInfo[], saved: Record<string, Placement>): ModuleKind[] {
-  const attached = new Set(modules.map((m) => m.kind));
+export function detachedKinds(modules: ModuleInfo[], saved: Record<string, Placement>, elsewhere: ModuleKind[] = []): ModuleKind[] {
+  const attached = new Set([...modules.map((m) => m.kind), ...elsewhere]);
   const remembered = new Set(Object.keys(saved).map((k) => k.split("@")[0] as ModuleKind));
   return ORDER.filter((k) => remembered.has(k) && !attached.has(k));
 }

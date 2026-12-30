@@ -433,7 +433,7 @@ pub fn builder_options(kind: String) -> Vec<BuilderOption> {
 /// of switching until it is saved.
 #[tauri::command]
 pub fn builder_draft(engine: State<'_, Engine>, from: Option<String>, name: String) -> Result<Profile, String> {
-    let mut profile = Profile::new(name.trim());
+    let mut profile = engine.lock().for_window(Profile::new(name.trim()));
     if let Some(src) = from.and_then(|id| engine.lock().store.profiles.get(&id).cloned()) {
         profile.controls = src.controls;
         profile.pages = src.pages;

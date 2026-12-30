@@ -39,17 +39,17 @@ pub struct Zone {
 }
 
 impl Zone {
-    const ALL: Zone = Zone { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
+    pub(super) const ALL: Zone = Zone { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
 
     /// In the screen's points. Two halves meet to the point.
-    fn on(self, (l, t, w, h): Rect) -> Rect {
+    pub(super) fn on(self, (l, t, w, h): Rect) -> Rect {
         let at = |share: f32, of: i32| (share * of as f32).round() as i32;
         let (x, y) = (at(self.x, w), at(self.y, h));
         (l + x, t + y, at(self.x + self.w, w) - x, at(self.y + self.h, h) - y)
     }
 
     /// The side of the screen it keeps to, for a window that will not be as small ([`wins::place`]).
-    fn sides(self) -> (i8, i8) {
+    pub(super) fn sides(self) -> (i8, i8) {
         let side = |from: f32, len: f32| match (from < 0.01, from + len > 0.99) {
             (true, false) => -1,
             (false, true) => 1,
@@ -160,7 +160,7 @@ pub struct Arrange {
     top: Option<((i32, u64, u64, bool), Pixmap)>,
 }
 
-fn screen_of(monitors: &[Monitor], (l, t, w, h): Rect) -> usize {
+pub(super) fn screen_of(monitors: &[Monitor], (l, t, w, h): Rect) -> usize {
     let (x, y) = (l + w / 2, t + h / 2);
     monitors.iter().position(|m| x >= m.whole.0 && x < m.whole.0 + m.whole.2 && y >= m.whole.1 && y < m.whole.1 + m.whole.3).unwrap_or(0)
 }
@@ -469,25 +469,28 @@ pub static LAST: Mutex<Option<serde_json::Value>> = Mutex::new(None);
 fn put(win: Win, to: Rect, sides: (i8, i8), whole: Option<Monitor>, behind: Option<isize>) -> Answer {
     let answer = Answer::default();
     let tell = answer.clone();
-    let test = exec::test_copy_holds(ACTION);
-    let _ = std::thread::Builder::new().name("window to its place".into()).spawn(move || {
-        let done = match whole {
-            // a test copy's window would come on his screen
-            Some(on) if !test => wins::maximise(win.id, on),
-            _ => wins::place(win.id, aside(to), sides, behind),
-        };
-        if behind.is_none() && !test {
-            wins::to_front(win.id);
-        }
-        if test {
-            *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({"asked": aside(to), "is": wins::frame(win.id), "done": done}));
-        }
-        if !done {
-            log::info!("arrange: a window of {} did not take its place", win.exe);
-        }
-        tell.say(done);
-    });
+    let _ = std::thread::Builder::new().name("window to its place".into()).spawn(move || tell.say(settle(&win, to, sides, whole, behind)));
     answer
+}
+
+/// The same here and now; false: it did not let itself be moved.
+pub(super) fn settle(win: &Win, to: Rect, sides: (i8, i8), whole: Option<Monitor>, behind: Option<isize>) -> bool {
+    let test = exec::test_copy_holds(ACTION);
+    let done = match whole {
+        // a test copy's window would come on his screen
+        Some(on) if !test => wins::maximise(win.id, on),
+        _ => wins::place(win.id, aside(to), sides, behind),
+    };
+    if behind.is_none() && !test {
+        wins::to_front(win.id);
+    }
+    if test {
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({"asked": aside(to), "is": wins::frame(win.id), "done": done}));
+    }
+    if !done {
+        log::info!("arrange: a window of {} did not take its place", win.exe);
+    }
+    done
 }
 
 impl Worker {
@@ -527,7 +530,7 @@ impl Worker {
                 self.dial_dirty = true;
             }
         }
-        let taken = self.saver_on || self.blanked || self.locked || self.arcade.is_some() || self.hush.on() || self.sheet.is_some();
+        let taken = self.saving() || self.blanked || self.locked || self.arcade.is_some() || self.hush.on() || self.sheet.is_some();
         let Some(b) = &mut self.beside else { return };
         if taken || now >= b.until {
             self.beside = None;

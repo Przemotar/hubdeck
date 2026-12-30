@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ModuleKind } from "../deck";
-import { type ActionDef, type Binding, type EngineView, type Gesture, newPluginIds, onNewPlugins, pluginGroup } from "../engine";
+import { api, type ActionDef, type Binding, type EngineView, type Gesture, newPluginIds, onNewPlugins, pluginGroup, pressable } from "../engine";
 import { groupName as localizeGroup, localizeAction, t, type Key } from "../i18n";
-import { SERVICE_MARK, SERVICE_NAME, serviceOf, useServices, type ServiceId, type ServiceState } from "../services";
+import { needsSignIn, SERVICE_MARK, SERVICE_NAME, serviceOf, useServices, type ServiceId, type ServiceState } from "../services";
+import { search } from "../find";
+import { ALSO_CALLED, askedFor, askFor, onAsked, pluginOffers, readyOf } from "../words";
 import { Icon } from "./Icon";
 import { ACTION_MIME } from "./DeckView";
 import { ideasIn, type Idea } from "../ideas";
@@ -18,6 +20,7 @@ const GROUP_HUES: Record<string, string> = {
   Twitch: "#a970ff",
   Streamlabs: "#80f5d2",
   "Home Assistant": "#41bdf5",
+  Lamps: "#ffd166",
   MIDI: "#f5a524",
   Joystick: "#f97316",
   HubDeck: "#b2a6ff",
@@ -34,22 +37,6 @@ const FIRST_PICKS: Record<ModuleKind | "press", string[]> = {
   rollers: ["core.volume", "core.scroll", "core.media", "core.brightness", "core.seek", "core.lighting", "core.nextPage", "core.previousPage"],
   base: [],
   press: ["core.launch", "core.hotkey", "core.mic", "core.media", "core.page", "core.profile", "core.nextPage", "core.previousPage"],
-};
-
-/**
- * Other words people search with: the names HubDeck used before and the ones other decks use
- * (owner, 2026-10-16: names as in the most popular decks; the old ones still find the action).
- */
-const ALSO_CALLED: Record<string, string> = {
-  "core.launch": "open app file website url application program otwórz aplikację plik lub stronę",
-  "core.media": "media control play pause next track previous sterowanie multimediami",
-  "core.text": "type text wpisz tekst",
-  "core.multi": "multi-action macro sequence sekwencja akcji makro",
-  "core.toggle": "toggle hotkey switch on off przełącznik",
-  "core.sound": "play sound soundboard odtwórz dźwięk",
-  "core.page": "folder page strona",
-  "core.nextPage": "page folder strona",
-  "core.previousPage": "page folder back strona wstecz",
 };
 
 /** What a service's actions need, said where they are picked and on the key: connected, set up, or Connect. */
@@ -127,13 +114,14 @@ export function ActionChooser({
   onOpenPlugins?: () => void;
 }) {
   const services = useServices();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => askedFor("actions"));
+  useEffect(() => onAsked("actions", setQuery), []);
   const [open, setOpen] = useState<string[]>(focusGroup ? [focusGroup] : []);
   const focusRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!focusGroup) return;
     setOpen((o) => (o.includes(focusGroup) ? o : [focusGroup, ...o]));
-    setQuery("");
+    setQuery(askedFor("actions"));
     window.setTimeout(() => focusRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 50);
   }, [focusGroup]);
   // plugins installed in this session marked New; where they are, at the bottom
@@ -149,10 +137,16 @@ export function ActionChooser({
   };
   const q = query.trim().toLowerCase();
   const raw = new Map((view.catalog?.actions ?? []).map((a) => [a.id, a]));
-  // search the translated texts and the English ones
-  const matches = (a: ActionDef) => {
-    const r = raw.get(a.id);
-    return `${a.name} ${a.group} ${a.description} ${r?.name ?? ""} ${r?.group ?? ""} ${ALSO_CALLED[a.id] ?? ""}`.toLowerCase().includes(q);
+  // the translated texts and the English ones, and what people call the same thing elsewhere (`words.ts`): the best first,
+  // then what only its description has
+  const called = (a: ActionDef) => `${raw.get(a.id)?.name ?? ""} ${raw.get(a.id)?.group ?? ""} ${ALSO_CALLED[a.id] ?? ""}`;
+  const find = (): { row: string; def: ActionDef }[] => {
+    const all = [
+      ...readyOf(fitting).filter((r) => !r.press || gesture !== "tap" || pressable(kind)).map((r) => ({ ...r, id: r.row, title: r.def.name, where: r.def.group, icon: "", order: 0 })),
+      ...fitting.map((def, i) => ({ row: def.id, def, id: def.id, title: def.name, where: def.group, words: called(def), icon: "", order: 1 + i })),
+    ];
+    const best = search(all, query, 40);
+    return [...best, ...all.filter((x) => !best.includes(x) && x.row === x.def.id && x.def.description.toLowerCase().includes(q))];
   };
   const firsts = (browse ? [] : FIRST_PICKS[gesture === "tap" ? kind : "press"] ?? []).map((id) => fitting.find((a) => a.id === id)).filter((a): a is ActionDef => !!a);
   const all = [...new Set(fitting.map((a) => a.group))];
@@ -166,21 +160,24 @@ export function ActionChooser({
   };
   // every action can also be dragged onto any control of the drawing, as in other decks' apps
   // (owner's pick 2a, 2026-10-16)
-  const drag = (a: ActionDef) => ({
+  const drag = (a: ActionDef, row = a.id) => ({
     draggable: true,
     onDragStart: (e: React.DragEvent) => {
-      e.dataTransfer.setData(ACTION_MIME, a.id);
+      e.dataTransfer.setData(ACTION_MIME, row);
       e.dataTransfer.effectAllowed = "copy";
     },
   });
-  const row = (a: ActionDef) => (
-    <button key={a.id} type="button" data-action-row={a.id} {...drag(a)} className={`library-item chooser-item${current === a.id ? " is-current" : ""}`} title={a.description} onClick={() => choose(a)}>
+  const row = (a: ActionDef, id = a.id) => (
+    <button key={id} type="button" data-action-row={id} {...drag(a, id)} className={`library-item chooser-item${current === id ? " is-current" : ""}`} title={a.description} onClick={() => choose(a)}>
       <ActionIcon action={a} view={view} />
       <span className="nm">{a.name}</span>
-      {current === a.id && <span className="tail">✓</span>}
+      {current === id ? <span className="tail">✓</span> : needsSignIn(a.id, services) && <span className="tail">{t("services.signIn")}</span>}
     </button>
   );
-  const found = q ? fitting.filter(matches) : [];
+  const found = q ? find() : [];
+  // nothing of HubDeck's own: the plugin that was tried and works, else a look among all of them
+  const offer = q.length > 2 && !found.length ? search(pluginOffers(view.catalog?.actions ?? []), query, 1)[0] : undefined;
+  const toPlugins = (words: string) => (api.insightsStep("search.plugin"), askFor("plugins", words), onOpenPlugins?.());
   return (
     <div className="chooser" data-guide="chooser">
       <div className="chooser-head">
@@ -198,8 +195,17 @@ export function ActionChooser({
       </div>
       {q ? (
         <div className="chooser-list">
-          {found.map(row)}
+          {found.map((x) => row(x.def, x.row))}
           {found.length === 0 && <p className="help">{t("chooser.noMatch", { query: query.trim() })}</p>}
+          {found.length === 0 && onOpenPlugins && q.length > 2 && (
+            <button type="button" className="library-item chooser-item" onClick={() => toPlugins(offer?.plugin.name ?? query.trim())}>
+              <span className="library-icon" aria-hidden="true">
+                <Icon name="plug" />
+              </span>
+              <span className="nm">{offer ? offer.title : t("find.lookPlugins", { query: query.trim() })}</span>
+              {offer && <span className="tail">{t("find.plugin")}</span>}
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -269,7 +275,7 @@ export function ActionChooser({
                     <span className="nm">{g}</span>
                     {fresh.includes(g) && <span className="pill is-new">{t("chooser.new")}</span>}
                     {ready && ready !== "off" && <span className="svc-dot" title={t(ready === "on" ? "connections.stateConnected" : "connections.stateSet")} />}
-                    {ready === "off" && !isOpen && <span className="svc-off">{t("services.off")}</span>}
+                    {ready === "off" && !isOpen && <span className="svc-off">{t(needsSignIn(items[0].id, services) ? "services.signIn" : "services.off")}</span>}
                     <span className="n">{items.length}</span>
                     <Icon name={isOpen ? "chevron-down" : "chevron-right"} />
                   </button>
@@ -283,7 +289,7 @@ export function ActionChooser({
                     </p>
                   )}
                   {isOpen && service && ready && <ServiceLine id={service} state={ready} onService={onService} />}
-                  {isOpen && <div className="chooser-list">{items.map(row)}</div>}
+                  {isOpen && <div className="chooser-list">{items.map((a) => row(a))}</div>}
                 </section>
               );
             })}

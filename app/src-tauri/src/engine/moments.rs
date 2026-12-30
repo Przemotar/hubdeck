@@ -30,6 +30,24 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Its name in the usage reports, with "seen" and "used" (`insights.rs`).
+    fn step(self, used: bool) -> &'static str {
+        match (self, used) {
+            (Kind::Call, false) => "dial.call.seen",
+            (Kind::Call, true) => "dial.call.used",
+            (Kind::Shot, false) => "dial.shot.seen",
+            (Kind::Shot, true) => "dial.shot.used",
+            (Kind::Claude, false) => "dial.claude.seen",
+            (Kind::Claude, true) => "dial.claude.used",
+            (Kind::Download, false) => "dial.download.seen",
+            (Kind::Download, true) => "dial.download.used",
+            (Kind::Timer, false) => "dial.timer.seen",
+            (Kind::Timer, true) => "dial.timer.used",
+            (Kind::Song, false) => "dial.song.seen",
+            (Kind::Song, true) => "dial.song.used",
+        }
+    }
+
     /// It goes by itself after so long; the others stay until what they are about is over.
     fn stays(self) -> Option<Duration> {
         match self {
@@ -134,6 +152,22 @@ impl Moment {
     }
 }
 
+impl Do {
+    /// What was taken of what the dial offered, for the usage reports; a call's volume is a turn a notch, so only its mute counts.
+    pub fn step(&self) -> Option<&'static str> {
+        let kind = match self {
+            Do::Mic => Kind::Call,
+            Do::Paste => Kind::Shot,
+            Do::Window(_) => Kind::Claude,
+            Do::Open(_) => Kind::Download,
+            Do::TimerStop(_) | Do::TimerMore(_) => Kind::Timer,
+            Do::Like(_) => Kind::Song,
+            Do::CallVolume(_) | Do::Own | Do::Nothing => return None,
+        };
+        Some(kind.step(true))
+    }
+}
+
 /// What a press or a turn asks the engine to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Do {
@@ -203,6 +237,7 @@ impl Moments {
             Some(i) => i + 1,
             None => 0,
         };
+        super::insights::note_step(kind.step(false));
         self.list.insert(first, Moment { kind, id: id.into(), title: title.into(), sub: sub.into(), picture: None, share: None, ready: true, came: now, brief: None });
         if self.down.is_none() {
             self.at = call.unwrap_or(0);

@@ -969,6 +969,96 @@ select.input option {
   background: var(--stagebg);
   position: relative;
 }
+/* several hubs, small, above the one shown large (HubStrip.tsx): 8 fit in the smallest window, more scroll */
+.hubs {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  min-height: 80px;
+  padding: 6px 12px 0;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+.hub {
+  flex: none;
+  width: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--tx2);
+  font-size: 11px;
+  line-height: 15px;
+}
+.hub svg {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  padding: 3px;
+  fill: var(--tx3);
+}
+.hub-board {
+  fill: var(--bg1);
+  stroke: var(--ln2);
+  stroke-width: 10;
+}
+.hub-module {
+  fill: var(--bg3);
+}
+.hub span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub input {
+  width: 56px;
+  height: 16px;
+  padding: 0 3px;
+  font-size: 11px;
+}
+.hub:hover {
+  color: var(--tx);
+  background: var(--hov);
+}
+.hub[aria-pressed="true"] {
+  color: var(--tx);
+  background: var(--accbg);
+  box-shadow: inset 0 0 0 1px var(--accln);
+}
+.hub[aria-pressed="true"] svg {
+  fill: var(--acc2);
+}
+.hub.is-off {
+  opacity: 0.5;
+}
+.hub.is-short span {
+  color: var(--warn);
+}
+/* its scene goes slower while several move at once */
+.hub {
+  position: relative;
+}
+.hub-pace {
+  text-align: center;
+}
+.hub i.hub-pace {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--bg3);
+  color: var(--tx2);
+  font: 600 10px/14px var(--mono);
+}
+.hub-menu .menu-row > .i:last-child {
+  margin-left: auto;
+}
 .stage-bar {
   display: flex;
   align-items: center;
@@ -4841,6 +4931,10 @@ button.lib-foot:focus-visible span {
   margin-top: 3px;
   color: var(--acc2);
 }
+/* opened in a low window it comes up over the answer, which stays at the bottom */
+.insights-exact {
+  scroll-margin-bottom: 72px;
+}
 .insights-exact summary {
   cursor: pointer;
   font-size: 13px;
@@ -5282,6 +5376,9 @@ button.lib-foot:focus-visible span {
   min-width: 0;
   overflow-wrap: anywhere;
   user-select: all;
+}
+.svc-body .help.is-wrong {
+  color: var(--err);
 }
 .spotify-how > summary {
   cursor: pointer;
@@ -6523,7 +6620,7 @@ button.lib-foot:focus-visible span {
 .mini-note circle { fill: var(--acc); }
 .mini-note path { stroke: #fff; stroke-width: 2.4; stroke-linecap: round; fill: none; }
 .mini.is-off { opacity: 0.8; }
-.mini.is-hold .mini-key, .mini.is-catch .mini-key, .mini.is-next .mini-key, .mini.is-moment .mini-key, .mini.is-song .mini-key { fill: color-mix(in srgb, var(--tx3) 45%, var(--bg3)); }
+.mini.is-hold .mini-key, .mini.is-catch .mini-key, .mini.is-next .mini-key, .mini.is-keep .mini-key, .mini.is-moment .mini-key, .mini.is-song .mini-key { fill: color-mix(in srgb, var(--tx3) 45%, var(--bg3)); }
 .mini.is-hold .mini-key:nth-of-type(8), .mini.is-hold .mini-arc { --mini-b: var(--acc); }
 .mini.is-hold .mini-key:nth-of-type(9) { fill: var(--acc); }
 @media (prefers-reduced-motion: no-preference) {
@@ -6534,6 +6631,7 @@ button.lib-foot:focus-visible span {
   .mini.is-song .mini-cover { animation: mini-show 4s infinite both; }
   .mini.is-moment .mini-note { animation: mini-show 4s infinite both; }
   .mini.is-hold .mini-arc, .mini.is-catch .mini-arc { animation: mini-turn 3.6s ease-in-out infinite both; }
+  .mini.is-keep .mini-key:nth-of-type(9) { animation: mini-keep 3.6s infinite both; }
   .mini.is-next .mini-key:nth-of-type(6) { animation: mini-press 3.6s infinite both; }
   .mini.is-next .mini-key:nth-of-type(9) { animation: mini-lit 3.6s infinite both; }
 }
@@ -6543,6 +6641,7 @@ button.lib-foot:focus-visible span {
 @keyframes mini-show { 0%, 22% { opacity: 0; } 30%, 78% { opacity: 1; } 88%, 100% { opacity: 0; } }
 @keyframes mini-turn { 0%, 15% { stroke-dasharray: 18 100; } 55%, 70% { stroke-dasharray: 78 100; } 100% { stroke-dasharray: 18 100; } }
 @keyframes mini-press { 0%, 12% { transform: none; fill: #6d6c7a; } 18% { transform: scale(0.8); fill: #ffffff; } 26%, 100% { transform: none; fill: #6d6c7a; } }
+@keyframes mini-keep { 0%, 14% { fill: var(--bg0); stroke: var(--mini-b); stroke-width: 1.8; stroke-dasharray: 0 40; } 48% { fill: var(--bg0); stroke: var(--mini-b); stroke-width: 1.8; stroke-dasharray: 34 40; } 56%, 86% { fill: var(--mini-b); stroke: var(--mini-b); stroke-width: 0; stroke-dasharray: 34 40; } 96%, 100% { fill: var(--bg0); stroke: var(--mini-b); stroke-width: 0; stroke-dasharray: 0 40; } }
 @keyframes mini-lit { 0%, 26% { stroke: transparent; stroke-width: 0; } 34%, 84% { stroke: var(--acc2); stroke-width: 1.8; fill: var(--accbg); } 94%, 100% { stroke: transparent; stroke-width: 0; } }
 
 /* the lights' style: the edge as it will be */

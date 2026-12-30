@@ -23,6 +23,8 @@ pub struct Run {
     pub binding: Binding,
     /// A press is a down, then an up for the actions that hear the release on the deck too.
     pub events: Vec<InputEvent>,
+    /// The number of the hub whose profile the control is in.
+    pub hub: usize,
 }
 
 /// Actions whose whole effect is what their own control shows (a countdown, a clock, a
@@ -54,33 +56,35 @@ fn action_place(action: &str, input: InputKind) -> String {
     format!("run.{action}/{control}")
 }
 
-/// Check a `run` message, `active` being the profile on the deck: `{profile?, control}` runs the
+/// Check a `run` message, `active` being the profiles on the deck, the first hub's first: `{profile?, control}` runs the
 /// binding stored under `control` in `profile` (an id or a name; omitted = the active one),
 /// `{action, params?}` an action with those settings; both take `kind` (`press`, the default:
 /// down and up; `down`, `up`, `turn`, `slide`) and `value` (a turn's detents, a slide's 0..100).
 /// An error is an HTTP status (400 a wrong message, 404 no such profile, binding or action) and
 /// what is wrong. While `run` is switched off every message is 403 `OFF`, before it is read: an
 /// empty one tells a client "off" (403) from "on" (400) without running anything.
-pub fn check(store: &Store, active: Option<&str>, m: &Value) -> Result<Run, (u16, String)> {
+pub fn check(store: &Store, active: &[&str], m: &Value) -> Result<Run, (u16, String)> {
     if !store.settings.api_run {
         return Err((403, OFF.into()));
     }
     let given = |key: &str| m.get(key).filter(|v| !v.is_null());
     // `control` only: the `context` a plugin sends along is its own control, not what it runs
+    let mut hub = 0;
     let (id, binding, on_deck) = match (given("control"), given("action")) {
         (Some(_), Some(_)) => return Err(bad("give a control or an action, not both")),
         (None, None) => return Err(bad("give a control (a binding stored in a profile) or an action")),
         (Some(control), None) => {
             let control = control.as_str().filter(|c| !c.is_empty()).ok_or_else(|| bad("control is a control id, e.g. keys.3"))?;
             let profile = match given("profile") {
-                None => active.and_then(|id| store.profiles.get(id)).ok_or_else(|| not_found("no profile is active"))?,
+                None => active.first().and_then(|id| store.profiles.get(*id)).ok_or_else(|| not_found("no profile is active"))?,
                 Some(p) => {
                     let name = p.as_str().ok_or_else(|| bad("profile is a profile id or name"))?;
                     store.profiles.get(name).or_else(|| store.profiles.values().find(|p| p.name == name)).ok_or_else(|| not_found(format!("no profile {name:?}")))?
                 }
             };
             let binding = profile.controls.get(control).filter(|b| !b.action.is_empty()).ok_or_else(|| not_found(format!("{control} runs nothing in profile {:?}", profile.name)))?;
-            let on_deck = active == Some(profile.id.as_str());
+            let on_deck = active.contains(&profile.id.as_str());
+            hub = store.hub_of(profile);
             let id = if on_deck { control.to_string() } else { format!("run.{}/{control}", profile.id) };
             (Some(id), binding.clone(), on_deck)
         }
@@ -107,7 +111,8 @@ pub fn check(store: &Store, active: Option<&str>, m: &Value) -> Result<Run, (u16
     }
     // a page key turns the pages of the profile on the deck
     let page = actions::param_str(&binding.params, "page");
-    if binding.action == "core.page" && !page.is_empty() && !active.and_then(|id| store.profiles.get(id)).is_some_and(|p| p.pages.iter().any(|pg| pg.id == page)) {
+    let turns = active.iter().filter_map(|id| store.profiles.get(*id)).find(|p| store.hub_of(p) == hub);
+    if binding.action == "core.page" && !page.is_empty() && !turns.is_some_and(|p| p.pages.iter().any(|pg| pg.id == page)) {
         return Err(not_found(format!("no page {page:?} in the active profile")));
     }
     let kind = match given("kind") {
@@ -143,7 +148,16 @@ pub fn check(store: &Store, active: Option<&str>, m: &Value) -> Result<Run, (u16
         return Err(bad(format!("{} shows its values on its own control: run it as a control of a profile the deck shows", binding.action)));
     }
     let id = id.unwrap_or_else(|| action_place(&binding.action, input));
-    Ok(Run { id, binding, events })
+    Ok(Run { id, binding, events, hub })
+}
+
+/// The same with its control under the deck's number: with several hubs the message has the profile's own.
+pub fn on_deck(run: Run, seats: &super::hubs::Seats) -> Result<Run, (u16, String)> {
+    if run.id.starts_with("run.") {
+        return Ok(run);
+    }
+    let id = seats.to_deck(run.hub, &run.id).ok_or_else(|| not_found(format!("{}: its module is not attached", run.id)))?;
+    Ok(Run { id, ..run })
 }
 
 #[cfg(test)]
@@ -178,7 +192,22 @@ mod tests {
     }
 
     fn run(m: Value) -> Result<Run, (u16, String)> {
-        check(&store(), Some("desk"), &m)
+        check(&store(), &["desk"], &m)
+    }
+
+    #[test]
+    fn with_several_hubs_a_control_is_run_on_the_hub_that_shows_its_profile() {
+        use crate::deck::ModuleInfo;
+        use crate::engine::hubs::{HubRecord, Seats};
+        let mut store = store();
+        store.settings.hubs = ["A", "B"].map(|id| HubRecord { id: id.into(), ..HubRecord::default() }).to_vec();
+        store.profiles.get_mut("stream").unwrap().hub = Some("B".into());
+        let seats = Seats::of(&[ModuleInfo::on_hub("A", "keys", 0, 0), ModuleInfo::on_hub("B", "keys", 15, 0)], &store.settings.hubs);
+        let run = |m: Value| check(&store, &["desk", "stream"], &m).and_then(|r| on_deck(r, &seats));
+        assert_eq!(run(json!({"control": "keys.0"})).unwrap().id, "keys.0", "none named: the first hub's");
+        assert_eq!(run(json!({"profile": "stream", "control": "keys.3"})).unwrap().id, "keys.18");
+        assert_eq!(run(json!({"profile": "stream", "control": "dial", "kind": "turn", "value": 1})).unwrap_err().0, 404, "no dial is attached there");
+        assert!(run(json!({"action": "core.text", "params": {"text": "x"}})).unwrap().id.starts_with("run."));
     }
 
     #[test]
@@ -194,15 +223,15 @@ mod tests {
         // every message is refused before it is read, so nothing runs, and the answer says what to
         // switch on and where: an empty one tells a client "off" from "on" (400) and from no `run`
         for m in [json!({"control": "keys.0"}), json!({"action": "core.media", "params": {"command": "next"}}), json!({"control": "keys.9"}), json!({})] {
-            assert_eq!(check(&store, Some("desk"), &m), Err((403, OFF.to_string())), "{m}");
+            assert_eq!(check(&store, &["desk"], &m), Err((403, OFF.to_string())), "{m}");
         }
         assert!(OFF.contains("\"Let other programs run your controls and actions\" under \"Services, plugins\" in HubDeck"));
         // switched on (the window saves it), the same messages are read and run as before
         store.settings.api_run = true;
         store.save_settings().unwrap();
-        assert_eq!(check(&store, Some("desk"), &json!({"control": "keys.0"})).unwrap().id, "keys.0");
-        assert_eq!(check(&store, Some("desk"), &json!({"control": "keys.9"})).unwrap_err().0, 404);
-        assert_eq!(check(&store, Some("desk"), &json!({})).unwrap_err().0, 400);
+        assert_eq!(check(&store, &["desk"], &json!({"control": "keys.0"})).unwrap().id, "keys.0");
+        assert_eq!(check(&store, &["desk"], &json!({"control": "keys.9"})).unwrap_err().0, 404);
+        assert_eq!(check(&store, &["desk"], &json!({})).unwrap_err().0, 400);
         // kept for the next start; switched off again, it is left out of the file as before
         assert!(Store::load(&dir).settings.api_run);
         store.settings.api_run = false;
@@ -241,10 +270,10 @@ mod tests {
         let turn = run(json!({"profile": "stream", "control": "dial", "kind": "turn", "value": -3})).unwrap();
         assert_eq!((turn.id.as_str(), turn.events), ("run.stream/dial", vec![InputEvent::Turn(-3)]));
         // the same profile while it is the active one runs as the control
-        assert_eq!(check(&store(), Some("stream"), &json!({"control": "keys.3"})).unwrap().id, "keys.3");
+        assert_eq!(check(&store(), &["stream"], &json!({"control": "keys.3"})).unwrap().id, "keys.3");
         // with no active profile only a named one can be meant
-        assert_eq!(check(&store(), None, &json!({"control": "keys.3"})).unwrap_err().0, 404);
-        assert_eq!(check(&store(), None, &json!({"profile": "Stream", "control": "keys.3"})).unwrap().id, "run.stream/keys.3");
+        assert_eq!(check(&store(), &[], &json!({"control": "keys.3"})).unwrap_err().0, 404);
+        assert_eq!(check(&store(), &[], &json!({"profile": "Stream", "control": "keys.3"})).unwrap().id, "run.stream/keys.3");
     }
 
     #[test]

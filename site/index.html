@@ -19,13 +19,13 @@
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "HubDeck", "description": "Free, open-source alternative to the official Cooler Master MasterHUB software, for Windows and macOS, with Linux experimental.", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Windows 10, Windows 11, macOS 12 or later, Linux (experimental, from source)", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://github.com/Przemotar/hubdeck/releases/latest", "url": "https://przemotar.github.io/hubdeck/", "license": "https://opensource.org/licenses/MIT", "codeRepository": "https://github.com/Przemotar/hubdeck", "image": "https://przemotar.github.io/hubdeck/images/og.png"}</script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
 {"@type": "Question", "name": "Is HubDeck free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is free and open source (MIT or Apache-2.0), with no account, no cloud, no ads, and no telemetry unless you turn it on. It is not made, endorsed or supported by Cooler Master."}},
-{"@type": "Question", "name": "Which MasterHUB modules does it support?", "acceptedAnswer": {"@type": "Answer", "text": "All of them: the base with its edge light, the 15 LCD keys, the dial with its round 240x240 screen, the 3 knobs, the 5 faders and the 2 rollers, each checked on real hardware. Attach and take off modules while HubDeck runs. One base at a time for now."}},
+{"@type": "Question", "name": "Which MasterHUB modules does it support?", "acceptedAnswer": {"@type": "Answer", "text": "All of them: the base with its edge light, the 15 LCD keys, the dial with its round 240x240 screen, the 3 knobs, the 5 faders and the 2 rollers, each checked on real hardware. Attach and take off modules while HubDeck runs. Up to eight bases at once, each with its own lights, profiles and scene."}},
 {"@type": "Question", "name": "Can it damage or brick my modules?", "acceptedAnswer": {"@type": "Answer", "text": "No. HubDeck never writes firmware. Commands that could rewrite serial numbers, reset a module or flash firmware are not in its protocol code, and reports carrying them are refused."}},
 {"@type": "Question", "name": "Do I need to uninstall the official app? Can I go back?", "acceptedAnswer": {"@type": "Answer", "text": "No uninstall is needed: quit the official app first, since two apps cannot drive the deck at once. To go back, quit HubDeck and start the official app; your modules are unchanged. Profiles exported from the official app (.mhz) can be imported (beta)."}},
 {"@type": "Question", "name": "Windows or macOS warns me about the app. Is it safe?", "acceptedAnswer": {"@type": "Answer", "text": "The installers are not code-signed or notarised yet, because certificates cost money every year. They are built from the public repository by GitHub Actions and each release lists the files' SHA-256. On Windows choose More info, then Run anyway; on macOS use Open Anyway in Privacy & Security once."}},
 {"@type": "Question", "name": "Does it work with a Stream Deck?", "acceptedAnswer": {"@type": "Answer", "text": "No. HubDeck drives the MasterHUB only. It runs plugins made for Stream Deck on the MasterHUB: about 300 install with one click."}},
 {"@type": "Question", "name": "Is AI required?", "acceptedAnswer": {"@type": "Answer", "text": "No. The first deck, the editor and everything else work without it. The optional deck assistant runs on your own Claude Code, which needs a Claude Pro or Max plan or an Anthropic API key."}},
-{"@type": "Question", "name": "Does HubDeck work on Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Experimentally. There is no installer yet: build it from source and install the udev rule. It was checked on a real deck on Fedora 44 with KDE Wayland."}}
+{"@type": "Question", "name": "Does HubDeck work on Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Experimentally. There is a .deb for Ubuntu and Debian and an .rpm for Fedora. It was checked on a real deck on Fedora 44 with KDE Wayland."}}
 ]}</script>
 <link rel="icon" href="images/icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -306,7 +306,7 @@
             Download for macOS</a>
         </div>
         <p class="dl-more">
-          <a href="https://github.com/Przemotar/hubdeck#install">Linux: build from source (experimental)</a>
+          <a href="https://github.com/Przemotar/hubdeck#install">Linux: .deb and .rpm (experimental)</a>
           <a href="https://github.com/Przemotar/hubdeck/releases">All releases</a>
         </p>
         <p class="release"><b>&#9679;</b> Version 1.0.1, released 26 December 2026 · Windows 10/11 · macOS 12+ (Apple silicon and Intel)</p>
@@ -369,8 +369,8 @@
     <div class="more">
       <div><h4>Your screen and windows</h4><p>A piece of the screen on a key, live (Windows). Open windows one press away. One key that silences the computer and hides your windows.</p></div>
       <div><h4>Sound and media</h4><p>Per-app volume, microphone mute, media with cover art, Spotify, MIDI.</p></div>
-      <div><h4>Streaming</h4><p>OBS and Streamlabs built in, with the live state on the keys.</p></div>
-      <div><h4>Home and desk</h4><p>Home Assistant, monitor brightness, system stats, clock, timer, weather, Pomodoro, and Mochi, a pet on the dial.</p></div>
+      <div><h4>Streaming</h4><p>OBS, Streamlabs and Twitch built in, with the live state on the keys. Save a clip, and the key says <i>saved</i> only when the file is there.</p></div>
+      <div><h4>Home and desk</h4><p>Elgato, Philips Hue and Govee lamps on a knob, your camera's zoom and light on Windows, Home Assistant, monitor brightness, system stats, clock, timer, weather, Pomodoro, and Mochi, a pet on the dial.</p></div>
       <div><h4>Lights that mean something</h4><p>One style for the whole deck or per knob, fader and edge. A muted mic, being on air, a session that needs you, a timer that ran out.</p></div>
       <div><h4>Key looks</h4><p>Styles, your own pictures and animated GIFs, one picture across all 15 keys, a look editor. Lucide icons and 300 game icons.</p></div>
       <div><h4>Ready-made profiles</h4><p>Everyday desk, OBS streaming, Discord and meetings, Photoshop, Illustrator, Lightroom, video editing, Claude Code, and games: Diablo IV, Baldur's Gate 3, CS2, Valorant, Fortnite, Minecraft, League of Legends.</p></div>
@@ -388,7 +388,7 @@
       <div class="gripe head" role="row"><div role="columnheader">What owners say</div><div role="columnheader">What HubDeck does</div></div>
       <div class="gripe" role="row"><div role="cell">Updates break things, and people roll back by hand</div><div role="cell"><b>Nothing installs until you click Install</b>, with the changes shown first. Go back to the version before in Settings, your profiles backed up first.</div></div>
       <div class="gripe" role="row"><div role="cell">A press does nothing, or arrives seconds later, and you cannot tell which</div><div role="cell">Every press <b>frames the key at once</b>; a failed action leaves a red corner and the window says why.</div></div>
-      <div class="gripe" role="row"><div role="cell">Official integrations broken for weeks</div><div role="cell">OBS, Streamlabs, now playing, weather and Home Assistant are <b>built in</b>. Stream Deck plugins run beside them, restarted when they crash.</div></div>
+      <div class="gripe" role="row"><div role="cell">Official integrations broken for weeks</div><div role="cell">OBS, Streamlabs, Twitch, lamps, now playing, weather and Home Assistant are <b>built in</b>. Stream Deck plugins run beside them, restarted when they crash.</div></div>
       <div class="gripe" role="row"><div role="cell">Forced accounts, a store, ads in paid software</div><div role="cell"><b>No account, no store, no ads, no telemetry unless you turn it on.</b> Open source.</div></div>
       <div class="gripe" role="row"><div role="cell">The vendor walks away and the hardware becomes a brick</div><div role="cell">MIT or Apache-2.0, and <b>the USB protocol is documented</b> in PROTOCOL.md: anyone can keep it going.</div></div>
       <div class="gripe" role="row"><div role="cell">Companion apps that take 2-4 GB of memory</div><div role="cell"><b>About 13 % of one CPU core and 350 MB</b> with 18 animations on the deck, measured before every release (Windows, 1.0.0).</div></div>
@@ -405,6 +405,7 @@
       <figure class="film"><video id="scene" data-play src="media/scenes/winter-aurora.mp4" poster="images/film/winter-aurora.jpg" muted loop playsinline preload="none" aria-label="The chosen scene on the deck"></video>
         <figcaption id="sceneName">Aurora over the Spruces</figcaption></figure>
       <div class="pick" role="group" aria-label="Pick a scene to see it on the deck">
+        <button type="button" data-film="teardown" aria-pressed="false"><img src="images/presets/teardown.webp" alt="" loading="lazy"><span>Teardown</span></button>
         <button type="button" data-film="clockwork" aria-pressed="false"><img src="images/presets/clockwork.webp" alt="" loading="lazy"><span>Clockwork</span></button>
         <button type="button" data-film="christmas-gingerbread" aria-pressed="false"><img src="images/presets/christmas-gingerbread.webp" alt="" loading="lazy"><span>Gingerbread Village</span></button>
         <button type="button" data-film="christmas-first-star" aria-pressed="false"><img src="images/presets/christmas-first-star.webp" alt="" loading="lazy"><span>First Star Window</span></button>
@@ -447,7 +448,7 @@
       <div>
         <p class="label">Supported hardware</p>
         <h2 id="m-h">Every module works, checked on a real deck</h2>
-        <p class="intro">Own a MasterHUB, or thinking of picking one up? This is what HubDeck drives today. Attach and take off modules while it runs; it finds where each one sits and how it is turned. One base at a time for now.</p>
+        <p class="intro">Own a MasterHUB, or thinking of picking one up? This is what HubDeck drives today. Attach and take off modules while it runs; it finds where each one sits and how it is turned. Up to eight bases at once, each with its own lights, profiles and scene.</p>
         <p class="note" style="margin-top:16px">HubDeck drives the MasterHUB only, not Stream Deck or other hardware.</p>
       </div>
       <table class="modtable">
@@ -469,7 +470,7 @@
     <h2 id="i-h">Three steps, and an easy way back</h2>
     <div class="steps">
       <div class="step"><h3>Quit the official app</h3><p>Two apps cannot drive the deck at once. No uninstall needed.</p></div>
-      <div class="step"><h3>Install HubDeck</h3><p>Windows or macOS below. The first start asks for one extra click, because the app is not signed with a paid certificate yet.</p></div>
+      <div class="step"><h3>Install HubDeck</h3><p>Windows, macOS or Linux below. On the first two the first start asks for one extra click, because the app is not signed with a paid certificate yet.</p></div>
       <div class="step"><h3>Click Yes, make my deck</h3><p>In HubDeck, from the tray. It is made at once from the programs you use; you say what stays.</p></div>
     </div>
     <div class="os">
@@ -487,10 +488,10 @@
         </ol>
       </div>
       <div>
-        <h3>Linux, experimental <a href="https://github.com/Przemotar/hubdeck#install">From source</a></h3>
-        <p>x86-64, no installer yet. Build it from source, then let your user open the deck's USB ids:</p>
-        <pre>sudo install -m 644 packaging/linux/99-masterhub.rules /etc/udev/rules.d/
-sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre>
+        <h3>Linux, experimental <span><a href="https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-linux-x64.deb">.deb</a> <a href="https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-linux-x64.rpm">.rpm</a></span></h3>
+        <p>x86-64: Ubuntu 22.04, Debian 12, Fedora 43 and newer. The package brings the rule that lets you use the deck.</p>
+        <pre>sudo apt install ./HubDeck-linux-x64.deb
+sudo dnf install ./HubDeck-linux-x64.rpm</pre>
         <p>Checked on a real deck on Fedora 44 / KDE Wayland. <code>hubdeck cli doctor</code> shows what works.</p>
       </div>
     </div>
@@ -535,7 +536,7 @@ sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre>
       <details><summary>Windows or macOS warns me about the app. Is it safe?</summary><p>Code-signing certificates cost money every year, so the installers are not signed or notarised yet. They are built from the public repository by GitHub Actions, each release lists the files' SHA-256, and <a href="https://github.com/Przemotar/hubdeck/blob/main/PRIVACY.md">PRIVACY.md</a> lists everything that can go online.</p></details>
       <details><summary>Does it work with a Stream Deck or other decks?</summary><p>No, it drives the MasterHUB only. It runs plugins made for Stream Deck on the MasterHUB.</p></details>
       <details><summary>Is AI required? Does it cost anything?</summary><p>No. The first deck, the editor and everything else work without it. The optional deck assistant runs on your own Claude Code, which needs a Claude Pro or Max plan or an Anthropic API key.</p></details>
-      <details><summary>Does it work on Linux?</summary><p>Experimentally, on x86-64. There is no installer yet: <a href="https://github.com/Przemotar/hubdeck#install">build it from source</a> and install the udev rule. It was checked on a real deck on Fedora 44 / KDE Wayland; monitor brightness is the one integration still missing there.</p></details>
+      <details><summary>Does it work on Linux?</summary><p>Experimentally, on x86-64: there is <a href="https://github.com/Przemotar/hubdeck#install">a .deb and an .rpm</a>. It was checked on a real deck on Fedora 44 / KDE Wayland; monitor brightness works on KDE Plasma only.</p></details>
       <details><summary>Something does not work. Where do I report it?</summary><p>In HubDeck, Feedback &gt; Report a problem fills in the form for you; you see everything before it is sent. Or open a <a href="https://github.com/Przemotar/hubdeck/issues">GitHub issue</a> directly.</p></details>
     </div>
   </section>

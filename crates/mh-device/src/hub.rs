@@ -11,6 +11,7 @@ use log::{debug, info, warn};
 use mh_protocol::{ModuleKind, Query, VENDOR_ID, input, report};
 
 use crate::events::EdgeState;
+use crate::location::UsbPlace;
 use crate::{Event, Module, ModuleId, Result};
 
 /// A scan (HID enumeration) costs ~150 ms of CPU on Windows, so the hub does not poll every
@@ -210,36 +211,38 @@ fn scan_loop(shared: Arc<Shared>, ready: Sender<Result<()>>, scans_ended: Sender
     }
 }
 
+/// The modules the system lists now: kind, serial number where the list has it, OS path. Keyed by the path: the USB
+/// serial string of a wedged keys/dial module is garbage and changes between scans, so it cannot tell "already
+/// open" apart from "new".
+fn attached(api: &mut HidApi) -> Option<Vec<(ModuleKind, Option<String>, CString)>> {
+    #[cfg(windows)]
+    if let Some(list) = crate::listed::modules() {
+        return Some(list.into_iter().map(|(kind, path)| (kind, None, path)).collect());
+    }
+    if let Err(e) = api.reset_devices().and_then(|_| api.add_devices(VENDOR_ID, 0)) {
+        warn!("enumerate: {e}");
+        return None;
+    }
+    let module = |d: &hidapi::DeviceInfo| Some((ModuleKind::from_product_id(d.product_id())?, Some(d.serial_number().unwrap_or_default().to_string()), d.path().to_owned()));
+    Some(api.device_list().filter_map(module).collect())
+}
+
+/// Whether a module at `here` is a second one with the serial number of the open one at `open`: another place, and
+/// the open one is still attached (`listed`). One module moved to another slot can be back before the old handle
+/// failed; its old path is not in the system's list by then.
+fn is_second(open: Option<&UsbPlace>, here: Option<&UsbPlace>, listed: impl FnOnce() -> bool) -> bool {
+    open.is_some() && here.is_some() && open != here && listed()
+}
+
 fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last_reset: &mut HashMap<ModuleKind, Instant>) {
     // `MH_HID_SHARED=1` already opens every module shared (scan_loop)
     #[cfg(target_os = "macos")]
     let shared_open = std::env::var_os("MH_HID_SHARED").is_some();
     let scan = Instant::now();
-    #[cfg(windows)]
-    let listed = crate::listed::modules();
-    #[cfg(not(windows))]
-    let listed: Option<Vec<(ModuleKind, CString)>> = None;
-    if listed.is_none()
-        && let Err(e) = api.reset_devices().and_then(|_| api.add_devices(VENDOR_ID, 0))
-    {
-        warn!("enumerate: {e}");
-        return;
-    }
+    let Some(found) = attached(api) else { return };
     if scan.elapsed() >= SLOW {
         info!("looking for modules took {:.1?}", scan.elapsed());
     }
-    // Keyed by OS path: the USB serial string of a wedged keys/dial module is garbage and
-    // changes between scans, so it cannot tell "already open" apart from "new".
-    let found: Vec<(ModuleKind, Option<String>, CString)> = match listed {
-        Some(list) => list.into_iter().map(|(kind, path)| (kind, None, path)).collect(),
-        None => api
-            .device_list()
-            .filter_map(|d| {
-                let kind = ModuleKind::from_product_id(d.product_id())?;
-                Some((kind, Some(d.serial_number().unwrap_or_default().to_string()), d.path().to_owned()))
-            })
-            .collect(),
-    };
     for (kind, descriptor_serial, path) in found {
         // the hub is closing: what is not open yet stays closed
         if shared.stop.load(Ordering::SeqCst) {
@@ -325,7 +328,20 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
             module.id.serial = serial;
         }
         let asked = started.elapsed();
-        module.port_path = crate::location::usb_port_path(&path);
+        module.usb = crate::location::usb_place(&path);
+        // Two modules with one serial number (or none): the place tells them apart, or the second would
+        // take the first one's entry
+        let before = lock(&shared.modules).get(&module.id).cloned();
+        let still_listed = || {
+            let old = lock(&shared.paths).iter().find(|(_, id)| **id == module.id).map(|(path, _)| path.clone());
+            attached(api).is_some_and(|now| now.iter().any(|(.., path)| Some(path) == old.as_ref()))
+        };
+        if is_second(before.as_ref().and_then(|m| m.usb.as_ref()), module.usb.as_ref(), still_listed)
+            && let Some(usb) = &module.usb
+        {
+            warn!("two {} modules say the serial number {:?}; this one goes by its place, {usb}", kind.name(), module.id.serial);
+            module.id.serial = format!("{}@{}", module.id.serial, usb.tag());
+        }
         // macOS never sends SET_IDLE; without it the rollers stay silent (Windows sends it itself)
         if cfg!(target_os = "macos")
             && kind.is_m0()
@@ -336,7 +352,7 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
         backoff.remove(&path);
         let module = Arc::new(module);
         let id = module.id.clone();
-        info!("connected {id} (output report {} B, port path {:?})", module.output_len, module.port_path);
+        info!("connected {id} (output report {} B, port path {:?})", module.output_len, module.usb.as_ref().map(|u| &u.ports));
         if started.elapsed() >= SLOW {
             info!(
                 "connecting {id} took {:.1?}: open {open:.1?}, descriptor {:.1?}, software mode {:.1?}, serial {:.1?}, port path {:.1?}",
@@ -347,7 +363,11 @@ fn scan_once(shared: &Arc<Shared>, api: &mut HidApi, backoff: &mut Backoff, last
                 started.elapsed() - asked
             );
         }
-        lock(&shared.modules).insert(id.clone(), module.clone());
+        // the same module back before its old handle failed: it goes first, so its end is not taken for the new one's
+        if lock(&shared.modules).insert(id.clone(), module.clone()).is_some() {
+            lock(&shared.paths).retain(|_, open| *open != id);
+            let _ = shared.tx.send(Event::Disconnected(id.clone()));
+        }
         lock(&shared.paths).insert(path.clone(), id.clone());
         let reader_shared = shared.clone();
         let reader = std::thread::Builder::new().name(format!("mh-read-{}", id.kind.name())).spawn(move || read_loop(reader_shared, module, path)).expect("spawn reader thread");
@@ -375,14 +395,36 @@ fn read_loop(shared: Arc<Shared>, module: Arc<Module>, path: CString) {
             Err(e) => {
                 info!("disconnected {id} ({e})");
                 let mut modules = lock(&shared.modules);
-                if modules.get(&id).is_some_and(|m| Arc::ptr_eq(m, &module)) {
+                // else it is back already, and was said to have gone (`scan_once`)
+                let mine = modules.get(&id).is_some_and(|m| Arc::ptr_eq(m, &module));
+                if mine {
                     modules.remove(&id);
                 }
                 drop(modules);
-                lock(&shared.paths).remove(&path);
-                let _ = shared.tx.send(Event::Disconnected(id));
+                if mine {
+                    lock(&shared.paths).remove(&path);
+                    let _ = shared.tx.send(Event::Disconnected(id));
+                }
                 return;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_module_moved_to_another_slot_is_not_a_second_one() {
+        let at = |port: u8| UsbPlace { controller: "c".into(), ports: vec![6, port, 3] };
+        // two with one serial number: both listed
+        assert!(is_second(Some(&at(2)), Some(&at(3)), || true));
+        // one moved before its old handle failed: the old path is gone from the list
+        assert!(!is_second(Some(&at(2)), Some(&at(3)), || false));
+        // back in the same place, none open, or the system does not say where: nothing is asked
+        for (open, here) in [(Some(at(2)), Some(at(2))), (None, Some(at(3))), (Some(at(2)), None), (None, None)] {
+            assert!(!is_second(open.as_ref(), here.as_ref(), || panic!("asked for the list")));
         }
     }
 }

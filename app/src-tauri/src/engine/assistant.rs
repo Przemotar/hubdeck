@@ -121,7 +121,8 @@ pub async fn assistant_scan(app: AppHandle) -> Result<Scan, String> {
         let s = engine.lock();
         let own = s.active_own().and_then(|id| s.store.profiles.get(&id)).cloned();
         let counting = s.store.settings.count_presses;
-        let names = s.store.profiles.values().filter(|p| !s.store.settings.drafts.contains(&p.id)).map(|p| p.name.clone()).collect();
+        // the profiles of the hub the window shows: the others are not his choice here
+        let names = s.store.profiles.values().filter(|p| s.store.hub_of(p) == s.window()).filter(|p| !s.store.settings.drafts.contains(&p.id)).map(|p| p.name.clone()).collect();
         drop(s);
         let counts = own.as_ref().filter(|_| counting).map(|p| super::presses::counts(&p.id).into_iter().map(|(c, n)| (c, n.count)).collect());
         (names, own.map(|p| deck_text(&p, counts.as_ref())).unwrap_or_default())
@@ -439,6 +440,7 @@ fn save_sketch(engine: &Engine, idea: &Idea) -> Result<(Option<String>, Vec<Stri
     let id = p.id.clone();
     {
         let mut s = engine.lock();
+        let p = s.for_window(p);
         s.store.save_profile(p).map_err(|e| e.to_string())?;
         s.store.settings.drafts.push(id.clone());
         s.store.save_settings().map_err(|e| e.to_string())?;
@@ -736,6 +738,7 @@ fn sketch_app(engine: &Engine, kinds: &[String], exe: &str, name: &str, path: Op
     let idea = Idea { title: p.name.clone(), app: exe.to_string(), pitch, ..Idea::default() };
     let id = p.id.clone();
     let mut s = engine.lock();
+    let p = s.for_window(p);
     s.store.save_profile(p).ok()?;
     s.store.settings.drafts.push(id.clone());
     Some((idea, id))
@@ -804,6 +807,7 @@ pub fn personal_tour(app: &AppHandle, polish: bool) -> Result<String, String> {
     let engine = app.state::<Engine>();
     {
         let mut s = engine.lock();
+        let p = s.for_window(p);
         s.store.save_profile(p).map_err(|e| e.to_string())?;
         s.store.settings.drafts.push(id.clone());
         s.store.save_settings().map_err(|e| e.to_string())?;

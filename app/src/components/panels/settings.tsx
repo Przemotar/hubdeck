@@ -391,7 +391,7 @@ function UpdateCard({ info }: { info: UpdateInfo }) {
         <Icon name="download" />
         {busy ? t("updates.installing") : t("updates.install")}
       </button>
-      {error && <p className="help">{error}</p>}
+      {error && <p className="help">{localizeError(error)}</p>}
     </div>
   );
 }

@@ -48,8 +48,19 @@ pub struct Item {
     pub hue: f32,
 }
 
+/// How the table of a choice is made: `Fluted` belongs to the steel face, `Smooth` to the plain one (the owner,
+/// 2026-12-27: something between the steel one and the plain face, in 3D but with less detail; he picked the smooth one).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Edge {
+    /// A steel edge with flutes and a slit for each thing, a grooved record on top.
+    Fluted,
+    /// The same body, smooth: black glass, a polished edge, one light in front.
+    Smooth,
+}
+
 /// One of several: which speakers, which profile, which mode of a knob, which input of the monitor.
 pub struct Choice<'a> {
+    pub edge: Edge,
     pub items: &'a [Item],
     pub ground: Option<&'a str>,
     /// Where the picture stands between them: 1.0 = on the second, 1.4 = on its way to the third. It goes round: 4.6 of 5 is on
@@ -833,17 +844,16 @@ pub fn choice(renderer: &Renderer, c: &Choice) -> String {
     };
     let sway = sway(c.since, c.speed) * 0.55;
     let (cy, ax, by, _, stand) = TABLE;
-
     let nearest = (0..n).map(|i| away(i).abs()).fold(9.0, f32::min);
     let foot = tone(0.90, 0.58).map(|v| v * 0.22);
-    let table = table(tone(0.92, 0.62), -c.at * step - sway, step, settle(nearest), foot);
+    let table = table(c.edge, tone(0.92, 0.62), -c.at * step - sway, step, settle(nearest), foot);
     // from the back to the front
     let mut order: Vec<(f32, usize)> = (0..n).map(|i| (away(i) * step - sway, i)).filter(|(a, _)| a.abs() <= if n > 2 { 1.46 * BESIDE + 8.0 } else { 181.0 }).collect();
     order.sort_by(|x, y| x.0.to_radians().cos().total_cmp(&y.0.to_radians().cos()));
     let marks: Vec<Arc<Mips>> = c.items.iter().enumerate().map(|(i, item)| if order.iter().any(|(_, o)| *o == i) { mark(renderer, &item.mark) } else { Arc::default() }).collect();
     let mut body = String::new();
     let seen: Vec<(i64, &str)> = order.iter().map(|(deg, i)| ((deg * 100.0).round() as i64, c.items[*i].mark.as_str())).collect();
-    let id = number(&[c.at.rem_euclid(n as f32), sway, hue_at(a), hue_at(a + 1), f], seen);
+    let id = number(&[c.at.rem_euclid(n as f32), sway, hue_at(a), hue_at(a + 1), f], (seen, c.edge));
     image(&mut body, id, 0, N, |b| {
         table(b);
         for &(deg, i) in &order {
@@ -914,8 +924,12 @@ struct Still {
     tint: f32,
     cover: f32,
 }
-static STILL: LazyLock<Vec<Still>> = LazyLock::new(|| {
+static STILL: LazyLock<Vec<Still>> = LazyLock::new(|| still(Edge::Fluted));
+static STILL_SMOOTH: LazyLock<Vec<Still>> = LazyLock::new(|| still(Edge::Smooth));
+
+fn still(kind: Edge) -> Vec<Still> {
     let (cy, ax, by, wall, _) = TABLE;
+    let fluted = kind == Edge::Fluted;
     (0..N * N)
         .map(|i| {
             let (x, y) = ((i % N) as f32 + 0.5 - C, (i / N) as f32 + 0.5);
@@ -936,10 +950,10 @@ static STILL: LazyLock<Vec<Still>> = LazyLock::new(|| {
             let a = u.atan2(-v).to_degrees();
             let fan = (a + 34.0).to_radians().cos().powi(2).powi(4) * 0.12 + (a - 62.0).to_radians().cos().powi(2).powi(10) * 0.07;
             let pool = (-(x / 58.0).powi(2) - ((y - cy - 34.0) / 26.0).powi(2)).exp();
-            let ring = 1.0 + 0.25 * (r * 62.0).sin();
+            let ring = if fluted { 1.0 + 0.25 * (r * 62.0).sin() } else { 1.15 };
             // the polished edge and the groove inside it
-            let bevel = smooth(3.4, 2.4, deep);
-            let dark = 1.0 - 0.7 * smooth(5.6, 4.6, deep) * (1.0 - bevel);
+            let bevel = if fluted { smooth(3.4, 2.4, deep) } else { smooth(2.2, 1.0, deep) * 0.8 };
+            let dark = if fluted { 1.0 - 0.7 * smooth(5.6, 4.6, deep) * (1.0 - bevel) } else { 1.0 };
             let nn = unit([u * 0.9, v * 0.9, 0.8]);
             let shine = 0.10 + 0.72 * room(nn);
             let g = (-(x / 70.0).powi(2)).exp() * smooth(cy, cy + by, y) * 0.35;
@@ -952,18 +966,33 @@ static STILL: LazyLock<Vec<Still>> = LazyLock::new(|| {
             }
         })
         .collect()
-});
+}
 
-/// The table of black glass with its fluted steel edge, turned by `at` degrees; `lit`: how much the front lamp burns.
-fn table(tone: V3, at: f32, step: f32, lit: f32, glow: V3) -> impl Fn(&mut Band) + Sync {
+/// The table of black glass with its edge, turned by `at` degrees; `lit`: how much the front lamp burns.
+fn table(kind: Edge, tone: V3, at: f32, step: f32, lit: f32, glow: V3) -> impl Fn(&mut Band) + Sync {
     let (_, ax, _, wall, _) = TABLE;
+    let still: &'static [Still] = match kind {
+        Edge::Fluted => &STILL,
+        Edge::Smooth => &STILL_SMOOTH,
+    };
     let steel = [0.92, 0.96, 1.0];
     move |b: &mut Band| {
         b.paint(|i, p| {
-            let s = &STILL[i];
+            let s = &still[i];
             add(p, glow, HOW[i]);
             add(p, tone, s.behind);
-            if let Some((top, foot)) = s.wall {
+            if let Some((top, foot)) = s.wall.filter(|_| kind != Edge::Fluted) {
+                // a smooth edge: the room in it from side to side, darker towards its foot, the light of the one in front in its middle
+                let x = (i % N) as f32 + 0.5 - C;
+                let u = x / ax;
+                let down = (top / wall).clamp(0.0, 1.0);
+                let near = (-(x / 54.0).powi(2)).exp() * (0.45 + 0.55 * lit);
+                let lum = (0.035 + room(unit([u * 0.95, 0.12, 0.8])) * 0.42) * (1.0 - 0.62 * down);
+                // one soft band of light, a third of the way down
+                let band = (-((down - 0.36) / 0.20).powi(2)).exp() * near;
+                let c = [0, 1, 2].map(|k| steel[k] * lum + tone[k] * (0.10 + 0.16 * near) + (tone[k] * 0.75 + 0.25) * band * 0.72);
+                over(p, c, (0.5 - foot).clamp(0.0, 1.0));
+            } else if let Some((top, foot)) = s.wall {
                 // the edge, upright: flutes that turn
                 let x = (i % N) as f32 + 0.5 - C;
                 let u = x / ax;
@@ -1024,7 +1053,7 @@ mod tests {
     }
 
     fn picked(items: &[Item], at: f32) -> Choice<'_> {
-        Choice { items, ground: None, at, chosen: at.round().rem_euclid(items.len() as f32) as usize % items.len(), since: 9.0, speed: 0.0, rotation: 0 }
+        Choice { edge: Edge::Fluted, items, ground: None, at, chosen: at.round().rem_euclid(items.len() as f32) as usize % items.len(), since: 9.0, speed: 0.0, rotation: 0 }
     }
 
     #[test]
@@ -1098,7 +1127,41 @@ mod tests {
         for n in 1..=7 {
             assert!(r.pixmap(&choice(&r, &picked(&items(n), 0.4))).is_ok(), "{n}");
         }
-        assert!(r.pixmap(&choice(&r, &Choice { items: &[], ground: None, at: 0.0, chosen: 0, since: 9.0, speed: 0.0, rotation: 0 })).is_ok());
+        assert!(r.pixmap(&choice(&r, &Choice { edge: Edge::Smooth, items: &[], ground: None, at: 0.0, chosen: 0, since: 9.0, speed: 0.0, rotation: 0 })).is_ok());
+    }
+
+    /// A choice in motion, picture by picture at 30 a second, one folder an edge: `HUBDECK_OUT=<dir> cargo test -p hubdeck
+    /// choice_film -- --ignored`.
+    #[test]
+    #[ignore = "writes pictures"]
+    fn choice_film() {
+        let out = std::path::PathBuf::from(std::env::var("HUBDECK_OUT").expect("HUBDECK_OUT"));
+        render::set_icon_material("enamel");
+        let r = Renderer::default();
+        let of: Vec<Item> = [("Speakers", "volume-2", 190.0), ("Headset", "headphones", 190.0), ("BenQ EW277HDR", "monitor", 190.0), ("Music", "music", 160.0), ("Streaming", "video", 350.0)]
+            .iter()
+            .map(|(name, i, hue)| Item { name: name.to_string(), mark: icon(i, *hue), hue: *hue })
+            .collect();
+        for (name, edge) in [("fluted", Edge::Fluted), ("smooth", Edge::Smooth)] {
+            let dir = out.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            // the hand: a notch, a notch, two quick ones, one back
+            let (hand, mut at, mut goal, mut since) = ([0.9, 2.1, 3.3, 3.45, 5.0], 0.0f32, 0.0f32, 9.0f32);
+            for n in 0..195 {
+                let t = n as f32 / 30.0;
+                for (i, h) in hand.iter().enumerate() {
+                    if (t - h).abs() < 1.0 / 60.0 {
+                        goal += if i == 4 { -1.0 } else { 1.0 };
+                        since = 0.0;
+                    }
+                }
+                at += (goal - at) * (1.0 - (-1.0f32 / 30.0 / 0.11).exp());
+                since += 1.0 / 30.0;
+                let svg = choice(&r, &Choice { edge, items: &of, ground: None, at, chosen: goal.rem_euclid(5.0) as usize, since, speed: 0.0, rotation: 0 });
+                r.pixmap(&svg).unwrap().save_png(dir.join(format!("{n:04}.png"))).unwrap();
+            }
+        }
+        render::set_icon_material("line");
     }
 
     /// Sheets to look at and what a picture costs: `HUBDECK_OUT=<dir> cargo test --release -p hubdeck steel_sheets -- --ignored --nocapture`.

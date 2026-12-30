@@ -45,6 +45,10 @@ pub enum Kind {
     Weather { place: String, fahrenheit: bool },
     /// The next event of a calendar published as an ICS address (`webcal://` works too).
     Calendar { url: String },
+    /// What is left in a mouse, earphones, a pad (`battery.rs`), by its name; "" = the least of them.
+    Battery { device: String },
+    /// How much of the stream OBS sends gets lost (`obs.rs`).
+    Obs,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -70,12 +74,16 @@ pub fn source(params: &Value, ha_base: &str) -> Option<Source> {
     let every = match param_str(params, "source") {
         "weather" => every.max(WEATHER_EVERY),
         "calendar" => every.max(CALENDAR_EVERY),
+        "battery" => super::battery::EVERY,
+        "obs" => MIN_EVERY,
         _ => every,
     };
     let kind = match param_str(params, "source") {
         "ha" => Kind::Ha { entity: Some(text("entity")).filter(|e| e.contains('.'))?, base: ha_base.trim_end_matches('/').to_string() },
         "command" => Kind::Command { command: Some(text("command")).filter(|c| !c.is_empty())? },
         "calendar" => Kind::Calendar { url: Some(text("url").replacen("webcal://", "https://", 1)).filter(|u| u.starts_with("http://") || u.starts_with("https://"))? },
+        "battery" => Kind::Battery { device: text("device") },
+        "obs" => Kind::Obs,
         "weather" => Kind::Weather { place: Some(text("place")).filter(|p| !p.is_empty())?, fahrenheit: param_str(params, "units") == "imperial" },
         _ => Kind::Url { url: Some(text("url")).filter(|u| u.starts_with("http://") || u.starts_with("https://"))?, path: text("path"), secret: text("secret") },
     };
@@ -178,6 +186,9 @@ pub fn reading_from_body(body: &str, path: &str) -> Reading {
 const WARN_BG: &str = "#8a5a00";
 const ALERT_BG: &str = "#9b1c1c";
 const ERROR_BG: &str = "#3a3a40";
+/// Percent of a stream's frames that got lost: a stutter now and then, and a picture that keeps stopping.
+const LOST: f64 = 1.0;
+const LOST_MUCH: f64 = 5.0;
 
 /// How a threshold param reads: empty = none.
 fn threshold(params: &Value, key: &str) -> Option<f64> {
@@ -191,11 +202,15 @@ fn threshold(params: &Value, key: &str) -> Option<f64> {
 /// 0 = normal, 1 = warning, 2 = alert, by the binding's thresholds (`below`: lower is worse).
 pub fn level(params: &Value, num: Option<f64>) -> u8 {
     let Some(n) = num else { return 0 };
-    let below = params.get("below").and_then(Value::as_bool).unwrap_or(false) || param_str(params, "below") == "true";
+    // a battery is worse when lower, and red below its limit without being told to
+    let battery = param_str(params, "source") == "battery";
+    let below = battery || params.get("below").and_then(Value::as_bool).unwrap_or(false) || param_str(params, "below") == "true";
+    let low = battery.then_some(f64::from(super::battery::LOW) - 1.0);
+    let lossy = |limit: f64| (param_str(params, "source") == "obs").then_some(limit);
     let crossed = |t: Option<f64>| t.is_some_and(|t| if below { n <= t } else { n >= t });
-    if crossed(threshold(params, "alert")) {
+    if crossed(threshold(params, "alert").or(low).or(lossy(LOST_MUCH))) {
         2
-    } else if crossed(threshold(params, "warn")) {
+    } else if crossed(threshold(params, "warn").or(lossy(LOST))) {
         1
     } else {
         0
@@ -253,7 +268,11 @@ pub fn face(params: &Value, look: &Look, raw: Option<&str>) -> Face {
         (1, _) | (_, true) => Some(WARN_BG.to_string()),
         _ => None,
     };
-    let max = param_f64(params, "max", 0.0);
+    let max = match param_str(params, "source") {
+        "battery" => 100.0,
+        "obs" => 2.0 * LOST_MUCH,
+        _ => param_f64(params, "max", 0.0),
+    };
     let ring = r.num.filter(|_| max > 0.0).map(|n| (n / max).clamp(0.0, 1.0) as f32);
     let second = caption.or_else(|| Some(r.sub.clone()).filter(|s| !s.is_empty()));
     Face { main: format_value(params, &r), second, bg, ring }
@@ -280,7 +299,8 @@ pub fn key_look(params: &Value, look: Look, raw: Option<&str>) -> Look {
         Some(s) => format!("{}\n{s}", f.main),
         None => f.main,
     };
-    Look { label: Some(label), icon: None, image: None, face: true, bg: f.bg.or(look.bg.clone()), ..look }
+    let share = f.ring.filter(|_| param_str(params, "source") == "battery").or(look.share);
+    Look { label: Some(label), icon: None, image: None, face: true, bg: f.bg.or(look.bg.clone()), share, ..look }
 }
 
 // ---------- the worker ----------
@@ -316,6 +336,11 @@ pub fn watch(sources: Vec<Source>) {
         tx
     });
     let _ = worker.send(Cmd::Watch(sources));
+}
+
+/// Whether this one runs a command nobody allowed yet: only a press can.
+pub fn waits_for_yes(params: &Value) -> bool {
+    matches!(source(params, ""), Some(Source { kind: Kind::Command { command }, .. }) if !allowed(&command))
 }
 
 /// A press on a live control: allow its command if it waits for that, refresh it, or open its
@@ -434,6 +459,14 @@ fn run(engine: Option<Sender<Msg>>, rx: Receiver<Cmd>) {
                     due.insert(key.clone(), now + next);
                     reading
                 }
+                Kind::Battery { device } => {
+                    due.insert(key.clone(), now + src.every);
+                    let (reading, low) = battery(super::battery::read(), device);
+                    if let (Some(d), Some(engine)) = (low.filter(super::battery::to_say), &engine) {
+                        let _ = engine.send(Msg::LowBattery(d.name, d.left));
+                    }
+                    reading
+                }
                 kind => {
                     due.insert(key.clone(), now + src.every);
                     fetch(&agent, kind)
@@ -447,6 +480,37 @@ fn run(engine: Option<Sender<Msg>>, rx: Receiver<Cmd>) {
                 }
             }
         }
+    }
+}
+
+/// The reading of a stream's lost frames.
+fn stream(lost: Result<Option<f64>, String>) -> Reading {
+    let words = super::sheet::Words::now();
+    match lost {
+        Ok(Some(lost)) => {
+            Reading {
+                num: Some(lost), text: format!("{lost:.1}"), sub: words.pick("dropped frames", "zgubione klatki", "コマ落ち").into(), unit: " %".into(), places: Some(1), ..Reading::default()
+            }
+        }
+        Ok(None) => Reading { text: "–".into(), sub: words.pick("not live", "nie nadajesz", "配信していません").into(), ..Reading::default() },
+        Err(e) => Reading::error(e),
+    }
+}
+
+/// Whether this control needs the connection to OBS.
+pub fn wants_obs(b: &super::profile::Binding) -> bool {
+    b.action == ACTION && param_str(&b.params, "source") == "obs"
+}
+
+/// The reading of a battery, and the device it is of.
+fn battery(all: Result<Vec<super::battery::Device>, String>, wanted: &str) -> (Reading, Option<super::battery::Device>) {
+    match all {
+        Ok(all) => match super::battery::pick(&all, wanted) {
+            Some(d) => (Reading { num: Some(f64::from(d.left)), text: d.left.to_string(), sub: d.name.clone(), unit: " %".into(), places: Some(0), ..Reading::default() }, Some(d.clone())),
+            // switched off or away: a dash, no trouble
+            None => (Reading { text: "–".into(), sub: wanted.to_string(), ..Reading::default() }, None),
+        },
+        Err(e) => (Reading::error(e), None),
     }
 }
 
@@ -483,7 +547,8 @@ fn fetch(agent: &ureq::Agent, kind: &Kind) -> Reading {
             }
         }
         Kind::Weather { place, fahrenheit } => weather(agent, place, *fahrenheit),
-        Kind::Calendar { .. } => Reading::error("calendars are read by the worker"),
+        Kind::Calendar { .. } | Kind::Battery { .. } => Reading::error("read by the worker"),
+        Kind::Obs => stream(super::obs::dropped()),
         Kind::Command { command } => {
             if !allowed(command) {
                 return Reading { locked: true, ..Reading::default() };
@@ -991,18 +1056,25 @@ pub fn value_key(params: &Value) -> Option<String> {
     source(params, &HA_BASE.lock().unwrap_or_else(|e| e.into_inner())).map(|s| s.key())
 }
 
-/// The engine shows `profile` at `page`: fetch its live values (nothing when it has none).
-pub fn show(profile: Option<&super::profile::Profile>, page: Option<&str>, ha_base: &str) {
+/// What a hub shows: its profile, its page, the number of its first key and its dial.
+pub type Shown = (std::sync::Arc<super::profile::Profile>, Option<String>, usize, std::borrow::Cow<'static, str>);
+
+/// The engine shows these: fetch their live values (nothing when they have none).
+pub fn show(shown: &[Shown], ha_base: &str) {
     *HA_BASE.lock().unwrap_or_else(|e| e.into_inner()) = ha_base.to_string();
-    watch(profile.map(|p| shown_sources(p, page, ha_base)).unwrap_or_default());
+    watch(shown.iter().flat_map(|(p, page, first, dial)| shown_sources(p, page.as_deref(), *first, dial, ha_base)).collect());
 }
 
 /// The sources of the live controls on screen: the keys of `page` and the dial.
-pub fn shown_sources(profile: &super::profile::Profile, page: Option<&str>, ha_base: &str) -> Vec<Source> {
-    (0..15)
+pub fn shown_sources(profile: &super::profile::Profile, page: Option<&str>, first: usize, dial: &str, ha_base: &str) -> Vec<Source> {
+    // a battery is watched on the profile's other pages, too: its warning is worth nothing if it waits for the page
+    let batteries = profile.controls.iter().filter(|(id, b)| id.split_once('/').map(|(p, _)| p) != page && *id != dial && param_str(&b.params, "source") == "battery").map(|(_, b)| b);
+    (first..first + 15)
         .map(|i| super::profile::control_id(page, &format!("keys.{i}")))
-        .chain(std::iter::once("dial".to_string()))
-        .filter_map(|c| profile.controls.get(&c))
+        .chain(std::iter::once(dial.to_string()))
+        // what a hold or a double press would show is read already: a look of a second has no time to wait
+        .flat_map(|c| profile.controls.get(&c).into_iter().chain(super::stacked::waiting(profile, &c)))
+        .chain(batteries)
         .filter(|b| b.action == ACTION)
         .filter_map(|b| source(&b.params, ha_base))
         .collect()
@@ -1025,6 +1097,51 @@ mod tests {
         assert_eq!(reading_from_body("21.4 °C", "").num, Some(21.4));
         assert_eq!(reading_from_body("build passing", "").num, None);
         assert_eq!(reading_from_body("2026-10-12", "").num, None, "a date is not a number");
+    }
+
+    #[test]
+    fn a_stream_that_loses_frames_is_orange_and_then_red() {
+        let params = json!({"source": "obs"});
+        let shown = |lost: Result<Option<f64>, String>| face(&params, &Look::default(), Some(&serde_json::to_string(&stream(lost)).unwrap()));
+        let bg = |lost: f64| shown(Ok(Some(lost))).bg;
+        assert_eq!((bg(0.2), bg(1.0).as_deref(), bg(7.0).as_deref()), (None, Some(WARN_BG), Some(ALERT_BG)));
+        assert_eq!((shown(Ok(Some(0.24))).main.as_str(), shown(Ok(Some(5.0))).ring), ("0.2 %", Some(0.5)));
+        assert_eq!((shown(Ok(None)).main.as_str(), shown(Ok(None)).bg), ("–", None), "not live is no trouble");
+        assert_eq!(shown(Err("OBS is not connected".into())).bg.as_deref(), Some(ERROR_BG));
+        assert_eq!(source(&params, "").unwrap().every, MIN_EVERY);
+    }
+
+    #[test]
+    fn a_battery_is_red_below_a_fifth_and_a_dash_when_it_is_away() {
+        use super::super::battery::Device;
+        let params = json!({"source": "battery", "device": ""});
+        let look = Look { label: Some("Mouse".into()), ..Look::default() };
+        let shows = |left: u8| {
+            let (r, d) = battery(Ok(vec![Device { name: "MX Master".into(), left }]), "");
+            assert_eq!(d.map(|d| d.left), Some(left));
+            let f = face(&params, &look, Some(&serde_json::to_string(&r).unwrap()));
+            (f.main, f.bg)
+        };
+        assert_eq!(shows(72), ("72 %".into(), None));
+        // its bar has the key's own colour however full it is: 90 % of a processor is an alarm, of a battery none
+        let full = serde_json::to_string(&battery(Ok(vec![Device { name: "MX Master".into(), left: 90 }]), "").0).unwrap();
+        let key = key_look(&params, look.clone(), Some(&full));
+        assert_eq!(key.share, Some(0.9));
+        super::super::render::set_icon_material("enamel");
+        let svg = super::super::render::key_svg(&key, 0);
+        assert!(svg.contains("90 %") && !svg.contains("#ff7a5c") && svg.contains(r#"height="4.6""#), "{svg}");
+        assert_eq!(shows(20), ("20 %".into(), None));
+        assert_eq!(shows(19), ("19 %".into(), Some(ALERT_BG.into())));
+        let (away, none) = battery(Ok(Vec::new()), "MX Master");
+        assert_eq!((away.text.as_str(), away.error.as_str(), none), ("–", "", None));
+        // read every five minutes whatever the profile says, on any page of the profile
+        assert_eq!(source(&json!({"source": "battery", "every": 5}), "").unwrap().every, Duration::from_secs(300));
+        let mut p = super::super::profile::Profile::new("Board");
+        let b = super::super::profile::Binding { action: ACTION.into(), params, look: Look::default(), accel: false, look_on: None, swap_turns: false };
+        p.controls.insert("pg/keys.1".into(), b.clone());
+        assert_eq!((shown_sources(&p, None, 0, "dial", "").len(), shown_sources(&p, Some("pg"), 0, "dial", "").len()), (1, 1));
+        p.controls.clear();
+        assert!(shown_sources(&p, None, 0, "dial", "").is_empty(), "nothing is read without a control");
     }
 
     #[test]
@@ -1082,10 +1199,10 @@ mod tests {
         p.controls.insert("dial".into(), live("https://b.example"));
         p.controls.insert("pg/keys.1".into(), live("https://c.example"));
         p.controls.insert("knobs.0".into(), live("https://d.example"));
-        let main: Vec<String> = shown_sources(&p, None, "").iter().map(|s| format!("{:?}", s.kind)).collect();
+        let main: Vec<String> = shown_sources(&p, None, 0, "dial", "").iter().map(|s| format!("{:?}", s.kind)).collect();
         assert_eq!(main.len(), 2);
         assert!(main[0].contains("a.example") && main[1].contains("b.example"));
-        assert!(format!("{:?}", shown_sources(&p, Some("pg"), "")).contains("c.example"));
+        assert!(format!("{:?}", shown_sources(&p, Some("pg"), 0, "dial", "")).contains("c.example"));
     }
 
     #[test]

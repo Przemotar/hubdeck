@@ -220,7 +220,8 @@ function ModuleCheck({ m, live, notes, version, unresponsive }: { m: ModuleInfo;
   // live input of this module
   useEffect(() => {
     if (!inTauri()) return;
-    const first = m.first ?? 0;
+    // (events have the deck's numbers, over all hubs)
+    const first = m.onDeck ?? m.first ?? 0;
     let unlisten: (() => void) | undefined;
     let cancelled = false;
     listen<DeckEvent>("deck://event", (e) => {
@@ -236,7 +237,7 @@ function ModuleCheck({ m, live, notes, version, unresponsive }: { m: ModuleInfo;
           n.moved.add(ev.index - first);
           n.values[ev.index - first] = ev.value;
         } else if (ev.type === "knob" || ev.type === "roller") n.moved.add(ev.index - first);
-        else if (ev.type === "keyDown" || ev.type === "knobDown") n.pressed.add(ev.index - (ev.type === "knobDown" ? first : 0));
+        else if (ev.type === "keyDown" || ev.type === "knobDown") n.pressed.add(ev.index - (ev.type === "knobDown" ? first : (m.onDeck ?? 0)));
         else if (ev.type === "dial") {
           if (ev.delta > 0) n.right = true;
           else n.left = true;
@@ -248,7 +249,7 @@ function ModuleCheck({ m, live, notes, version, unresponsive }: { m: ModuleInfo;
       cancelled = true;
       unlisten?.();
     };
-  }, [m.id, m.kind, m.first]);
+  }, [m.id, m.kind, m.first, m.onDeck]);
 
   // a test left half-way (another module picked, Settings closed) lets the module go
   useEffect(

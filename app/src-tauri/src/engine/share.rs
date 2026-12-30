@@ -68,7 +68,7 @@ pub fn pack(profile: &Profile, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) ->
         let mut zip = zip::ZipWriter::new(&mut buf);
         let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         zip.start_file(PROFILE_ENTRY, opts).map_err(|e| e.to_string())?;
-        zip.write_all(&serde_json::to_vec_pretty(profile).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        zip.write_all(&serde_json::to_vec_pretty(&Profile { hub: None, ..profile.clone() }).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         for name in image_names(profile) {
             if !safe_name(&name) {
                 continue;
@@ -166,6 +166,7 @@ fn add(engine: &Engine, mut profile: Profile, adapt: &dyn Fn(Profile) -> (Profil
     }
     profile.id = uuid::Uuid::new_v4().to_string();
     profile.version = PROFILE_VERSION;
+    let profile = engine.lock().for_window(profile);
     let (profile, moved) = adapt(profile);
     engine.lock().store.save_profile(profile.clone()).map_err(|e| e.to_string())?;
     engine.changed();
@@ -205,7 +206,9 @@ pub fn runs(profile: &Profile) -> Vec<String> {
 
 /// Import package bytes: pictures into the images folder, the profile as a new one.
 pub fn import_package(engine: &Engine, bytes: &[u8], adapt: &dyn Fn(Profile) -> (Profile, Vec<Moved>)) -> Result<Imported, String> {
-    let profile = unpack(bytes, &mut |data, ext| super::images::import_bytes(data, ext).map_err(|e| log::warn!("package picture: {e}")).ok())?;
+    let mut profile = unpack(bytes, &mut |data, ext| super::images::import_bytes(data, ext).map_err(|e| log::warn!("package picture: {e}")).ok())?;
+    // one made by hand may name a file or a lamp for this computer to reach
+    strip_secrets(&mut profile);
     add(engine, profile, adapt)
 }
 
@@ -230,6 +233,21 @@ pub fn strip_secrets(profile: &mut Profile) {
             {
                 let names: Vec<String> = h.lines().filter_map(|l| l.split_once(':').map(|(n, _)| format!("{}: ", n.trim()))).collect();
                 o.insert("headers".into(), names.join("\n").into());
+            }
+            // where a lamp stands on the sender's network, their files, and what they named their things are theirs alone
+            let own: &[&str] = match action {
+                super::lamps::ACTION => &["lamp", "lamp2", "lamp3"],
+                super::counter::ACTION => &["file"],
+                super::savedclip::ACTION => &["folder"],
+                super::camera::ACTION => &["camera"],
+                super::live::ACTION => &["device"],
+                _ => &[],
+            };
+            own.iter().for_each(|k| drop(o.remove(*k)));
+            // the title of the page a key keeps and the browser it was open in are of this computer (`place.rs`)
+            if action == "core.launch" {
+                o.remove("title");
+                o.remove("browser");
             }
             for key in ["url", "target"] {
                 if let Some(u) = o.get(key).and_then(serde_json::Value::as_str).filter(|u| u.contains("://")) {
@@ -360,15 +378,21 @@ mod tests {
         let mut p = Profile::new("x");
         let b = |action: &str, params: serde_json::Value| serde_json::from_value::<Binding>(serde_json::json!({"action": action, "params": params})).unwrap();
         p.controls.insert("keys.0".into(), b("core.run", serde_json::json!({"command": "evil.ps1"})));
-        p.controls.insert("keys.1".into(), b("core.launch", serde_json::json!({"target": "https://example.com"})));
+        p.controls.insert("keys.1".into(), b("core.launch", serde_json::json!({"target": "https://example.com", "back": "go", "title": "Anna's bills", "browser": "C:\\Users\\Anna\\firefox.exe"})));
         p.controls.insert("keys.2".into(), b("core.http", serde_json::json!({"method": "POST", "url": "https://h.example/x?api_key=SECRET&q=1", "headers": "Authorization: Bearer SECRET\nX-A: 1"})));
         p.controls.insert("keys.3".into(), b("core.multi", serde_json::json!({"steps": [{"action": "core.run", "params": {"command": "rm"}}]})));
         let runs = runs(&p);
         assert!(runs.iter().any(|r| r.contains("evil.ps1")) && runs.iter().any(|r| r == "rm") && runs.iter().any(|r| r.starts_with("POST")));
         assert!(!runs.iter().any(|r| r.contains("example.com") && !r.starts_with("POST")), "a web page is not a command");
+        p.controls.insert("knobs.0".into(), b("core.lamp", serde_json::json!({"lamp": "elgato:192.168.7.7", "lamp3": "govee:192.168.7.8", "step": 7})));
+        p.controls.insert("keys.4".into(), b("core.counter", serde_json::json!({"name": "Falls", "file": "C:\\Users\\Anna\\falls.txt"})));
+        p.controls.insert("keys.5".into(), b("core.multi", serde_json::json!({"steps": [{"action": "core.clip", "params": {"with": "other", "folder": "\\\\Anna-NAS\\clips"}}]})));
+        p.controls.insert("keys.6".into(), b("core.live", serde_json::json!({"source": "battery", "device": "Anna's AirPods"})));
         strip_secrets(&mut p);
         let json = serde_json::to_string(&p).unwrap();
         assert!(!json.contains("SECRET") && json.contains("q=1") && json.contains("Authorization: "), "{json}");
+        assert!(!json.contains("Anna") && json.contains("\"back\":\"go\""), "a kept page goes without its title: {json}");
+        assert!(!json.contains("192.168") && json.contains("\"step\":7") && json.contains("Falls") && json.contains("battery"), "no address of the home, the rest stays: {json}");
     }
 
     fn look(image: Option<&str>) -> Look {

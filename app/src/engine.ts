@@ -1,6 +1,6 @@
 import { follow } from "./follow";
 import type { LanguagePack } from "./i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ModuleKind } from "./deck";
@@ -67,6 +67,8 @@ export interface Look {
   iconFlip?: boolean;
   labelDx?: number;
   labelDy?: number;
+  /** On a key's hold or double press: what it does with the key's picture (see `showsOn`). */
+  shows?: Shows;
   /** Looks by conditions, in order: while one holds, its look's fields win (`rules.rs`). */
   rules?: LookRule[];
 }
@@ -202,7 +204,7 @@ export interface DeckEffects {
 }
 
 /** The scenes that have one of their own for the dial (`dialscene.rs` SCENES; a test keeps the two the same). */
-export const DIAL_SCENES: FxKind[] = ["clockwork", "auroraspruce", "circuit", "firststar", "frostpane", "fuji", "gingerbread", "hearth", "koi", "lavalamp", "matrix", "midnightriver", "nebula", "reef", "spectrum", "summernight", "synthwave", "tokyorain"];
+export const DIAL_SCENES: FxKind[] = ["clockwork", "auroraspruce", "circuit", "firststar", "frostpane", "fuji", "gingerbread", "hearth", "koi", "lavalamp", "matrix", "midnightriver", "nebula", "reef", "spectrum", "summernight", "synthwave", "teardown", "tokyorain"];
 
 /** One layer of the living deck (`profile.rs` `Layer`). Options absent = the layer's own default. */
 export interface FxLayer {
@@ -317,6 +319,7 @@ type BaseKind =
   | "hearth"
   | "lavalamp"
   | "summernight"
+  | "teardown"
   | "clockwork"
   | "midnightriver"
   | "gingerbread"
@@ -344,7 +347,7 @@ export interface FrameCost {
 /** A preset this computer's card can run: none of its layers is in `leftOut` (`api.livingLeftOut`). */
 export const canRun = (th: { layers: { kind: string }[] }, leftOut: readonly string[]) => !th.layers.some((l) => leftOut.includes(l.kind));
 /** Layers drawn on the graphics card (`canvas::GPU_KINDS`). */
-export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "reef", "hearth", "lavalamp", "summernight", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
+export const GPU_KINDS: FxKind[] = ["water", "light", "scene", "finish", "fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "reef", "hearth", "lavalamp", "summernight", "teardown", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
 /**
  * The layer kinds by what they do, as the panel offers them; "blocks" are built on the keys being
  * windows onto one screen (owner, 2026-10-26).
@@ -354,7 +357,7 @@ export const FX_GROUPS: { group: "canvas" | "reaction" | "page" | "inhabitant" |
   { group: "reaction", kinds: ["ripple", "water", "burst", "springs", "heart", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "batburst", "ghostrise"] },
   { group: "page", kinds: ["flip"] },
   { group: "inhabitant", kinds: ["bats", "hop", "eyes", "ghost", "spider", "storks"] },
-  { group: "scene", kinds: ["scene", "aurora", "aquarium", "cover", "lava", "caustics", "haunt", "goldlight", "woodland", "fuji", "ukiyo", "lanterns", "koi", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "reef", "hearth", "lavalamp", "summernight", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"] },
+  { group: "scene", kinds: ["scene", "aurora", "aquarium", "cover", "lava", "caustics", "haunt", "goldlight", "woodland", "fuji", "ukiyo", "lanterns", "koi", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "reef", "hearth", "lavalamp", "summernight", "teardown", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"] },
   { group: "blocks", kinds: ["glass", "frames", "liquid", "frost", "pumpkins", "webs", "carved", "stone", "slime", "mushrooms"] },
   { group: "light", kinds: ["light", "holo", "relief", "gold", "chrome", "crystal", "candle", "spectral"] },
   { group: "finish", kinds: ["finish"] },
@@ -449,6 +452,7 @@ export const FX_OPTIONS: Record<FxKind, ("strength" | "speed" | "density" | "win
   hearth: [],
   lavalamp: [],
   summernight: [],
+  teardown: [],
   clockwork: [],
   midnightriver: [],
   gingerbread: [],
@@ -538,6 +542,7 @@ export const FX_TINT: Record<FxKind, string> = withUpright({
   hearth: "#ff8a1e",
   lavalamp: "#ff5a2a",
   summernight: "#d8e860",
+  teardown: "#f2b25c",
   clockwork: "#e6b45a",
   midnightriver: "#ffcf6b",
   gingerbread: "#ffb26b",
@@ -658,6 +663,11 @@ export const THEMES: { id: string; layers: FxLayer[] }[] = [
     id: "calm-summer-night",
     layers: [{ kind: "summernight" }],
   },
+  // Teardown (owner, 2026-12-24): the deck with its lid off, twelve large parts drawn by code alone
+  {
+    id: "teardown",
+    layers: [{ kind: "teardown" }],
+  },
   // Midnight over the River, New Year's Eve: a first version and a fresh maker's second pass; a written show of 48 s, the town turns its windows out for the great willow (session 51, 2026-12-15)
   {
     id: "newyear-midnight",
@@ -765,7 +775,7 @@ export const themeTitle = (id: string): string => {
   return REDRAWN_THEMES.includes(base) ? name : t("effects.upright", { name });
 };
 /** The kinds named by `effects.kind.<kind>` (the ones added in session 33). */
-const NAMED_KINDS: FxKind[] = ["fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "reef", "hearth", "lavalamp", "summernight", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
+const NAMED_KINDS: FxKind[] = ["fire", "aurora", "aquarium", "cover", "lava", "glass", "frames", "liquid", "frost", "springs", "heart", "flip", "hop", "holo", "relief", "gold", "chrome", "crystal", "mist", "neonrain", "caustics", "pumpkins", "eyes", "ghost", "spider", "webs", "batburst", "ghostrise", "domino", "chain", "firework", "shockwave", "magnet", "bloom", "haunt", "candle", "carved", "stone", "slime", "spectral", "leaves", "storks", "goldlight", "sakura", "lanterns", "ukiyo", "koi", "mushrooms", "woodland", "fuji", "matrix", "code", "synthwave", "ink", "nebula", "spectrum", "circuit", "orbit", "vinyl", "impasto", "hollowhill", "lanternhollow", "tokyorain", "reef", "hearth", "lavalamp", "summernight", "teardown", "clockwork", "midnightriver", "gingerbread", "christmastree", "frostpane", "auroraspruce", "firststar"];
 export const fxGroup = (kind: FxKind) => FX_GROUPS.find((g) => g.kinds.includes(baseKind(kind)))?.group ?? "canvas";
 
 /** A layer kind's name as the window shows it. */
@@ -879,6 +889,26 @@ export interface ProfileSummary {
   switchIn?: boolean;
   /** The colours of its first page's 15 keys, null where a key is empty. */
   keys?: (string | null)[];
+  /** The hub it is for, one after the first (`EngineState.hubs`). */
+  hub?: string;
+}
+
+/** One of several hubs: what `EngineState` says of the first one, for each. */
+export interface HubState {
+  id: string;
+  /** The user's name for it; null = "Hub 2", by its place in the list. */
+  name: string | null;
+  active: string | null;
+  fallback: string | null;
+  home: string | null;
+  autoApp: string | null;
+  page: string | null;
+  /** It shows the first hub's profile. */
+  same: boolean;
+  /** The parts of its look that are its own: `lights`, `motion`, `saver`, `text`. */
+  own: string[];
+  /** Pictures a second its scene is held to while all of them are too much for this computer; 0: it stands. */
+  slowed?: number;
 }
 
 /** What the deck assistant's scan found and the text its first message sends. */
@@ -1071,6 +1101,28 @@ export interface EngineState {
   onboarded: boolean;
   /** The deck is in game mode. */
   playing: boolean;
+  /** Every hub, the first one first; missing while there is one. What stands above is the first one's. */
+  hubs?: HubState[];
+}
+
+/** The state as hub `id` has it: its profile, its page, the profiles that are for it, and what is tried on it. With one hub the
+ * very same object. */
+export function stateOfHub(state: EngineState | null, id: string | undefined): EngineState | null {
+  const at = state?.hubs?.findIndex((h) => h.id === id) ?? -1;
+  if (!state?.hubs || at < 0) return state;
+  const { active, fallback, home, autoApp, page, same } = state.hubs[at];
+  const first = at === 0 || same;
+  const profiles = state.profiles.filter((p) => (first ? !p.hub : p.hub === id));
+  const here = profiles.some((p) => p.id === state.trying);
+  const tried = here ? {} : { trying: null, change: null, comparing: null };
+  return { ...state, active, fallback, home, autoApp, page, profiles, ...tried };
+}
+
+/** The hub the window shows, for what the window reads and changes there (`App` says it before anything below is drawn). */
+let shownHub: string | undefined;
+export function showHub(id: string | undefined) {
+  if (id !== shownHub) lastScreens = null;
+  shownHub = id;
 }
 
 export interface GameSummary {
@@ -1093,12 +1145,16 @@ export interface Motion {
   song: boolean;
   songSeconds: number;
   songColours: boolean;
+  /** What plays in a browser or any other program counts, too. */
+  songAny: boolean;
   /** A key held down lends the dial its one thing (`grip.rs`). */
   hold: boolean;
   /** A knob without a job takes the volume of a program that plays (`catch.rs`). */
   catch: boolean;
   /** The key that is mostly pressed next lights up (`next.rs`). */
   next: boolean;
+  /** An empty key held down keeps the place one is at (`keep.rs`). */
+  keep: boolean;
   /** What takes the dial while it matters (`moments.rs`). */
   moments: Record<"on" | "call" | "shot" | "claude" | "download" | "timer" | "song", boolean>;
 }
@@ -1237,6 +1293,7 @@ export const PRESET_LIGHTS: Record<string, string[]> = {
   "matrix-rain": ["#26ff81"],
   "neon-synthwave": ["#ff26d4", "#c926ff"],
   "neon-circuit": ["#26beff", "#ff26a5"],
+  teardown: ["#ff8826"],
   clockwork: ["#2664ff", "#ffa526"],
   "space-nebula": ["#ff8126", "#26c9ff"],
   "music-spectrum": ["#265cff", "#ff5c26"],
@@ -1472,6 +1529,8 @@ export interface ActionDef {
   inputs: InputKind[];
   params: ParamDef[];
   icon: string;
+  /** One of its choices already made, under a name of its own (`words.ts`). */
+  ready?: boolean;
 }
 
 /** Ready-made profiles put on the deck for a try (draft ids): the trying bar offers Add for them,
@@ -1520,9 +1579,47 @@ export const CONTROL_INPUTS: Record<ModuleKind, InputKind[]> = {
   rollers: ["turn"],
 };
 
-export const actionFits = (action: ActionDef, kind: ModuleKind) => action.inputs.some((i) => CONTROL_INPUTS[kind].includes(i));
+/** A key can do one step of what a knob turns (`turnOnPress`, exec.rs): a volume, a brightness, a scroll. */
+export const stepsOnPress = (action: ActionDef) => action.inputs.includes("turn") && action.params.some((p) => p.key === "step" || p.key === "amount") && !action.params.some((p) => p.key === "press");
+
+export const actionFits = (action: ActionDef, kind: ModuleKind) => action.inputs.some((i) => CONTROL_INPUTS[kind].includes(i)) || (kind === "keys" && stepsOnPress(action));
+
+/** On a key an action that is only turned does a step up at a press: without it the key would do nothing. Elsewhere a press is a press again. */
+export function onKey(action: ActionDef, b: Binding, kind: ModuleKind): Binding {
+  if (!stepsOnPress(action)) return b;
+  if (kind !== "keys") return b.params.turnOnPress ? stepKey(action, b, 0) : b;
+  return !action.inputs.includes("press") && !b.params.turnOnPress ? stepKey(action, b, 1) : b;
+}
+
+/** The binding as a key that steps `way` (1, -1), or that does the action's own press (0): its label says the step. */
+export function stepKey(action: ActionDef, b: Binding, way: number, params: Record<string, unknown> = {}): Binding {
+  const next: Record<string, unknown> = { ...b.params, ...params, turnOnPress: way };
+  if (!way) delete next.turnOnPress;
+  const p = action.params.find((x) => x.key === "step" || x.key === "amount");
+  const unit = p?.key === "step" ? (/\(([^)]+)\)$/.exec(p.label)?.[1] ?? "") : "";
+  const size = Number(next[p?.key ?? ""] ?? p?.default ?? 1);
+  const name = (b.look.label ?? "").replace(/\s*[+−][\d.]+( ?(%|dB))?$/, "");
+  const icon = ["volume-1", "volume-2"].includes(b.look.icon ?? "") ? (way < 0 ? "volume-1" : "volume-2") : b.look.icon;
+  return { ...b, params: next, look: { ...b.look, icon, label: way ? `${name} ${way < 0 ? "−" : "+"}${size}${unit ? ` ${unit}` : ""}`.trim() : name } };
+}
 
 export type Gesture = "tap" | "hold" | "double";
+
+/** What a hold or a double press does with the key's picture: on the key while held (a double press switches it), until the same gesture again, or nothing. */
+export type Shows = "held" | "stays" | "no";
+/** Actions that are something to look at. Mirrors `can_show` in the engine (`stacked.rs`). */
+const LOOKED_AT = ["core.clock", "core.monitor", "core.nowPlaying", "core.live", "core.state"];
+export const canShow = (action: string) => LOOKED_AT.includes(action);
+/** What this binding of a hold or a double press does with the picture. Mirrors `shows` in the engine. */
+export function showsOn(gesture: Gesture, b: Binding): Shows {
+  if (gesture === "tap" || !canShow(b.action)) return "no";
+  const lookedAt: Shows = gesture === "hold" ? "held" : "stays";
+  if (b.look.shows === "no" || b.look.shows === "stays") return b.look.shows;
+  if (b.look.shows) return lookedAt;
+  return b.action === "core.clock" && ["", "none"].includes(String(b.params.press ?? "")) ? lookedAt : "no";
+}
+/** What a hold or a double press just given this action starts with: it shows, but a song's key is there to skip. */
+export const startShows = (gesture: Gesture, action: string): Shows | undefined => (gesture === "tap" || !canShow(action) ? undefined : action === "core.nowPlaying" ? "no" : gesture === "hold" ? "held" : "stays");
 
 /**
  * Control id used in profiles: `keys.4`, `dial`, `knobs.1`. Keys on an extra page get the page
@@ -1573,10 +1670,10 @@ export interface DialFace {
 export const POPULAR_ACTIONS = ["core.hotkey", "core.launch", "core.media", "core.volume", "core.mic", "core.profile", "core.page", "core.text", "core.multi", "core.clock", "core.nowPlaying", "core.game"];
 
 /** Params most people never change: folded under "More options" (`key`, or `action:key` for one action). */
-export const ADVANCED_PARAMS = new Set(["step", "amount", "hold", "popup", "core.hotkey:mode", "core.run:folder", "core.run:window"]);
+export const ADVANCED_PARAMS = new Set(["step", "amount", "hold", "popup", "core.hotkey:mode", "core.run:folder", "core.run:window", "core.launch:back"]);
 
 /** Params only a turning control uses (hidden on keys). */
-export const TURN_PARAMS = new Set(["clockwise", "counterClockwise"]);
+export const TURN_PARAMS = new Set(["clockwise", "counterClockwise", "held"]);
 
 /** Shortcuts picked by name: label key, Windows keys, macOS keys (null = none there), icon. */
 export const COMMON_SHORTCUTS: [string, string, string | null, string][] = [
@@ -1610,7 +1707,7 @@ export function newBinding(action: ActionDef): Binding {
   if (action.id.includes("/")) return { action: action.id, params, look: { icon: action.icon } };
   // the icon in its group's colour, as on the ready-made profiles: a grey key had to be read to be found
   const colour = groupColours[action.id];
-  return { action: action.id, params, look: { label: startLabel(actionName(action)), icon: action.icon, ...(colour ? { bg: "#1b1a20", fg: "#e6e4ee", iconColor: colour } : {}) } };
+  return { action: action.id, params, look: { label: startLabel(action.ready ? action.name : actionName(action)), icon: action.icon, ...(colour ? { bg: "#1b1a20", fg: "#e6e4ee", iconColor: colour } : {}) } };
 }
 
 /** Each action's icon colour by its group (`house.rs`), from the catalog. */
@@ -1654,9 +1751,18 @@ export interface InsightsView {
   /** Who said yes to the shorter list is asked whether it may. */
   askWider: boolean;
 }
+/** Twitch: the user's own app ID ("" = none), whether this build has one of HubDeck's, signed in. */
+export interface TwitchStatus {
+  clientId: string;
+  builtIn: boolean;
+  connected: boolean;
+}
 export interface CrashReport {
   at: string;
   restarted: boolean;
+  /** Its exit code in hex (Windows) and how long it had run; not in a report of 1.0.1 and older. */
+  exit?: string | null;
+  ranSeconds?: number;
   panic: string | null;
   log: string[];
 }
@@ -1722,6 +1828,10 @@ export const api = {
   insightsWider: (yes: boolean) => invoke<InsightsView>("insights_wider", { yes }),
   /** A place of the window was opened (counted only after a yes to it). */
   insightsPlace: (place: string) => invoke<void>("insights_place", { place }),
+  /** Something came up in the window or was pressed there (`insights.rs` STEPS); the engine drops it without a yes to it. */
+  insightsStep: (step: string) => void invoke<void>("insights_step", { step }).catch(() => {}),
+  /** How far the first start's guide is, kept on this computer. */
+  insightsFirstStart: (at: string) => void invoke<void>("insights_first_start", { at }).catch(() => {}),
   insightsSet: (on: boolean) => invoke<InsightsView>("insights_set", { on }),
   insightsCrash: (text: string) => invoke<void>("insights_crash", { text }),
   timerStop: (profile: string, control: string) => invoke("timer_stop", { profile, control }),
@@ -1766,20 +1876,20 @@ export const api = {
   importProfile: (path: string) => invoke<Imported>("profile_import", { path }),
   /** "Adapt to my modules": what was copied where (empty: nothing had to move). */
   adaptProfile: (id: string) => invoke<Moved[]>("profile_adapt", { id }),
-  setPage: (page: string | null) => invoke("page_set", { page }),
+  setPage: (page: string | null) => invoke("page_set", { page, hub: shownHub }),
   importImage: (path: string) => invoke<string>("image_import", { path }),
   imageThumb: (name: string) => invoke<string | null>("image_thumb", { name }),
   petPreview: (params: Record<string, unknown>) => invoke<string[]>("pet_preview", { params }),
   appIcon: (path: string) => invoke<string>("app_icon", { path }),
   pin: (pinned: boolean) => invoke("profile_pin", { pinned }),
-  lights: () => invoke<LightSettings>("lights_get"),
+  lights: () => invoke<LightSettings>("lights_get", { hub: shownHub }),
   installed: (refresh: boolean) => invoke<{ apps: InstalledItem[]; games: InstalledItem[] }>("installed_list", { refresh }),
   installedPicture: (item: InstalledItem) => invoke<string>("installed_picture", { item }),
   /** A new profile for one app: its preset or a starter for its kind, adapted to `kinds`. */
   profileForApp: (exe: string, name: string, target: string, picture: string | null, kinds?: string[]) =>
     invoke<Profile>("profile_for_app", { exe, name, target, picture, kinds: kinds && kinds.length ? kinds : null }),
   checkProfile: (id: string) => invoke<{ control: string; message: string }[]>("profile_check", { id }),
-  setLights: (lights: LightSettings) => invoke("lights_set", { lights }).then(() => lightsChanged(lights)),
+  setLights: (lights: LightSettings) => invoke("lights_set", { lights, hub: shownHub }).then(() => lightsChanged(lights)),
   apps: () => invoke<AppInfo[]>("apps_list"),
   presets: () => invoke<PresetSummary[]>("presets_list"),
   /** `kinds`: the module kinds the user has (attached and owned); the preset is adapted to them. */
@@ -1903,12 +2013,12 @@ export const api = {
   backupNow: () => invoke<string>("backup_now"),
   profilesDir: () => invoke<[string, boolean]>("profiles_dir_get"),
   setProfilesDir: (dir: string | null) => invoke("profiles_dir_set", { dir }),
-  motion: () => invoke<Motion>("motion_get"),
-  setMotion: (motion: Motion) => invoke("motion_set", { motion }),
-  screens: () => invoke<Screens>("screens_get"),
+  motion: () => invoke<Motion>("motion_get", { hub: shownHub }),
+  setMotion: (motion: Motion) => invoke("motion_set", { motion, hub: shownHub }),
+  screens: () => invoke<Screens>("screens_get", { hub: shownHub }),
   /** The official MasterHUB app runs now: two apps cannot drive the deck at once. */
   officialRunning: () => invoke<boolean>("official_running"),
-  setScreens: (screens: Screens) => invoke("screens_set", { screens }).then(() => screensChanged(screens)),
+  setScreens: (screens: Screens) => invoke("screens_set", { screens, hub: shownHub }).then(() => screensChanged(screens)),
   /** macOS: no icon in the Dock. */
   dockHidden: () => invoke<boolean>("dock_hidden"),
   dockHide: (hide: boolean) => invoke("dock_hide", { hide }),
@@ -1924,8 +2034,9 @@ export const api = {
   spotifyDisconnect: () => invoke("spotify_disconnect"),
   setHomeAssistant: (url: string, token: string | null) => invoke("homeassistant_set", { url, token }),
   setStreamlabs: (url: string, token: string | null) => invoke("streamlabs_set", { url, token }),
-  twitchStatus: () => invoke<[boolean, boolean]>("twitch_status"),
-  twitchConnect: () => invoke("twitch_connect"),
+  twitchStatus: () => invoke<TwitchStatus>("twitch_status"),
+  /** Signs in with this ID ("": the one of this build) and says who it is; fails with a word of `TWITCH_TROUBLE` or a sentence. */
+  twitchConnect: (clientId: string) => invoke<string>("twitch_connect", { clientId }),
   twitchDisconnect: () => invoke("twitch_disconnect"),
   setIntegrations: (obsUrl: string, obsPassword: string | null) => invoke("integrations_set", { obsUrl, obsPassword }),
   /** A new page, empty or with the keys of another one (`from.page` null = that profile's main page). */
@@ -1936,22 +2047,39 @@ export const api = {
   reorderPages: (profile: string, page: string, to: number) => invoke("page_reorder", { profile, page, to }),
   addWayToPage: (profile: string, page: string) => invoke("page_add_way", { profile, page }),
   pauseDeck: (paused: boolean) => invoke("deck_pause", { paused }),
-  setBaseTurn: (turn: number | null) => invoke("base_turn_set", { turn }),
+  /** `hub`: one of several, by its id. */
+  setBaseTurn: (turn: number | null, hub?: string) => invoke("base_turn_set", { turn, hub }),
+  /** The hub the window shows: the live picture of the keys is its. */
+  hubShown: (hub: string) => void invoke("hub_shown", { hub }).catch(() => {}),
+  renameHub: (hub: string, name: string) => invoke("hub_rename", { hub, name }),
+  /** The first hub's profile on this one, or its own. */
+  hubSame: (hub: string, same: boolean) => invoke("hub_same", { hub, same }),
+  /** Lets go of a hub that is not attached; its profiles stay. */
+  forgetHub: (hub: string) => invoke("hub_forget", { hub }),
+  /** A part of this hub's look its own, or as on the first hub again. */
+  hubStyle: (hub: string, part: string, own: boolean) => invoke("hub_style", { hub, part, own }),
+  /** A copy of the whole profile for another hub, on it at once. */
+  copyProfile: (id: string, hub: string) => invoke<Profile>("profile_copy", { id, hub }),
   restartModule: (kind: string) => invoke("module_restart", { kind }),
 };
 
 export interface EngineView {
+  /** As the hub the window shows has it. */
   state: EngineState | null;
+  /** Of all hubs, and which of them the window shows (missing with one). */
+  whole: EngineState | null;
+  hub?: string;
   profile: Profile | null;
   catalog: Catalog | null;
   icons: IconDef[];
-  error: { control: string; message: string } | null;
+  error: { control: string; message: string; hub?: string } | null;
   reloadProfile: () => void;
 }
 
-/** Engine state, the active profile, the catalog and the latest action error. */
-export function useEngine(): EngineView {
-  const [state, setState] = useState<EngineState | null>(null);
+/** Engine state, the active profile, the catalog and the latest action error: those of the hub `hub`, of several. */
+export function useEngine(hub?: string): EngineView {
+  const [whole, setState] = useState<EngineState | null>(null);
+  const state = useMemo(() => stateOfHub(whole, hub), [whole, hub]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [icons, setIcons] = useState<IconDef[]>([]);
@@ -1965,7 +2093,7 @@ export function useEngine(): EngineView {
     const unlisten = [
       // a plugin was installed: its actions join the library
       listen("engine://catalog", () => api.catalog().then(setCatalog)),
-      listen<{ control: string; message: string }>("engine://error", (e) => {
+      listen<{ control: string; message: string; hub?: string }>("engine://error", (e) => {
         setError(e.payload);
         window.clearTimeout(errorTimer.current);
         errorTimer.current = window.setTimeout(() => setError(null), 6000);
@@ -1985,7 +2113,11 @@ export function useEngine(): EngineView {
     else setProfile(null);
   }, [state]);
 
-  return { state, profile, catalog, icons, error, reloadProfile };
+  // the profiles seen on each hub: another hub picked shows its own at once, not the one before until it is read
+  const seen = useRef(new Map<string, Profile>());
+  if (profile) seen.current.set(profile.id, profile);
+  const shown = state?.hubs && profile?.id !== state.active ? (seen.current.get(state.active ?? "") ?? null) : profile;
+  return { state, whole, hub, profile: shown, catalog, icons, error: error?.hub && error.hub !== hub ? null : error, reloadProfile };
 }
 
 /** A monitor as `names_list` gives it: its number (from 1) and its own name, empty when it gives none. */

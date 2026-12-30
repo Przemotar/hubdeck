@@ -1,4 +1,4 @@
-//! The guard: a small second process (`hubdeck --guard <data dir> <log dir>`) that waits for
+//! The guard: a small second process (`hubdeck --guard <data dir> <log dir> <pid>`) that waits for
 //! HubDeck to end. A clean exit says "bye" first; any other end (a crash, Task Manager) leaves
 //! keys and dial in software mode showing the last picture forever, because the firmware has no
 //! watchdog (2026-10-15: frozen from 00:27 to the morning). Then the guard hands the deck back
@@ -29,7 +29,7 @@ static PIPE: Mutex<Option<ChildStdin>> = Mutex::new(None);
 pub fn spawn(data_dir: &Path, log_dir: &Path) {
     let Ok(exe) = std::env::current_exe() else { return };
     let mut cmd = Command::new(exe);
-    cmd.arg(ARG).arg(data_dir).arg(log_dir).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.arg(ARG).arg(data_dir).arg(log_dir).arg(std::process::id().to_string()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -53,21 +53,26 @@ pub fn leaving() {
     }
 }
 
-/// `hubdeck --guard <data dir> <log dir>`: runs until HubDeck ends.
+/// `hubdeck --guard <data dir> <log dir> <pid>`: runs until HubDeck ends.
 pub fn run(args: &[String]) {
     let (Some(data_dir), Some(log_dir)) = (args.first().map(PathBuf::from), args.get(1).map(PathBuf::from)) else { return };
     let log = |msg: &str| line(&log_dir, msg);
+    let started = Instant::now();
+    let watched = args.get(2).and_then(|p| p.parse().ok()).and_then(Watched::open);
     let mut got = Vec::new();
     let _ = std::io::stdin().lock().read_to_end(&mut got);
     if got.starts_with(BYE) {
         return;
     }
-    log("HubDeck ended without quitting: handing the deck back");
-    let ended = chrono::Local::now();
+    let (ended, ran) = (chrono::Local::now(), started.elapsed().as_secs());
+    log(&format!("HubDeck ended without quitting after {ran} s: handing the deck back"));
     let tail = log_tail(&log_dir);
     hand_back(&log);
+    // after the deck: the pipe closes a little before the process is gone, and a busy computer takes its time
+    let exit = watched.and_then(|w| w.exit_code()).map(|c| format!("{c:08x}"));
+    log(&format!("HubDeck's exit code: {}", exit.as_deref().unwrap_or("not known")));
     crate::deck::mark_released_in(&data_dir);
-    let report = |restarted: bool| write_report(&data_dir, ended, &tail, restarted);
+    let report = |restarted: bool| write_report(&data_dir, ended, &End { exit: exit.clone(), ran }, &tail, restarted);
     if cfg!(debug_assertions) {
         log("dev build: not starting HubDeck again");
         report(false);
@@ -126,13 +131,67 @@ fn log_tail(log_dir: &Path) -> Vec<String> {
     lines[lines.len().saturating_sub(REPORT_LINES)..].iter().map(|l| l.to_string()).collect()
 }
 
+/// How HubDeck ended: its exit code (Windows only; 8 hex digits) and how long it had run.
+struct End {
+    exit: Option<String>,
+    ran: u64,
+}
+
+/// HubDeck's process, held open from the guard's start: Windows keeps the exit code as long as a handle is open. A crash
+/// is `c0000005` and its like, a program ended from outside is what the other one chose (Task Manager: 1).
+#[cfg(windows)]
+struct Watched(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Watched {
+    fn open(pid: u32) -> Option<Self> {
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE};
+        // SAFETY: a plain call; the handle is closed in Drop.
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, pid) }.ok().map(Self)
+    }
+
+    /// None: still there after five seconds.
+    fn exit_code(&self) -> Option<u32> {
+        use windows::Win32::Foundation::WAIT_OBJECT_0;
+        use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+        let mut code = 0;
+        // SAFETY: the handle is open and may be waited on; a valid out-pointer.
+        unsafe { (WaitForSingleObject(self.0, 5000) == WAIT_OBJECT_0 && GetExitCodeProcess(self.0, &mut code).is_ok()).then_some(code) }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Watched {
+    fn drop(&mut self) {
+        // SAFETY: opened in `open`, closed once.
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// macOS and Linux tell a process's exit only to its parent, and the guard is HubDeck's child.
+#[cfg(not(windows))]
+struct Watched;
+
+#[cfg(not(windows))]
+impl Watched {
+    fn open(_pid: u32) -> Option<Self> {
+        None
+    }
+
+    fn exit_code(&self) -> Option<u32> {
+        None
+    }
+}
+
 /// The report the window shows at the next start: when, whether HubDeck came back, the panic (if
 /// the log has one) and the last log lines to copy (nothing is sent anywhere).
-fn write_report(data_dir: &Path, ended: chrono::DateTime<chrono::Local>, tail: &[String], restarted: bool) {
+fn write_report(data_dir: &Path, ended: chrono::DateTime<chrono::Local>, end: &End, tail: &[String], restarted: bool) {
     let panic = tail.iter().rev().find(|l| l.contains("panic in thread")).cloned();
     let report = serde_json::json!({
         "at": ended.format("%Y-%m-%d %H:%M:%S").to_string(),
         "restarted": restarted,
+        "exit": end.exit,
+        "ranSeconds": end.ran,
         "panic": panic,
         "log": tail,
     });
@@ -177,5 +236,23 @@ fn line(log_dir: &Path, msg: &str) {
     let at = chrono::Local::now().format("[%Y-%m-%d][%H:%M:%S]");
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join("hubdeck.log")) {
         let _ = writeln!(f, "{at}[INFO][hubdeck_lib::guard] {msg}");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guard_reads_how_a_process_ended() {
+        let mut child = Command::new("cmd").args(["/c", "exit 5"]).stdout(Stdio::null()).spawn().unwrap();
+        let watched = Watched::open(child.id()).unwrap();
+        assert_eq!(watched.exit_code(), Some(5));
+        child.wait().unwrap();
+        let mut child = Command::new("cmd").args(["/c", "ping -n 30 127.0.0.1 >nul"]).stdout(Stdio::null()).spawn().unwrap();
+        let watched = Watched::open(child.id()).unwrap();
+        child.kill().unwrap();
+        assert_eq!(watched.exit_code(), Some(1), "ended from outside");
+        child.wait().unwrap();
     }
 }

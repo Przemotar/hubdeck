@@ -13,6 +13,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use mh_device::location::UsbPlace;
 use mh_protocol::ModuleKind;
 
 pub struct Automation {
@@ -183,22 +184,38 @@ pub fn show_off_screen(w: &tauri::WebviewWindow) {
     let _ = w.show();
 }
 
+/// A module that is not there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VirtualModule {
+    pub kind: ModuleKind,
+    pub usb: UsbPlace,
+    pub serial: String,
+    /// What a base's sensor says; None = it does not answer.
+    pub lies: Option<&'static str>,
+}
+
 /// `kind@port.path` entries, comma separated (`keys@6.2.3`); the port path gives the slot in the
-/// base, so the copied placements apply. Without the variable: the owner's Creator Kit set.
-pub fn virtual_modules() -> Vec<(ModuleKind, Vec<u8>)> {
+/// base, so the copied placements apply. For several hubs also `kind@controller/port.path`, `#serial`
+/// (else its place in the list) and a base's `!vertical` or `!none` for its sensor (else lying):
+/// `base@c2/6.1.4.4#B2!vertical`. Without the variable: the owner's Creator Kit set.
+pub fn virtual_modules() -> Vec<VirtualModule> {
     let spec = std::env::var("HUBDECK_VIRTUAL_MODULES").unwrap_or_else(|_| "base@6.1.4.4,keys@6.2.3,dial@6.1.3.4,knobs@6.1.4.3,rollers@6.3.3".into());
     parse_modules(&spec)
 }
 
-fn parse_modules(spec: &str) -> Vec<(ModuleKind, Vec<u8>)> {
-    spec.split(',')
-        .filter_map(|entry| {
-            let (kind, path) = entry.trim().split_once('@')?;
-            let kind = ModuleKind::from_name(kind)?;
-            let path = path.split('.').map(|p| p.parse().ok()).collect::<Option<Vec<u8>>>()?;
-            Some((kind, path))
-        })
-        .collect()
+pub fn parse_modules(spec: &str) -> Vec<VirtualModule> {
+    let one = |entry: &str| {
+        let (kind, rest) = entry.trim().split_once('@')?;
+        let (rest, lies) = rest.split_once('!').unwrap_or((rest, "horizontal"));
+        let (usb, serial) = rest.split_once('#').unwrap_or((rest, ""));
+        let lies = ["horizontal", "vertical"].into_iter().find(|l| *l == lies);
+        Some(VirtualModule { kind: ModuleKind::from_name(kind)?, usb: usb.parse().ok()?, serial: serial.into(), lies })
+    };
+    let mut all: Vec<VirtualModule> = spec.split(',').filter_map(one).collect();
+    for (i, m) in all.iter_mut().enumerate().filter(|(_, m)| m.serial.is_empty()) {
+        m.serial = format!("VIRTUAL{i}");
+    }
+    all
 }
 
 #[cfg(test)]
@@ -209,7 +226,15 @@ mod tests {
     fn modules_spec_is_read_and_bad_entries_are_skipped() {
         let m = parse_modules("keys@6.2.3, dial@6.1.3.4,wheel@1.2,knobs@x");
         assert_eq!(m.len(), 2);
-        assert_eq!(m[0].0.name(), "keys");
-        assert_eq!(m[1].1, vec![6, 1, 3, 4]);
+        assert_eq!((m[0].kind.name(), m[0].serial.as_str(), m[0].lies), ("keys", "VIRTUAL0", Some("horizontal")));
+        assert_eq!((m[1].usb.controller.as_str(), &m[1].usb.ports, m[1].serial.as_str()), ("", &vec![6, 1, 3, 4], "VIRTUAL1"));
+    }
+
+    #[test]
+    fn a_module_of_a_second_hub_says_its_controller_serial_and_sensor() {
+        let m = parse_modules("base@c2/6.1.4.4#B2!vertical,base@6.1.4.4!none,keys@c2/6.2.3#K2");
+        assert_eq!((m[0].usb.controller.as_str(), m[0].serial.as_str(), m[0].lies), ("c2", "B2", Some("vertical")));
+        assert_eq!((m[1].serial.as_str(), m[1].lies), ("VIRTUAL1", None));
+        assert_eq!((m[2].usb.to_string().as_str(), m[2].serial.as_str()), ("c2/6.2.3", "K2"));
     }
 }

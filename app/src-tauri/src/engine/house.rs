@@ -75,7 +75,7 @@ pub fn hue_for_action(action: &str, params: &serde_json::Value) -> Option<f32> {
     let target = super::actions::param_str(params, "target");
     // a service has one colour everywhere: here, in the window's list and among the services
     // OBS is not red: red says "look here" (muted, live; the owner's pick, 2026-12-22)
-    let service = [("obs.", 52.0), ("streamlabs.", 168.0), ("twitch.", 264.0), ("spotify.", 142.0), ("ha.", hue::LIVE), ("midi.", 38.0), ("vjoy.", 24.0), ("claude.", 18.0)];
+    let service = [("obs.", 52.0), ("streamlabs.", 168.0), ("twitch.", 264.0), ("spotify.", 142.0), ("ha.", hue::LIVE), ("core.lamp", 46.0), ("midi.", 38.0), ("vjoy.", 24.0), ("claude.", 18.0)];
     if let Some((_, h)) = service.iter().find(|(start, _)| action.starts_with(start)) {
         return Some(*h);
     }
@@ -84,16 +84,16 @@ pub fn hue_for_action(action: &str, params: &serde_json::Value) -> Option<f32> {
         return Some(h);
     }
     Some(match action {
-        "core.media" | "core.seek" | "core.nowPlaying" => hue::MEDIA,
+        "core.media" | "core.clip" | "core.seek" | "core.nowPlaying" => hue::MEDIA,
         "core.mic" => hue::MIC,
         "core.volume" if target == "mic" => hue::MIC,
         "core.volume" | "core.audioDevice" | "core.sound" => hue::SOUND,
         "core.page" | "core.nextPage" | "core.previousPage" | "core.profile" | "core.modes" | "core.dialGallery" => hue::NAV,
-        "core.launch" | "core.windows" | "core.arrange" | "core.desk" | "core.cutout" | "core.clipboard" => hue::APP,
+        "core.launch" | "core.windows" | "core.arrange" | "core.windowTo" | "core.desk" | "core.cutout" | "core.clipboard" => hue::APP,
         "core.game" | "core.games" => hue::GAME,
-        "core.clock" | "core.monitor" | "core.live" | "core.state" => hue::LIVE,
+        "core.clock" | "core.monitor" | "core.live" | "core.state" | "core.counter" => hue::LIVE,
         "core.hotkey" | "core.text" | "core.multi" | "core.toggle" | "core.run" | "core.http" | "core.scroll" | "core.crank" | "core.away" => hue::TOOL,
-        "core.lighting" | "core.deckBrightness" | "core.brightness" | "core.dayMode" | "core.saver" | "core.pet" | "core.monitorInput" | "core.monitorVolume" => hue::SHOW,
+        "core.lighting" | "core.deckBrightness" | "core.brightness" | "core.dayMode" | "core.saver" | "core.pet" | "core.monitorInput" | "core.monitorVolume" | "core.camera" => hue::SHOW,
         _ => return None,
     })
 }

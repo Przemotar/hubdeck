@@ -44,7 +44,7 @@ export function BaseTurnPicker({ live }: { live: LiveState }) {
       {TURNS.map((turn) => {
         const label = turn === null ? t("turn.auto") : `${turn}°`;
         return (
-          <button key={String(turn)} className={`tool small${turnOverride === turn ? " is-active" : ""}`} onClick={() => api.setBaseTurn(turn)} title={turn === null ? t("turn.follow", { sensed }) : t("turn.always", { turn: label })}>
+          <button key={String(turn)} className={`tool small${turnOverride === turn ? " is-active" : ""}`} onClick={() => api.setBaseTurn(turn, live.deck.shown)} title={turn === null ? t("turn.follow", { sensed }) : t("turn.always", { turn: label })}>
             {label}
           </button>
         );

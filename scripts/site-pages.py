@@ -34,7 +34,7 @@ PAGES = [
                 "What you get",
                 """<ul>
 <li><b>Profiles that follow your apps.</b> The deck changes when another program comes to the front, and back.</li>
-<li><b>Integrations that are built in:</b> OBS, Streamlabs, now playing with cover art, weather and Home Assistant.</li>
+<li><b>Integrations that are built in:</b> OBS, Streamlabs, Twitch, Elgato, Hue and Govee lamps, now playing with cover art, weather and Home Assistant.</li>
 <li><b>Plugins made for Stream Deck</b> run on the MasterHUB; about 300 install with one click (<a href="../stream-deck-plugins-masterhub/">how that works</a>).</li>
 <li><b>The volume of one app</b> on a knob or a fader, and a microphone mute for every app at once.</li>
 <li><b>Moving scenes behind your icons</b> that answer a press, if you like that.</li>
@@ -104,20 +104,21 @@ PAGES = [
     (
         "masterhub-linux",
         "MasterHUB on Linux: what works and how to set it up",
-        "The Cooler Master MasterHUB runs on Linux with HubDeck (experimental, built from source): all modules, volume, media keys, hotkeys. The udev rule and steps.",
+        "The Cooler Master MasterHUB runs on Linux with HubDeck (experimental): a .deb for Ubuntu and Debian, .rpm for Fedora. All modules, volume, media keys, hotkeys.",
         "The MasterHUB on Linux",
-        "Yes, the Cooler Master MasterHUB runs on Linux with HubDeck, a free, open-source app. Linux support is experimental: you build it from source and install one udev rule. It was checked on a real deck on Fedora 44 with KDE Wayland.",
+        "Yes, the Cooler Master MasterHUB runs on Linux with HubDeck, a free, open-source app. Linux support is experimental: there is a .deb for Ubuntu and Debian and an .rpm for Fedora. It was checked on a real deck on Fedora 44 with KDE Wayland.",
         [
             (
                 "Set it up",
                 f"""<ol>
-<li>Install the build tools and libraries: WebKitGTK 4.1, GTK 3, libsoup 3, libusb 1.0 and ALSA, with Rust, Node.js and pnpm. The list for your distribution is under <a href="{REPO}#build-from-source">Build from source</a>.</li>
-<li>Let your user open the deck:
-<pre>sudo install -m 644 packaging/linux/70-masterhub.rules /etc/udev/rules.d/
-sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre></li>
-<li>Build and start HubDeck, then run <code>hubdeck cli doctor</code>. It says what works on your machine.</li>
+<li>Download the <a href="{DOWNLOAD}/download/HubDeck-linux-x64.deb">.deb</a> (Ubuntu 22.04, Debian 12 and newer) or the <a href="{DOWNLOAD}/download/HubDeck-linux-x64.rpm">.rpm</a> (Fedora 43 and newer), for x86-64.</li>
+<li>Install it:
+<pre>sudo apt install ./HubDeck-linux-x64.deb
+sudo dnf install ./HubDeck-linux-x64.rpm</pre>
+The package brings the udev rule that lets your user open the deck.</li>
+<li>Start HubDeck from the menu. If something is missing, <code>hubdeck cli doctor</code> says what works on your machine.</li>
 </ol>
-<p>On NVIDIA under Wayland, if the window opens empty or black, start HubDeck with <code>WEBKIT_DISABLE_DMABUF_RENDERER=1</code>.</p>""",
+<p>On another distribution, <a href="{REPO}#build-from-source">build it from source</a> and <a href="{REPO}#install">install the udev rule yourself</a>.</p>""",
             ),
             (
                 "What works",
@@ -135,8 +136,8 @@ sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre></li>
             ),
         ],
         [
-            ("Does the Cooler Master MasterHUB work on Linux?", "Yes, with HubDeck, a free, open-source app. Linux support is experimental: build it from source and install its udev rule. All modules work."),
-            ("Which udev rule does the MasterHUB need?", "packaging/linux/70-masterhub.rules from the HubDeck repository, copied to /etc/udev/rules.d/. It lets your user open the deck's USB devices and the virtual keyboard."),
+            ("Does the Cooler Master MasterHUB work on Linux?", "Yes, with HubDeck, a free, open-source app. Linux support is experimental: there is a .deb for Ubuntu and Debian and an .rpm for Fedora. All modules work."),
+            ("Which udev rule does the MasterHUB need?", "packaging/linux/70-masterhub.rules from the HubDeck repository, copied to /etc/udev/rules.d/. The .deb and the .rpm bring it. It lets your user open the deck's USB devices and the virtual keyboard."),
         ],
     ),
     (
@@ -165,7 +166,7 @@ sudo udevadm control --reload &amp;&amp; sudo udevadm trigger</pre></li>
             ),
             (
                 "You may not need a plugin",
-                """<p>OBS, Streamlabs, now playing, weather, Home Assistant, web requests and the volume of a single app are built into HubDeck.</p>""",
+                """<p>OBS, Streamlabs, Twitch, Elgato, Hue and Govee lamps, now playing, weather, Home Assistant, web requests and the volume of a single app are built into HubDeck.</p>""",
             ),
         ],
         [

@@ -1605,6 +1605,7 @@ pub(super) fn default_tint(kind: &str) -> &'static str {
         "hearth" => "#ff8a1e",
         "lavalamp" => "#ff5a2a",
         "summernight" => "#d8e860",
+        "teardown" => "#f2b25c",
         "clockwork" => "#e6b45a",
         "midnightriver" => "#ffcf6b",
         "gingerbread" => "#ffb26b",
@@ -1700,6 +1701,7 @@ pub const KINDS: &[&str] = &[
     "hearth",
     "lavalamp",
     "summernight",
+    "teardown",
     "clockwork",
     "midnightriver",
     "gingerbread",
@@ -1794,6 +1796,7 @@ pub const GPU_KINDS: &[&str] = &[
     "hearth",
     "lavalamp",
     "summernight",
+    "teardown",
     "clockwork",
     "clockworkdial",
     "aurorasprucedial",
@@ -1811,6 +1814,7 @@ pub const GPU_KINDS: &[&str] = &[
     "reefdial",
     "spectrumdial",
     "summernightdial",
+    "teardowndial",
     "synthwavedial",
     "tokyoraindial",
     "midnightriver",
@@ -2058,6 +2062,7 @@ const WARM: &[&str] = &[
     "hearth",
     "lavalamp",
     "summernight",
+    "teardown",
     "clockwork",
     "clockworkdial",
     "aurorasprucedial",
@@ -2075,6 +2080,7 @@ const WARM: &[&str] = &[
     "reefdial",
     "spectrumdial",
     "summernightdial",
+    "teardowndial",
     "synthwavedial",
     "tokyoraindial",
     "midnightriver",
@@ -2434,6 +2440,8 @@ impl OnGpu {
             "lavalamp" => ("lavalamp", include_str!("shaders/lavalamp.wgsl"), (1, 1)),
             // Summer Night: a meadow after dusk with fireflies, once a screensaver, a preset with a press since the owner's word of 2026-12-23
             "summernight" => ("summernight", include_str!("shaders/summernight.wgsl"), (1, 1)),
+            // Teardown: the deck with its lid off, twelve large parts drawn by code alone (owner, 2026-12-24; the picture-made one is in git before 281cc21a)
+            "teardown" => ("teardown", include_str!("shaders/teardown.wgsl"), (1, 1)),
             // the show-piece (owner, 2026-12-17): the watch runs by itself at the windows' edges, the dial gets its balance
             "clockwork" => ("clockwork", include_str!("shaders/clockwork.wgsl"), (1, 1)),
             // its balance on the dial (`dialscene.rs`); not a layer anybody picks
@@ -2454,6 +2462,7 @@ impl OnGpu {
             "reefdial" => ("reefdial", include_str!("shaders/reefdial.wgsl"), (1, 1)),
             "spectrumdial" => ("spectrumdial", include_str!("shaders/spectrumdial.wgsl"), SPECTRUM_STATE),
             "summernightdial" => ("summernightdial", include_str!("shaders/summernightdial.wgsl"), (1, 1)),
+            "teardowndial" => ("teardowndial", include_str!("shaders/teardowndial.wgsl"), (1, 1)),
             "synthwavedial" => ("synthwavedial", include_str!("shaders/synthwavedial.wgsl"), (1, 1)),
             "tokyoraindial" => ("tokyoraindial", include_str!("shaders/tokyoraindial.wgsl"), (1, 1)),
             // Midnight over the River, New Year's Eve: a first version and a fresh maker's second pass; a written show of 48 s, the town turns its windows out for the great willow (session 51, 2026-12-15)
@@ -2528,8 +2537,8 @@ impl OnGpu {
             "spider" => Cpu::Spider { state: Spin::Waiting(0.3), key: 0, len: 0.0, want: 0.0, seed: 0x51ed_270b, called: false },
             "webs" => Cpu::Webs { places_for: None },
             "batburst" | "ghostrise" | "domino" | "firework" | "shockwave" | "magnet" | "bloom" | "koi" | "fuji" | "matrix" | "code" | "synthwave" | "ink" | "nebula" | "circuit" | "orbit"
-            | "impasto" | "hollowhill" | "lanternhollow" | "tokyorain" | "reef" | "hearth" | "lavalamp" | "summernight" | "clockwork" | "clockworkdial" | "midnightriver" | "gingerbread"
-            | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => Cpu::Bursts { list: Vec::new() },
+            | "impasto" | "hollowhill" | "lanternhollow" | "tokyorain" | "reef" | "hearth" | "lavalamp" | "summernight" | "teardown" | "clockwork" | "clockworkdial" | "midnightriver"
+            | "gingerbread" | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => Cpu::Bursts { list: Vec::new() },
             // a look being tried gets the last presses too (`aux[0..3]`), so a press's answer is
             // tried without building
             k if k.starts_with("x-") => Cpu::Bursts { list: Vec::new() },
@@ -2618,8 +2627,8 @@ impl Effect for OnGpu {
             // the lamp drifts, the stars twinkle; the finish moves only with grain
             "light" | "scene" => true,
             "aurora" | "aquarium" | "lava" | "fire" | "frames" | "holo" | "haunt" | "candle" | "carved" | "slime" | "spectral" => true,
-            "storks" | "goldlight" | "lanterns" | "ukiyo" | "woodland" | "fuji" | "hollowhill" | "lanternhollow" | "tokyorain" | "reef" | "hearth" | "lavalamp" | "summernight" | "clockwork"
-            | "clockworkdial" | "midnightriver" | "gingerbread" | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => true,
+            "storks" | "goldlight" | "lanterns" | "ukiyo" | "woodland" | "fuji" | "hollowhill" | "lanternhollow" | "tokyorain" | "reef" | "hearth" | "lavalamp" | "summernight" | "teardown"
+            | "clockwork" | "clockworkdial" | "midnightriver" | "gingerbread" | "christmastree" | "frostpane" | "auroraspruce" | "firststar" => true,
             // fog, neon rain and the pool's light move all the time: they fell to the grain's rule
             // below and moved only above the middle amount (neon rain as a screensaver: 4.9 pictures
             // a second on the owner's deck, 2026-10-26)
@@ -3282,6 +3291,7 @@ const BACKDROP_KINDS: &[&str] = &[
     "hearth",
     "lavalamp",
     "summernight",
+    "teardown",
     "clockwork",
     "clockworkdial",
     "midnightriver",
@@ -3300,6 +3310,7 @@ const HELD_PRESS: &[&str] = &[
     "hearth",
     "lavalamp",
     "summernight",
+    "teardown",
     "clockwork",
     "clockworkdial",
     "midnightriver",
@@ -3329,7 +3340,7 @@ fn presses_kept(kind: &str) -> (f32, usize) {
 
 /// The scenes drawn anew together with one for the dial (owner, 2026-12-22), and the screensavers that became presets (2026-12-23).
 const MADE_WITH_ITS_DIAL: &[&str] =
-    &["auroraspruce", "circuit", "firststar", "frostpane", "fuji", "hearth", "koi", "lavalamp", "matrix", "nebula", "reef", "spectrum", "summernight", "synthwave", "tokyorain"];
+    &["auroraspruce", "circuit", "firststar", "frostpane", "fuji", "hearth", "koi", "lavalamp", "matrix", "nebula", "reef", "spectrum", "summernight", "synthwave", "teardown", "tokyorain"];
 /// Scenes with a `step` of their own, run once a frame: they draw into their state first, then onto the panel.
 const STEPS: &[&str] = &["frostpane", "midnightriverdial", "gingerbreaddial"];
 /// Scenes that work out once what stands still in them (`step`, once for a turn of the deck) and draw only the rest anew:
@@ -4651,9 +4662,10 @@ mod tests {
                     }
                 }
             }
-            c.last -= tick;
-            c.started -= tick;
+            // a picture is one tick, however long this computer drew it (it ran fast on a busy card, 2026-12-25)
             let started = std::time::Instant::now();
+            c.last = started - tick;
+            c.started = started - tick * (n as u32 + 1);
             c.step(&keys, down_for(turn));
             let pm = r.panel_pixmap_with(&tiles, Some(&mut c)).unwrap();
             cpu += started.elapsed().as_secs_f64() * 1000.0;

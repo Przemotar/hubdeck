@@ -71,7 +71,7 @@ try {
   await sleep(1500);
   say('on again leaves nothing behind', read()?.dial === undefined);
   // every preset with a scene of its own there: it moves, and its picture is kept to look at
-  for (const id of only ? only.split(',') : ['japan-sakura-up', 'japan-koi-up', 'japan-tokyo-rain', 'calm-aquarium', 'calm-fireplace', 'calm-lava-lamp', 'calm-summer-night', 'newyear-midnight', 'christmas-gingerbread', 'christmas-first-star', 'winter-aurora', 'winter-frost-pane', 'matrix-rain', 'neon-synthwave', 'neon-circuit', 'space-nebula', 'music-spectrum']) {
+  for (const id of only ? only.split(',') : ['japan-sakura-up', 'japan-koi-up', 'japan-tokyo-rain', 'calm-aquarium', 'calm-fireplace', 'calm-lava-lamp', 'calm-summer-night', 'teardown', 'newyear-midnight', 'christmas-gingerbread', 'christmas-first-star', 'winter-aurora', 'winter-frost-pane', 'matrix-rain', 'neon-synthwave', 'neon-circuit', 'space-nebula', 'music-spectrum']) {
     // one out of its season is folded
     await page.locator(`[data-scene="${id}"]`).first().evaluate((e) => e.click()).catch(async (e) => {
       // what stood there instead: the list, and whether the page answers at all

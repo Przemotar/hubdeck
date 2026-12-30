@@ -32,6 +32,9 @@ if (Test-Path $py) {
     & $py -I (Join-Path $root "scripts\wgsl-check.py") | Where-Object { $_ -notmatch "^ok" }
     if ($LASTEXITCODE -ne 0) { throw "a shader does not compile (scripts/wgsl-check.py)" }
 }
+# one build at a time on this PC, as in cargo-low.ps1
+$one = New-Object System.Threading.Mutex($false, "HubDeckCargo")
+try { [void]$one.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
 $started = Get-Date
 Push-Location (Join-Path $root "app")
 try {
@@ -39,6 +42,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "the build failed" }
 } finally {
     Pop-Location
+    $one.ReleaseMutex()
 }
 # another whole copy of the program stays behind after every change: the old ones go (2026-12-22)
 if (Test-Path $py) { & $py -X utf8 -I (Join-Path $root "scripts\target-prune.py") }

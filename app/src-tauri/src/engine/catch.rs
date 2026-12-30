@@ -182,8 +182,14 @@ impl Worker {
     fn catch_takers(&self) -> (Vec<String>, Vec<String>) {
         let knobs = self.deck.snapshot().modules.iter().filter(|m| m.kind == "knobs").map(|m| usize::from(m.first) + 3).max().unwrap_or(0);
         let s = self.lock();
-        let p = s.active_profile();
-        (takers(p, knobs, s.store.settings.motion.catch), taken(p))
+        let (free, mut all, mut has) = (s.store.settings.motion.catch, Vec::new(), Vec::new());
+        for hub in 0..s.hubs() {
+            let p = s.on_hub(hub);
+            // each hub's own knobs, as its profile leaves them free
+            all.extend(takers(p, knobs, free).into_iter().filter(|c| s.seats.at(c) == hub));
+            has.extend(taken(p));
+        }
+        (all, has)
     }
 
     /// Once a second: whether there is anything to listen for, and what a profile left behind.
@@ -235,7 +241,7 @@ impl Worker {
     pub(super) fn caught(&self, control: &str) -> Option<Binding> {
         let c = self.catch.of(control)?;
         let app = sheet::app_of(&wins::Win { exe: c.path.rsplit(['\\', '/']).next().unwrap_or("").into(), path: c.path.clone(), ..Default::default() });
-        let own = self.lock().active_profile().and_then(|p| p.controls.get(control).cloned());
+        let own = self.lock().binding(control).cloned();
         Some(binding(c, &app.name, &app.colour, own.as_ref()))
     }
 }

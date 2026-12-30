@@ -1,7 +1,7 @@
 import { iconPacks } from "./iconpacks";
 import { KeyStudio } from "./components/KeyStudio";
 import { ConfirmHost } from "./components/ConfirmHost";
-import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-sans/600.css";
@@ -10,9 +10,10 @@ import "@fontsource/outfit/500.css";
 import "@fontsource/outfit/600.css";
 import "./styles.css";
 import "./theme";
-import { useDeck, type ControlRef } from "./deck";
-import { api, saverEnd, triedPresets, useEngine, useSaverShown } from "./engine";
+import { ofHub, useDeck, type ControlRef } from "./deck";
+import { api, saverEnd, showHub, triedPresets, useEngine, useSaverShown } from "./engine";
 import { DeckView } from "./components/DeckView";
+import { hubName, HubStrip } from "./components/HubStrip";
 import { askForChange, ChangeBar, useTip } from "./components/Change";
 import { Inspector } from "./components/Inspector";
 import type { SettingsSection } from "./components/Panels";
@@ -54,8 +55,13 @@ export default function App() {
   useEffect(() => {
     if ("__TAURI_INTERNALS__" in window) api.languageSet(lang).catch(() => {});
   }, [lang]);
-  const live = useDeck();
-  const view = useEngine();
+  const all = useDeck();
+  // the hub shown large, by its id; null = the first one. Look, the tour, the builder and the assistant are about it, too
+  const [hub, setHub] = useState<string | null>(null);
+  const live = useMemo(() => ofHub(all, hub), [all, hub]);
+  const shown = live.deck.shown;
+  showHub(shown);
+  const view = useEngine(shown);
   const saverOn = !!useSaverShown();
   // using the window is using HubDeck: it ends a screensaver and keeps the next one from starting
   // (owner, 2026-10-30: the deck's screensaver ran on while he worked in the window, and Deck look
@@ -126,14 +132,15 @@ export default function App() {
   // a ready-made profile tried and left without Add (Back, or another profile picked) is thrown away
   const tried = useRef<string | null>(null);
   useEffect(() => {
-    const now = view.state?.trying ?? null;
+    // (of all hubs: another one picked in the window ends no try)
+    const now = view.whole?.trying ?? null;
     const was = tried.current;
     tried.current = now;
     if (was && was !== now && triedPresets.has(was)) {
       triedPresets.delete(was);
-      if (view.state?.profiles.some((p) => p.id === was && p.draft)) api.settleDraft(was, false).catch(() => {});
+      if (view.whole?.profiles.some((p) => p.id === was && p.draft)) api.settleDraft(was, false).catch(() => {});
     }
-  }, [view.state?.trying, view.state?.profiles]);
+  }, [view.whole?.trying, view.whole?.profiles]);
   // a control's right-click menu (owner's 1a, 2026-10-20)
   const [ctlMenu, setCtlMenu] = useState<{ c: ControlRef; x: number; y: number } | null>(null);
   // a control picked in the window is to be edited: whatever covers the inspector goes away
@@ -149,7 +156,8 @@ export default function App() {
     if (m) setSelected({ module: m.id, kind: m.kind, index: Number(index ?? 0) } as ControlRef);
   }, [live.deck.modules, selected]);
   // module kinds the user has (attached and owned), so presets come adapted to them
-  const kinds = [...new Set([...live.deck.modules.filter((m) => m.kind !== "base").map((m) => m.kind), ...detachedKinds(live.deck.modules, saved)])];
+  // (of several hubs those of the one shown)
+  const kinds = [...new Set([...live.deck.modules.filter((m) => m.kind !== "base").map((m) => m.kind), ...detachedKinds(live.deck.modules, saved, live.deck.elsewhere)])];
 
   // "Build my deck step by step" (layout A): a page of its own
   const [builderOpen, setBuilderOpen] = useState(DEMO_PANEL === "builder");
@@ -238,29 +246,37 @@ export default function App() {
 
   // while arranging, mark every control on the hardware (numbers, arrow, LED colors);
   // when arranging ends the engine draws the profile again
-  const moduleIds = live.deck.modules.map((m) => m.id).join(",");
+  const moduleIds = all.deck.modules.map((m) => m.id).join(",");
   useEffect(() => {
     if (!arranging) {
       // LEDs back to the default effect; keys and dial are redrawn by the engine
-      live.deck.modules.filter((m) => m.kind === "knobs" || m.kind === "faders").forEach((m) => clearIdentify(m).catch(() => {}));
+      all.deck.modules.filter((m) => m.kind === "knobs" || m.kind === "faders").forEach((m) => clearIdentify(m).catch(() => {}));
       if ("__TAURI_INTERNALS__" in window) api.redraw().catch(() => {});
       return;
     }
-    live.deck.modules.forEach((m) => identifyModule(m).catch((e) => console.error("identify", m.id, e)));
+    all.deck.modules.forEach((m) => identifyModule(m).catch((e) => console.error("identify", m.id, e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [arranging, moduleIds]);
 
+  const hubOf = (c: ControlRef) => all.deck.modules.find((m) => m.id === c.module)?.hub ?? null;
   // touching a control on the hardware selects it, so you can find a key by pressing it
   useEffect(() => {
     if (live.lastTouched) {
       const touched = live.lastTouched;
+      const on = hubOf(touched);
+      // another hub touched: the window goes to it, but not away from a field being typed in
+      // nor out of the tour or the builder, which are about one hub
+      if (on && on !== shown && (tourShown || builderOpen)) return;
+      if (on && on !== shown && document.activeElement?.matches("input:not([type=checkbox], [type=radio], [type=range], [type=color]), textarea")) return;
       // after the deck's drawing: the control's panel is heavy and the first move of a fader
       // waited for it (2026-10-15)
       startTransition(() => {
+        if (on) setHub(on);
         setSelected(touched);
         setProfileOpen(false);
       });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live.lastTouched]);
 
   // "Show" on the made-by-itself banner: the list opens and the first new profile is lit (owner, 2026-10-22:
@@ -291,7 +307,7 @@ export default function App() {
     if (x.to === "settings") return setSettingsSection(x.section), go("settings"), void (x.show && reveal(x.show));
     if (x.to === "services") return setServicesTab(x.tab), go("services"), void (x.show && reveal(x.show).then((ok) => ok && document.querySelector<HTMLDetailsElement>(`details${x.show}`)?.setAttribute("open", "")));
     if (x.to === "profile") return void api.activate(x.id), go("deck");
-    if (x.to === "control") return go("deck"), setSelected(x.control), showInspector();
+    if (x.to === "control") return go("deck"), setHub(hubOf(x.control)), setSelected(x.control), showInspector();
     if (x.to === "action") return go("deck"), setSelected(null), showInspector(), setFocusActions({ group: x.group, at: Date.now() }), void reveal(`[data-action-row="${CSS.escape(x.action)}"]`);
     if (x.what === "newProfile") return setProfileMenu("new");
     if (x.what === "profileSettings") return setProfileOpen(true);
@@ -302,6 +318,13 @@ export default function App() {
     go(x.what);
   };
   const plain = tourShown || builderOpen;
+  useEffect(() => {
+    if (shown) api.hubShown(shown);
+  }, [shown]);
+  const hubAt = all.deck.hubs?.findIndex((h) => h.id === shown) ?? -1;
+  const hubState = view.whole?.hubs?.[hubAt];
+  const pickHub = (id: string) => (setHub(id), setSelected(null));
+  const strip = all.deck.hubs && <HubStrip deck={all.deck} states={view.whole?.hubs} saved={saved} shown={shown} onPick={pickHub} />;
   const openTour = () => (setTourOpen(true), setGalleryOpen(false), setForAppOpen(false), setProfileOpen(false));
   const openPlugins = () => (setServicesTab("plugins"), go("services"));
   return (
@@ -309,6 +332,7 @@ export default function App() {
       {!plain && <Rail place={place} onGo={(to) => (setStudio(null), go(to))} />}
       <Bar
         live={live}
+        modules={all.deck.modules}
         view={view}
         plain={plain}
         kinds={kinds}
@@ -363,6 +387,9 @@ export default function App() {
           part={lookPart}
           onPart={setLookPart}
           view={view}
+          strip={strip}
+          hub={hubAt > 0 && hubState ? { id: hubState.id, first: hubName(all.deck.hubs![0], 0), own: hubState.own } : null}
+          slowed={hubState?.slowed}
           onUndo={undo}
           onElements={import.meta.env.DEV ? () => setElements(true) : undefined}
           deck={
@@ -374,7 +401,7 @@ export default function App() {
         <ServicesPlace tab={servicesTab} onTab={setServicesTab} view={view} onUse={(id) => (go("deck"), setSelected(null), setFocusActions({ plugin: id, at: Date.now() }))} />
       ) : place === "settings" && !calibrating && !arranging ? (
         <main className="workspace">
-          <SettingsPanel live={live} view={view} section={settingsSection} onSection={setSettingsSection} onCalibrate={() => setCalibrating(true)} onTour={openTour} onBuild={() => setBuilderOpen(true)} />
+          <SettingsPanel live={all} view={view} section={settingsSection} onSection={setSettingsSection} onCalibrate={() => setCalibrating(true)} onTour={openTour} onBuild={() => setBuilderOpen(true)} />
         </main>
       ) : (
       <main className={`workspace${arranging ? " is-arranging" : ""}`}>
@@ -384,6 +411,7 @@ export default function App() {
           </aside>
         )}
         <section className="center">
+          {strip}
           <div className="stage-bar">
             {!arranging && live.deck.modules.some((m) => m.kind === "keys") && <PageBar view={view} />}
             <span className="spacer" />

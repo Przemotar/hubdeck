@@ -2,10 +2,12 @@
 // Run with `pnpm test` in app/.
 
 import { describe, expect, it } from "vitest";
-import { canRun, controlId, editor, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, presetLights, PRESETS_HIDDEN, pressable, RAINBOW_MS, SEASONS, seasonDates, THEMES, withMonitorNames } from "./engine";
-import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, rotatedSize } from "./layout";
+import { canRun, controlId, editor, hasState, hubRainbow, inSeason, inSeasonFirst, outOfSeason, pageReachable, presetLights, PRESETS_HIDDEN, pressable, RAINBOW_MS, SEASONS, seasonDates, THEMES, withMonitorNames, showsOn, startShows } from "./engine";
+import { stateOfHub, type EngineState } from "./engine";
+import { clampToGrid, detachedKinds, keysOfKind, ownedKey, placeModules, rotatedSize, stageBox } from "./layout";
 import { actionName, BUILT_IN_LANGUAGES, languageTemplate, localizeAction, localizeError, localizeGame, localizePreset, setLanguage, specialKeyName, t } from "./i18n";
-import type { ModuleInfo } from "./deck";
+import { ofHub, reduceAll, type DeckSnapshot, type HubInfo, type LiveState, type ModuleInfo, type ModuleKind } from "./deck";
+import slotTable from "./slots.generated.json";
 import { installedMatches } from "./installed";
 import { pageSources } from "./pages";
 
@@ -163,6 +165,77 @@ describe("texts", () => {
     // no Polish of its own: the English name
     expect(specialKeyName("NumAdd")).toBe("Num +");
     setLanguage("en");
+  });
+});
+
+describe("several hubs", () => {
+  const hub = (id: string, turn: number, more = {}) => ({ id, name: null, attached: true, refused: false, leftOut: 0, same: false, orientation: null, turn, turnOverride: null, ...more });
+  const live = (modules: ModuleInfo[], hubs?: HubInfo[]) => ({ deck: { modules, orientation: null, turn: 0, turnOverride: null, unresponsive: [], paused: false, hubs } }) as unknown as LiveState;
+
+  it("draws every module in every slot whole, whichever way its hub is turned", () => {
+    const pairs = Object.keys(slotTable).filter((k) => k.includes("@"));
+    expect(pairs.length).toBeGreaterThan(100);
+    for (const pair of pairs) {
+      const [kind, slot] = pair.split("@");
+      const placed = placeModules([mod(kind as ModuleKind, slot)], {});
+      expect(placed[0].source).toBe("table");
+      for (const turn of [0, 90, 180, 270]) {
+        const [x, y, w, h] = stageBox(placed, turn).box;
+        const [cos, sin] = [Math.round(Math.cos((turn * Math.PI) / 180)), Math.round(Math.sin((turn * Math.PI) / 180))];
+        // the board's corners and the module's, turned round the board's middle
+        for (const p of [placed[0], { col: -0.2, row: -0.2, cols: 4.4, rows: 6.4 }])
+          for (const [cx, cy] of [[p.col, p.row], [p.col + p.cols, p.row], [p.col, p.row + p.rows], [p.col + p.cols, p.row + p.rows]].map(([c, r]) => [c * 100 - 200, r * 100 - 300])) {
+            const at = [200 + cx * cos - cy * sin, 300 + cx * sin + cy * cos];
+            expect(at[0] >= x && at[0] <= x + w && at[1] >= y && at[1] <= y + h, `${pair} at ${turn}: ${at} in ${[x, y, w, h]}`).toBe(true);
+          }
+      }
+    }
+  });
+
+  it("leaves one hub's deck as it is and shows one of several alone", () => {
+    const one = live([mod("keys", "2-3")]);
+    expect(ofHub(one, "h-1")).toBe(one);
+    const two = live([{ ...mod("keys", "2-3"), hub: "h-1" }, { ...mod("dial", "1-3-4"), hub: "h-1" }, { ...mod("keys", "3-3"), id: "keys:2", hub: "h-2" }], [hub("h-1", 270), hub("h-2", 90)]);
+    // the dial of hub 1 is not one that is missing on hub 2
+    const hub2 = ofHub(two, "h-2").deck;
+    expect(detachedKinds(hub2.modules, { "dial@1-3-4": { col: 0, row: 0, rotation: 0 } }, hub2.elsewhere)).toEqual([]);
+    expect(ofHub(two, null).deck).toMatchObject({ turn: 270, modules: [{ kind: "keys" }, { kind: "dial" }], elsewhere: ["keys"] });
+    expect(ofHub(two, "h-2").deck).toMatchObject({ turn: 90, modules: [{ id: "keys:2" }], elsewhere: ["keys", "dial"] });
+    // the one picked is off, or handed back to its firmware: the first that is there
+    const off = live(two.deck.modules.slice(2), [hub("h-1", 270, { attached: false }), hub("h-2", 90), hub("h-9", 0, { refused: true })]);
+    for (const id of ["h-1", "h-9", null]) expect(ofHub(off, id).deck.turn).toBe(90);
+    // modules before their base
+    expect(ofHub(live(two.deck.modules, [hub("h-1", 0), hub("h-2", 180, { attached: false })]), "h-2").deck.turn).toBe(180);
+  });
+
+  it("numbers every control as its own hub's profile has it", () => {
+    const start = live([]);
+    const modules = [{ ...mod("keys", "2-3"), id: "keys:1", first: 0, own: 0, hub: "h-1" }, { ...mod("keys", "2-3"), id: "keys:2", first: 15, own: 0, hub: "h-2" }, { ...mod("faders", "1-1-3"), id: "faders:2", first: 5, own: 0, hub: "h-2" }];
+    const deck = { ...start.deck, modules, hubs: [hub("h-1", 0), hub("h-2", 0)], faders: { "faders:2#6": 40 } } as DeckSnapshot;
+    const seen = reduceAll(start, [{ type: "snapshot", deck }, { type: "keyDown", module: "keys:2", index: 17 }, { type: "fader", module: "faders:2", index: 9, value: 70 }]);
+    expect(seen.deck.modules.map((m) => [m.first, m.onDeck])).toEqual([[0, 0], [0, 15], [0, 5]]);
+    expect(seen.pressedKeys).toEqual({ "keys:2#2": true });
+    expect(seen.faders).toEqual({ "faders:2#1": 40, "faders:2#4": 70 });
+    expect(seen.lastTouched).toEqual({ module: "faders:2", kind: "faders", index: 4 });
+    // with one hub nothing is numbered anew: a second keys module goes on from the first's
+    const one = { ...start.deck, hubs: undefined, modules: [{ ...mod("keys", "2-3"), id: "keys:2", first: 15 }] } as DeckSnapshot;
+    const alone = reduceAll(start, [{ type: "snapshot", deck: one }, { type: "keyDown", module: "keys:2", index: 17 }]);
+    expect(alone.deck).toBe(one);
+    expect(alone.pressedKeys).toEqual({ "keys:2#17": true });
+  });
+
+  it("shows each hub its own profile, page and profiles, and a try only where it is", () => {
+    const profile = (id: string, of?: string) => ({ id, name: id, apps: [], ...(of ? { hub: of } : {}) });
+    const on = (id: string, active: string, more = {}) => ({ id, name: null, active, fallback: active, home: active, autoApp: null, page: null, same: false, own: [], ...more });
+    const state = { profiles: [profile("desk"), profile("desk-2", "h-2"), profile("draft", "h-2")], active: "desk", page: "tools", trying: "draft", hubs: [on("h-1", "desk", { page: "tools" }), on("h-2", "draft")] } as unknown as EngineState;
+    expect(stateOfHub(state, "h-1")).toMatchObject({ active: "desk", page: "tools", trying: null, profiles: [{ id: "desk" }] });
+    expect(stateOfHub(state, "h-2")).toMatchObject({ active: "draft", page: null, trying: "draft", profiles: [{ id: "desk-2" }, { id: "draft" }] });
+    // it wears the first one's profile: the first one's profiles are its choice
+    const same = { ...state, hubs: [state.hubs![0], on("h-2", "desk", { same: true, page: "tools" })] } as EngineState;
+    expect(stateOfHub(same, "h-2")).toMatchObject({ active: "desk", page: "tools", profiles: [{ id: "desk" }] });
+    // one hub: the very same object
+    const one = { ...state, hubs: undefined };
+    expect(stateOfHub(one, undefined)).toBe(one);
   });
 });
 
@@ -408,5 +481,18 @@ describe("calibration's arrows", () => {
     expect(inPanel(1, 0, 180)).toEqual([-1, 0]);
     expect(inPanel(1, 0, -90)).toEqual([0, 1]);
     expect(inPanel(0, -1, 450)).toEqual(inPanel(0, -1, 90));
+  });
+});
+
+describe("a hold or a double press on the key's picture", () => {
+  const hold = (action: string, params = {}, shows?: "held" | "stays" | "no") => showsOn("hold", { action, params, look: { shows } });
+  it("says the same as the engine (stacked.rs)", () => {
+    expect([hold("core.monitor", { press: "open" }), hold("core.nowPlaying"), hold("core.clock", { press: "stopwatchReset" }), hold("core.live")]).toEqual(["no", "no", "no", "no"]);
+    expect([hold("core.clock"), hold("core.clock", { press: "none" }), hold("core.clock", {}, "no")]).toEqual(["held", "held", "no"]);
+    expect([hold("core.monitor", {}, "held"), hold("core.monitor", {}, "stays"), hold("core.hotkey", {}, "held")]).toEqual(["held", "stays", "no"]);
+    expect([showsOn("double", { action: "core.clock", params: {}, look: { shows: "held" } }), showsOn("tap", { action: "core.clock", params: {}, look: { shows: "held" } })]).toEqual(["stays", "no"]);
+  });
+  it("starts a new one so that it shows, but a song's key skips", () => {
+    expect([startShows("hold", "core.monitor"), startShows("double", "core.clock"), startShows("hold", "core.nowPlaying"), startShows("hold", "core.hotkey"), startShows("tap", "core.clock")]).toEqual(["held", "stays", "no", undefined, undefined]);
   });
 });

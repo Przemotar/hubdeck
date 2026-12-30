@@ -44,14 +44,16 @@ try {
     const dialog = page.locator(".confirm.insights");
     await dialog.waitFor();
     await page.waitForTimeout(300);
-    check(`${lang}: six rows and what is never sent`, (await dialog.locator(".insights-rows > div").count()) === 6 && (await dialog.locator(".insights-never").isVisible()));
+    check(`${lang}: seven rows and what is never sent`, (await dialog.locator(".insights-rows > div").count()) === 7 && (await dialog.locator(".insights-never").isVisible()));
     const box = await dialog.boundingBox();
     check(`${lang}: the dialog fits the window`, box.y >= 0 && box.y + box.height <= h && (await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth)), `${Math.round(box.width)} x ${Math.round(box.height)}`);
     await shot(page, `${lang}-2-report`);
     await dialog.locator("summary").click();
     check(`${lang}: the exact report`, (await dialog.locator("pre").innerText()).includes('"install"'));
     const foot = await dialog.locator(".confirm-foot").boundingBox();
-    check(`${lang}: the answer stays in view with it open`, foot.y + foot.height <= h && (await dialog.evaluate((e) => e.scrollTop)) === 0, `${Math.round(foot.y + foot.height)} of ${h}`);
+    await page.waitForTimeout(150);
+    const exact = await dialog.locator("pre").boundingBox();
+    check(`${lang}: the answer stays in view with it open, and the report stands whole above it`, foot.y + foot.height <= h && exact.y > 0 && exact.y + exact.height <= foot.y + 1, `report ${Math.round(exact.y)} to ${Math.round(exact.y + exact.height)}, the answer ${Math.round(foot.y)} to ${Math.round(foot.y + foot.height)} of ${h}`);
     await shot(page, `${lang}-3-exact`);
     await page.keyboard.press("Escape");
     check(`${lang}: Escape closes it, the question stays`, (await dialog.count()) === 0 && (await banner.isVisible()));

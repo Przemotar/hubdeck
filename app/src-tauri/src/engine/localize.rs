@@ -13,7 +13,16 @@ use super::profile::{Binding, Profile};
 static LANGUAGE: Mutex<&'static str> = Mutex::new("en");
 
 pub fn set_language(language: &str) {
-    *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) = if language == "pl" { "pl" } else { "en" };
+    *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) = match language {
+        "pl" => "pl",
+        "ja" => "ja",
+        _ => "en",
+    };
+}
+
+/// "en", "pl" or "ja".
+pub fn language() -> &'static str {
+    *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn polish() -> bool {
@@ -127,6 +136,25 @@ const PL: &[(&str, &str)] = &[
     ("Discord mute", "Wycisz Discord"),
     ("Discover HubDeck", "Poznaj HubDeck"),
     ("Disk free", "Wolne miejsce"),
+    ("Disk", "Dysk"),
+    ("Lamp", "Lampa"),
+    ("Counter", "Licznik"),
+    ("Save a clip", "Zapisz klip"),
+    ("Window to a place", "Okno w stałe miejsce"),
+    ("From the start", "Od początku"),
+    ("From this slide", "Od tego slajdu"),
+    ("Presenter view", "Widok prezentera"),
+    ("Black screen", "Czarny ekran"),
+    ("End show", "Zakończ pokaz"),
+    ("Previous slide", "Poprzedni slajd"),
+    ("Next slide", "Następny slajd"),
+    ("Laser pointer", "Wskaźnik laserowy"),
+    ("Erase ink", "Zetrzyj rysunki"),
+    ("New slide", "Nowy slajd"),
+    ("Duplicate slide", "Powiel slajd"),
+    ("Time left", "Zostało"),
+    ("Slides", "Slajdy"),
+    ("Network", "Sieć"),
     ("Drop", "Wyrzuć"),
     ("Duplicate", "Duplikuj"),
     ("Edit", "Edycja"),
@@ -528,6 +556,7 @@ mod tests {
         "Shuttle",
         "Slot 1",
         "Slot 2",
+        "PowerPoint",
         "Slot 3",
         "Slot 4",
         "Slot 5",

@@ -168,7 +168,7 @@ impl Worker {
         let level = self.moments.call_level.filter(|(_, at)| now.duration_since(*at) < Duration::from_secs(3)).map(|(v, _)| v);
         let sub = level.map_or_else(|| timer::format_secs(now.duration_since(since).as_secs()), |v| format!("{:.0} %", v * 100.0));
         // a picture of the user's own is what they want to see there: the call shows for a while and gives it back
-        let picture = self.lock().active_profile().and_then(|p| p.controls.get("dial")).is_some_and(|b| b.look.image.is_some());
+        let picture = self.lock().binding(&self.main_dial()).is_some_and(|b| b.look.image.is_some());
         let before = self.moments.list.shown().map(|m| (m.sub.clone(), m.ready));
         let m = self.moments.list.happen(Kind::Call, &app, title, &sub, now);
         // muted, unmuted or turned just now: the while begins again
@@ -230,11 +230,15 @@ impl Worker {
         if self.moments.song.replace(track.clone()).is_none_or(|was| was == track) || just_started || title.trim().is_empty() {
             return;
         }
-        let set = self.lock().store.settings.motion.moments.clone();
+        let motion = self.lock().store.settings.motion.clone();
+        if !self.now_music && !motion.song_any {
+            return;
+        }
+        let set = motion.moments;
         // the dial that shows what plays shows it already
-        let shows = self.lock().active_profile().and_then(|p| p.controls.get("dial")).is_some_and(|b| b.action == super::actions::NOW_PLAYING);
+        let shows = self.lock().binding(&self.main_dial()).is_some_and(|b| b.action == super::actions::NOW_PLAYING);
         // the dial says it over the screensaver, too; the keys keep their scene then
-        let around = super::motion::Around { saver: false, ..self.cover_kept_off() };
+        let around = super::motion::Around { saver: false, ..self.cover_kept_off(self.seats.at(&self.main_dial())) };
         if set.wants(Kind::Song) && !shows && !around.quiet() {
             let picture = images::uri(images::COVER_REF);
             let likes = self.can_like(&track);
@@ -301,12 +305,16 @@ impl Worker {
             InputEvent::Slide(_) => None,
         };
         let Some(what) = what else { return false };
+        if let Some(step) = what.step() {
+            super::insights::note_step(step);
+        }
         self.dial_dirty = true;
         if what == Do::Own {
             // known only when the dial comes up: held, it would have put the moment away
             self.moments.passes = true;
-            self.on_input("dial", InputEvent::Press(true));
-            self.on_input("dial", InputEvent::Press(false));
+            let dial = self.main_dial();
+            self.on_input(&dial, InputEvent::Press(true));
+            self.on_input(&dial, InputEvent::Press(false));
             self.moments.passes = false;
             return true;
         }
@@ -402,7 +410,7 @@ impl Worker {
     /// An action of a key's kind, pressed for the moment.
     fn run_moment(&mut self, action: &str, params: serde_json::Value) {
         match serde_json::from_value::<Binding>(serde_json::json!({"action": action, "params": params})) {
-            Ok(binding) => self.run_binding("dial", &binding, InputEvent::Press(true)),
+            Ok(binding) => self.run_binding(&self.main_dial(), &binding, InputEvent::Press(true)),
             Err(e) => log::warn!("moment {action}: {e}"),
         }
     }
@@ -426,7 +434,7 @@ impl Worker {
 
     /// A moment is on the dial while the screensaver runs. Not on a locked computer: anyone could read it there.
     pub(super) fn moment_over_saver(&self) -> bool {
-        self.saver_on && !self.locked && !self.blanked && self.arcade.is_none() && self.moments.list.shown().is_some()
+        self.scenes[self.seats.at(&self.main_dial())].saver_on && !self.locked && !self.blanked && self.arcade.is_none() && self.moments.list.shown().is_some()
     }
 
     /// The dial's picture while a moment has it.

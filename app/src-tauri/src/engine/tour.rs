@@ -808,6 +808,9 @@ fn save_and_show(engine: &Engine, p: Profile) -> Result<(), String> {
     let id = p.id.clone();
     {
         let mut s = engine.lock();
+        // on the hub it began on
+        let hub = s.store.profiles.get(&id).map(|was| was.hub.clone());
+        let p = hub.map_or_else(|| s.for_window(p.clone()), |hub| Profile { hub, ..p.clone() });
         s.store.save_profile(p).map_err(|e| e.to_string())?;
         if !s.store.settings.drafts.contains(&id) {
             s.store.settings.drafts.push(id.clone());
@@ -962,7 +965,9 @@ const HIGHLIGHT_FOR: Duration = Duration::from_secs(10);
 #[tauri::command]
 pub fn tour_highlight(app: AppHandle, control: Option<String>) {
     let now = Instant::now();
-    app.state::<Engine>().lock().highlight = control.map(|c| (c, now, now + HIGHLIGHT_FOR));
+    let engine = app.state::<Engine>();
+    let mut s = engine.lock();
+    s.highlight = control.map(|c| (s.deck_id(&c).unwrap_or(c), now, now + HIGHLIGHT_FOR));
 }
 
 /// The end: keep the deck (and make it home) or throw it away. What was turned on the way (the
@@ -990,7 +995,7 @@ fn finish(app: &AppHandle, keep: bool, home: bool, apps: bool) -> Result<Option<
         if home {
             // "Use as my home profile": since picking a profile stopped making it home (2026-10-22) the old one
             // stayed home, and the deck went back to it at the next app (2026-12-17)
-            engine.lock().store.settings.fallback = Some(draft.clone());
+            engine.lock().set_home(&draft);
             engine.activate(&draft)?;
         }
         if saver {

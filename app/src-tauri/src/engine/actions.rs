@@ -99,11 +99,11 @@ pub struct ActionDef {
     pub icon: &'static str,
 }
 
-fn p(key: &'static str, label: &'static str, kind: ParamKind, default: Value) -> ParamDef {
+pub(super) fn p(key: &'static str, label: &'static str, kind: ParamKind, default: Value) -> ParamDef {
     ParamDef { key, label, kind, default, help: None, when: None }
 }
 
-fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect()
 }
 
@@ -125,7 +125,14 @@ pub fn catalog() -> Vec<ActionDef> {
             group: "System",
             description: "Opens a program, a document, a folder or a URL.",
             inputs: vec![Press],
-            params: vec![ParamDef { help: Some("A path like C:\\Tools\\app.exe, a folder, or a URL like https://example.com"), ..p("target", "What to open", ParamKind::Target, json!("")) }],
+            params: [ParamDef { help: Some("A path like C:\\Tools\\app.exe, a folder, or a URL like https://example.com"), ..p("target", "What to open", ParamKind::Target, json!("")) }]
+                .into_iter()
+                // a Mac and Linux bring an open program forward by themselves (`place.rs`)
+                .chain(cfg!(windows).then(|| ParamDef {
+                    help: Some("A browser tab, a folder or a program that is open already comes to the front."),
+                    ..p("back", "If it is open already", ParamKind::Select { options: options(&[("", "Open it again"), (super::place::GO, "Go to it")]) }, json!(""))
+                }))
+                .collect(),
             icon: "rocket",
         },
         ActionDef {
@@ -188,6 +195,8 @@ pub fn catalog() -> Vec<ActionDef> {
             params: vec![],
             icon: "layout-grid",
         },
+        #[cfg(windows)]
+        super::fixed::def(),
         #[cfg(windows)]
         ActionDef {
             id: super::desks::ACTION,
@@ -317,6 +326,10 @@ pub fn catalog() -> Vec<ActionDef> {
             ],
             icon: "volume-2",
         },
+        super::savedclip::def(),
+        // a camera is asked through Windows only so far (`docs/ROADMAP.md`)
+        #[cfg(windows)]
+        super::camera::def(),
         ActionDef {
             id: "core.seek",
             name: "Seek in a player",
@@ -383,7 +396,7 @@ pub fn catalog() -> Vec<ActionDef> {
             id: MONITOR,
             name: "System monitor",
             group: "System",
-            description: "Shows CPU load or temperature, memory, or GPU load, temperature or memory on a key or the dial, updated every second. A press opens Task Manager (Activity Monitor on a Mac, the desktop's system monitor on Linux) or shows the next value; turning flips through the values.",
+            description: "Shows CPU load or temperature, memory, GPU load, temperature or memory, or what goes over the network and the disks on a key or the dial, updated every second. A press opens Task Manager (Activity Monitor on a Mac, the desktop's system monitor on Linux) or shows the next value; turning flips through the values.",
             inputs: vec![Press, Turn],
             params: vec![
                 p("press", "A press", ParamKind::Select { options: options(&[("open", "Opens Task Manager / Activity Monitor / system monitor"), ("next", "Shows the next value")]) }, json!("open")),
@@ -402,6 +415,8 @@ pub fn catalog() -> Vec<ActionDef> {
                                 ("gpu", "GPU load"),
                                 ("gpuTemp", "GPU temperature"),
                                 ("vram", "GPU memory used"),
+                                ("net", "Network traffic"),
+                                ("disk", "Disk traffic"),
                             ]),
                         },
                         json!("cpu"),
@@ -414,14 +429,22 @@ pub fn catalog() -> Vec<ActionDef> {
             id: super::live::ACTION,
             name: "Live value",
             group: "System",
-            description: "Shows a value that refreshes by itself on a key or the dial: from a web address (JSON or text), a Home Assistant sensor, a command, the weather or the next calendar event. Thresholds color it; with a maximum the dial draws a ring. A press opens a page, or refreshes.",
+            description: "Shows a value that refreshes by itself on a key or the dial: from a web address (JSON or text), a Home Assistant sensor, a command, the weather, the next calendar event, the battery of a mouse or a pad, or the frames an OBS stream loses (orange from 1 %, red from 5). Thresholds color it; with a maximum the dial draws a ring. A press opens a page, or refreshes.",
             inputs: vec![Press],
             params: vec![
                 p(
                     "source",
                     "From",
                     ParamKind::Select {
-                        options: options(&[("url", "A web address"), ("weather", "The weather"), ("calendar", "Next calendar event"), ("ha", "Home Assistant"), ("command", "A command")]),
+                        options: options(&[
+                            ("url", "A web address"),
+                            ("weather", "The weather"),
+                            ("calendar", "Next calendar event"),
+                            ("battery", "A battery (mouse, pad...)"),
+                            ("obs", "Dropped frames in OBS"),
+                            ("ha", "Home Assistant"),
+                            ("command", "A command"),
+                        ]),
                     },
                     json!("url"),
                 ),
@@ -453,6 +476,13 @@ pub fn catalog() -> Vec<ActionDef> {
                     ..p("command", "Command", ParamKind::Text { multiline: false }, json!(""))
                 },
                 ParamDef {
+                    when: Some(("source", vec!["battery"])),
+                    help: Some(
+                        "What is connected now and tells its battery: Bluetooth mice, keyboards and earphones that have Bluetooth's battery service, wireless pads. Empty: the one with the least left. Red below 20 %, and the dial says it once.",
+                    ),
+                    ..p("device", "Device", ParamKind::Named { what: super::battery::NAMES.into() }, json!(""))
+                },
+                ParamDef {
                     when: Some(("source", vec!["weather"])),
                     help: Some("Search for a city; the weather comes from Open-Meteo (free, no account)."),
                     ..p("place", "Place", ParamKind::Place, json!(""))
@@ -477,11 +507,18 @@ pub fn catalog() -> Vec<ActionDef> {
                 ParamDef { when: Some(("source", vec!["url", "ha", "command", "calendar"])), ..p("every", "Refresh every (s)", ParamKind::Number { min: 5.0, max: 86_400.0, step: 5.0 }, json!(60)) },
                 p("prefix", "Before the value", ParamKind::Text { multiline: false }, json!("")),
                 p("suffix", "After the value", ParamKind::Text { multiline: false }, json!("")),
-                ParamDef { help: Some("-1 = as it comes."), ..p("decimals", "Decimals", ParamKind::Number { min: -1.0, max: 6.0, step: 1.0 }, json!(-1)) },
+                ParamDef { when: with_a_scale(), help: Some("-1 = as it comes."), ..p("decimals", "Decimals", ParamKind::Number { min: -1.0, max: 6.0, step: 1.0 }, json!(-1)) },
                 ParamDef { help: Some("The key turns orange from this value on; empty = never."), ..p("warn", "Warning at", ParamKind::Text { multiline: false }, json!("")) },
                 ParamDef { help: Some("The key turns red from this value on; empty = never."), ..p("alert", "Alert at", ParamKind::Text { multiline: false }, json!("")) },
-                p("below", "Worse when", ParamKind::Select { options: options(&[("false", "Higher (load, temperature)"), ("true", "Lower (battery, free space)")]) }, json!("false")),
-                ParamDef { help: Some("With a maximum the dial draws the value as a ring; 0 = no ring."), ..p("max", "Maximum", ParamKind::Number { min: 0.0, max: 1e12, step: 1.0 }, json!(0)) },
+                ParamDef {
+                    when: with_a_scale(),
+                    ..p("below", "Worse when", ParamKind::Select { options: options(&[("false", "Higher (load, temperature)"), ("true", "Lower (battery, free space)")]) }, json!("false"))
+                },
+                ParamDef {
+                    when: with_a_scale(),
+                    help: Some("With a maximum the dial draws the value as a ring; 0 = no ring."),
+                    ..p("max", "Maximum", ParamKind::Number { min: 0.0, max: 1e12, step: 1.0 }, json!(0))
+                },
                 ParamDef { help: Some("A web page or file to open on a press; empty = a press refreshes."), ..p("open", "Press opens", ParamKind::Target, json!("")) },
             ],
             icon: "zap",
@@ -1248,6 +1285,8 @@ pub fn catalog() -> Vec<ActionDef> {
             ],
             icon: "timer",
         },
+        super::counter::def(),
+        super::lamps::def(),
         ActionDef {
             id: super::pet::ACTION,
             name: "Dial pet",
@@ -1445,6 +1484,11 @@ fn joystick_device() -> ParamDef {
 /// Id of the system monitor action; the engine draws the live value.
 pub const MONITOR: &str = "core.monitor";
 
+/// Live values other than a battery: that one is whole percent of a hundred, and worse when lower.
+fn with_a_scale() -> Option<(&'static str, Vec<&'static str>)> {
+    Some(("source", vec!["url", "weather", "calendar", "ha", "command"]))
+}
+
 /// The "Press" choice of a mute action: toggle, or act only while the key is held.
 fn press_mode() -> ParamDef {
     ParamDef {
@@ -1461,7 +1505,7 @@ fn press_mode() -> ParamDef {
 /// Does this binding act on the release too (push-to-talk, push-to-mute, joystick buttons and
 /// hats)? Such a press acts at once, without waiting to tell a tap from a hold or double press.
 pub fn while_held(action: &str, params: &Value) -> bool {
-    matches!(action, "vjoy.button" | "vjoy.hat") || matches!(action, "core.mic" | "obs.mute") && matches!(param_str(params, "mode"), "pushToTalk" | "pushToMute")
+    matches!(action, "vjoy.button" | "vjoy.hat" | super::lamps::ACTION) || matches!(action, "core.mic" | "obs.mute") && matches!(param_str(params, "mode"), "pushToTalk" | "pushToMute")
 }
 
 /// Push modes: whether the target should be muted while the key is `down`; None = toggle mode.

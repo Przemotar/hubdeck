@@ -5351,6 +5351,18 @@
           "does": "Presenter view"
         },
         {
+          "keys": "PageDown",
+          "does": "Next slide, in the editor too"
+        },
+        {
+          "keys": "PageUp",
+          "does": "Previous slide, in the editor too"
+        },
+        {
+          "keys": "Escape",
+          "does": "End the show"
+        },
+        {
           "keys": "N",
           "does": "Next slide"
         },

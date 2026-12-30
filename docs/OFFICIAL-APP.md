@@ -112,7 +112,7 @@ faders).
 | Open a `.mhz` by double-click | The app registers itself for `.mhz` files | **missing** |
 | Cloud backup | Upload a `.mhz` to a Cooler Master account ("MasterID") | **has** a local alternative: daily backups with restore, shared folder (OneDrive, Dropbox) |
 | Switch by the app in front | No | **has**, also by window title |
-| Several bases | Yes: picks the base, names it, keeps settings per base serial | **missing** (planned) |
+| Several bases | Yes: picks the base, names it, keeps settings per base serial | **has** (since 1.1): up to eight, each with a name, lights, profiles and a scene |
 | Rename base and modules | Yes | **missing** (minor) |
 
 ### Settings and system
@@ -239,7 +239,7 @@ In order of what a user switching from the official app would miss first.
 11. **Macro recorder**: engine part built 2026-10-11 (`recorder.rs`); needs a Record button in the multi-action editor.
 12. **Fast forward / back per media player**: built 2026-10-11 ("Seek in a player").
 13. **Illustrator preset**: built 2026-10-11.
-14. **More than one base.** Planned.
+14. **More than one base**: built for 1.1 (2026-12-29).
 15. **More languages** (the official app has 17). Approach: open `i18n.ts` to community
     translations after the public release.
 16. **Software updates.** Already planned (phase 8, Tauri updater).

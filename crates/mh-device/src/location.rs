@@ -2,14 +2,73 @@
 //! is attached to (and which way round it is) shows up as the chain of hub port numbers.
 
 use std::ffi::CStr;
+use std::fmt;
+use std::str::FromStr;
 
 /// The base's own controller sits three hub levels below the top of the base's hub tree.
 const BASE_DEPTH: usize = 3;
 
-/// Port numbers from the root hub down to the device, e.g. `[6, 1, 4, 3]`; `None` when the
-/// platform does not expose it.
-pub fn usb_port_path(hid_path: &CStr) -> Option<Vec<u8>> {
-    platform::usb_port_path(hid_path)
+/// Where a device is plugged in: the USB controller and the port numbers from its root hub down,
+/// e.g. `[6, 1, 4, 3]`. Two controllers of one computer both have a port 1, so with several bases the
+/// ports alone do not tell them apart.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UsbPlace {
+    /// As the system names it: `PCIROOT(0)#PCI(0102)#USBROOT(0)` on Windows, the bus on macOS and Linux.
+    pub controller: String,
+    pub ports: Vec<u8>,
+}
+
+impl UsbPlace {
+    /// The place only when it says something: a path without ports is none.
+    fn some(controller: impl Into<String>, ports: Vec<u8>) -> Option<Self> {
+        (!ports.is_empty()).then(|| Self { controller: controller.into(), ports })
+    }
+
+    /// Whether the device sits under `top` (or is it).
+    pub fn under(&self, top: &UsbPlace) -> bool {
+        self.controller == top.controller && self.ports.starts_with(&top.ports)
+    }
+
+    /// Eight signs for the place (FNV-1a of its text), to tell apart two modules with one serial number.
+    pub fn tag(&self) -> String {
+        format!("{:08x}", self.to_string().bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)))
+    }
+
+    /// [`slot_in_base`] for a base on the same controller.
+    pub fn slot_in(&self, base: &UsbPlace) -> Option<String> {
+        (self.controller == base.controller).then(|| slot_in_base(&self.ports, &base.ports))?
+    }
+}
+
+/// `<controller>/6.1.4.3`, as settings keep it; without a controller only the ports.
+impl fmt::Display for UsbPlace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.controller.is_empty() {
+            write!(f, "{}/", self.controller)?;
+        }
+        f.write_str(&self.ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("."))
+    }
+}
+
+impl FromStr for UsbPlace {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let (controller, ports) = s.rsplit_once('/').unwrap_or(("", s));
+        Ok(Self { controller: controller.into(), ports: ports.split('.').map(str::parse).collect::<Result<_, _>>()? })
+    }
+}
+
+/// Where the device behind a HID path is plugged in; `None` when the platform does not expose it.
+pub fn usb_place(hid_path: &CStr) -> Option<UsbPlace> {
+    platform::usb_place(hid_path)
+}
+
+/// The top of a base's own hub tree, from where the base's controller sits: everything under it is
+/// on that base.
+pub fn base_root(base: &UsbPlace) -> Option<UsbPlace> {
+    let ports = base.ports.get(..base.ports.len().checked_sub(BASE_DEPTH)?)?;
+    Some(UsbPlace { controller: base.controller.clone(), ports: ports.to_vec() })
 }
 
 /// Slot of a module inside its base as dash-separated port numbers relative to the top of the
@@ -20,10 +79,12 @@ pub fn slot_in_base(module_path: &[u8], base_path: &[u8]) -> Option<String> {
     (!rest.is_empty()).then(|| rest.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("-"))
 }
 
-/// `PCIROOT(0)#PCI(0102)#USBROOT(0)#USB(6)#USB(1)#USB(4)#USB(3)` -> `[6, 1, 4, 3]`.
+/// `PCIROOT(0)#PCI(0102)#USBROOT(0)#USB(6)#USB(1)#USB(4)#USB(3)` -> `PCIROOT(0)#PCI(0102)#USBROOT(0)`
+/// and `[6, 1, 4, 3]`.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn parse_location_path(s: &str) -> Vec<u8> {
-    s.split('#').filter_map(|part| part.strip_prefix("USB(")?.strip_suffix(')')?.parse().ok()).collect()
+fn parse_location_path(s: &str) -> Option<UsbPlace> {
+    let ports = s.split('#').filter_map(|part| part.strip_prefix("USB(")?.strip_suffix(')')?.parse().ok()).collect();
+    UsbPlace::some(s.split("#USB(").next().unwrap_or(""), ports)
 }
 
 #[cfg(windows)]
@@ -33,6 +94,8 @@ mod platform {
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{CM_Get_DevNode_PropertyW, CM_Get_Parent, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_SUCCESS};
     use windows_sys::Win32::Devices::Properties::DEVPKEY_Device_LocationPaths;
 
+    use super::UsbPlace;
+
     /// `\\?\HID#VID_2516&PID_01FE#9&3620a662&0&0000#{4d1e55b2-...}` -> `HID\VID_2516&PID_01FE\9&3620a662&0&0000`
     fn instance_id(hid_path: &str) -> Option<String> {
         let trimmed = hid_path.strip_prefix(r"\\?\")?;
@@ -40,7 +103,7 @@ mod platform {
         Some(without_guid.replace('#', r"\"))
     }
 
-    pub fn usb_port_path(hid_path: &CStr) -> Option<Vec<u8>> {
+    pub fn usb_place(hid_path: &CStr) -> Option<UsbPlace> {
         let id = instance_id(hid_path.to_str().ok()?)?;
         let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
         let mut hid_node = 0u32;
@@ -67,8 +130,7 @@ mod platform {
             // REG_MULTI_SZ in UTF-16; the first string is the PCI path
             let wide: Vec<u16> = buf.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
             let first = wide.split(|c| *c == 0).next()?;
-            let path = super::parse_location_path(&String::from_utf16_lossy(first));
-            (!path.is_empty()).then_some(path)
+            super::parse_location_path(&String::from_utf16_lossy(first))
         }
     }
 
@@ -83,10 +145,11 @@ mod platform {
 }
 
 /// macOS `locationID`: the top byte is the bus, then one nibble per port from the root down,
-/// ending at the first zero nibble. `0x00114300` -> `[1, 1, 4, 3]`.
+/// ending at the first zero nibble. `0x00114300` -> bus `00`, `[1, 1, 4, 3]`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn parse_location_id(id: u32) -> Vec<u8> {
-    (0..6).map(|i| ((id >> (20 - 4 * i)) & 0xF) as u8).take_while(|&p| p != 0).collect()
+fn parse_location_id(id: u32) -> Option<UsbPlace> {
+    let ports = (0..6).map(|i| ((id >> (20 - 4 * i)) & 0xF) as u8).take_while(|&p| p != 0).collect();
+    UsbPlace::some(format!("{:02x}", id >> 24), ports)
 }
 
 #[cfg(target_os = "macos")]
@@ -97,6 +160,8 @@ mod platform {
     use core_foundation_sys::dictionary::CFMutableDictionaryRef;
     use core_foundation_sys::number::{CFNumberGetValue, CFNumberRef, kCFNumberSInt64Type};
     use core_foundation_sys::string::{CFStringCreateWithCString, CFStringRef, kCFStringEncodingUTF8};
+
+    use super::UsbPlace;
 
     type IoObject = u32;
 
@@ -111,7 +176,7 @@ mod platform {
 
     /// hidapi's macOS path is `DevSrvsID:<registry entry id>`; walk up from the HID service to
     /// the first entry that carries `locationID` (the USB device or its interface).
-    pub fn usb_port_path(hid_path: &CStr) -> Option<Vec<u8>> {
+    pub fn usb_place(hid_path: &CStr) -> Option<UsbPlace> {
         let entry_id: u64 = hid_path.to_str().ok()?.strip_prefix("DevSrvsID:")?.parse().ok()?;
         // SAFETY: IOKit/CoreFoundation calls with owned objects; every object we get is released.
         unsafe {
@@ -146,31 +211,31 @@ mod platform {
                 IOObjectRelease(entry);
             }
             CFRelease(key as CFTypeRef);
-            let path = super::parse_location_id(found?);
-            (!path.is_empty()).then_some(path)
+            super::parse_location_id(found?)
         }
     }
 }
 
 /// hidapi's libusb path (the backend HubDeck uses on Linux): `<bus>-<port>.<port>...:<config>.<interface>`,
-/// built from `libusb_get_port_numbers` (hidapi `libusb/hid.c`, `get_path`). `5-1.1.3.4:1.0` -> `[1, 1, 3, 4]`.
+/// built from `libusb_get_port_numbers` (hidapi `libusb/hid.c`, `get_path`). `5-1.1.3.4:1.0` -> bus `5`,
+/// `[1, 1, 3, 4]`.
 #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
-fn parse_libusb_path(s: &str) -> Vec<u8> {
+fn parse_libusb_path(s: &str) -> Option<UsbPlace> {
     let device = s.split_once(':').map_or(s, |(device, _)| device);
-    let Some((_bus, ports)) = device.split_once('-') else { return Vec::new() };
-    let path: Option<Vec<u8>> = ports.split('.').map(|p| p.parse().ok()).collect();
-    path.unwrap_or_default()
+    let (bus, ports) = device.split_once('-')?;
+    UsbPlace::some(bus, ports.split('.').map(|p| p.parse().ok()).collect::<Option<Vec<u8>>>()?)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     use std::ffi::CStr;
 
+    use super::UsbPlace;
+
     /// The libusb backend's path already carries the port chain (issue #17/#18 reporter's deck:
     /// every module logged `port path None` before this).
-    pub fn usb_port_path(hid_path: &CStr) -> Option<Vec<u8>> {
-        let path = super::parse_libusb_path(hid_path.to_str().ok()?);
-        (!path.is_empty()).then_some(path)
+    pub fn usb_place(hid_path: &CStr) -> Option<UsbPlace> {
+        super::parse_libusb_path(hid_path.to_str().ok()?)
     }
 }
 
@@ -178,29 +243,77 @@ mod platform {
 mod tests {
     use super::*;
 
+    /// The port numbers alone, as every test before the second base had them.
+    fn ports(place: Option<UsbPlace>) -> Vec<u8> {
+        place.map(|p| p.ports).unwrap_or_default()
+    }
+
     #[test]
     fn parses_windows_location_paths() {
-        assert_eq!(parse_location_path("PCIROOT(0)#PCI(0102)#PCI(0000)#USBROOT(0)#USB(6)#USB(1)#USB(4)#USB(3)"), vec![6, 1, 4, 3]);
-        assert_eq!(parse_location_path("ACPI(_SB_)#ACPI(PCI0)"), Vec::<u8>::new());
+        assert_eq!(ports(parse_location_path("PCIROOT(0)#PCI(0102)#PCI(0000)#USBROOT(0)#USB(6)#USB(1)#USB(4)#USB(3)")), vec![6, 1, 4, 3]);
+        assert_eq!(ports(parse_location_path("ACPI(_SB_)#ACPI(PCI0)")), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn the_same_ports_on_two_controllers_are_two_places() {
+        let windows = |root: &str| parse_location_path(&format!("{root}#USBROOT(0)#USB(6)#USB(1)#USB(4)#USB(4)")).unwrap();
+        let (a, b) = (windows("PCIROOT(0)#PCI(0102)#PCI(0000)"), windows("PCIROOT(0)#PCI(0801)#PCI(0003)"));
+        assert_eq!(a.controller, "PCIROOT(0)#PCI(0102)#PCI(0000)#USBROOT(0)", "the root hub itself is no port");
+        assert_eq!(a.ports, b.ports);
+        assert_ne!(a, b);
+        let module = UsbPlace { ports: vec![6, 2, 3], ..a.clone() };
+        assert_eq!(module.slot_in(&a).as_deref(), Some("2-3"));
+        assert_eq!(module.slot_in(&b), None, "the other controller's base is not this module's");
+        assert!(module.under(&base_root(&a).unwrap()) && !module.under(&base_root(&b).unwrap()));
+        // macOS: the top byte of the location; Linux: the bus
+        let (a, b) = (parse_location_id(0x0011_4400).unwrap(), parse_location_id(0x1411_4400).unwrap());
+        assert_eq!((a.controller.as_str(), b.controller.as_str()), ("00", "14"));
+        assert_eq!(a.ports, b.ports);
+        let (a, b) = (parse_libusb_path("5-1.1.4.4:1.0").unwrap(), parse_libusb_path("3-1.1.4.4:1.0").unwrap());
+        assert_eq!((a.controller.as_str(), b.controller.as_str()), ("5", "3"));
+        assert_eq!(a.ports, b.ports);
+    }
+
+    #[test]
+    fn a_place_is_the_same_after_the_settings_file() {
+        for s in ["PCIROOT(0)#PCI(0102)#PCI(0000)#USBROOT(0)/6.1.4.4", "14/1.2.3", "6.1.4.4"] {
+            assert_eq!(s.parse::<UsbPlace>().unwrap().to_string(), s);
+        }
+        assert_eq!("5/1.1".parse::<UsbPlace>().unwrap(), UsbPlace { controller: "5".into(), ports: vec![1, 1] });
+        let tag = |s: &str| s.parse::<UsbPlace>().unwrap().tag();
+        assert!(tag("5/1.1").len() == 8 && tag("5/1.1") == tag("5/1.1") && tag("5/1.1") != tag("3/1.1"));
+        assert!("5/".parse::<UsbPlace>().is_err() && "5/1.x".parse::<UsbPlace>().is_err());
+    }
+
+    #[test]
+    fn a_base_plugged_in_behind_another_has_a_top_of_its_own() {
+        let place = |ports: &[u8]| UsbPlace { controller: "0".into(), ports: ports.to_vec() };
+        let (first, behind) = (place(&[6, 1, 4, 4]), place(&[6, 2, 1, 1, 4, 4]));
+        let keys = place(&[6, 2, 1, 2, 3]);
+        assert_eq!((base_root(&first), base_root(&behind)), (Some(place(&[6])), Some(place(&[6, 2, 1]))));
+        // under both: whoever asks takes the longer one
+        assert!(keys.under(&base_root(&first).unwrap()) && keys.under(&base_root(&behind).unwrap()));
+        assert_eq!(keys.slot_in(&behind).as_deref(), Some("2-3"));
+        assert_eq!(base_root(&place(&[4, 4])), None, "too short to be a base's");
     }
 
     #[test]
     fn parses_macos_location_ids_measured_2026_10_13() {
-        assert_eq!(parse_location_id(0x0011_4300), vec![1, 1, 4, 3]); // knobs
-        assert_eq!(parse_location_id(0x0011_4400), vec![1, 1, 4, 4]); // base
-        assert_eq!(parse_location_id(0x0012_3000), vec![1, 2, 3]); // keys
-        assert_eq!(parse_location_id(0x0100_0000), Vec::<u8>::new());
-        assert_eq!(slot_in_base(&parse_location_id(0x0011_3400), &parse_location_id(0x0011_4400)).as_deref(), Some("1-3-4")); // dial
+        assert_eq!(ports(parse_location_id(0x0011_4300)), vec![1, 1, 4, 3]); // knobs
+        assert_eq!(ports(parse_location_id(0x0011_4400)), vec![1, 1, 4, 4]); // base
+        assert_eq!(ports(parse_location_id(0x0012_3000)), vec![1, 2, 3]); // keys
+        assert_eq!(ports(parse_location_id(0x0100_0000)), Vec::<u8>::new());
+        assert_eq!(slot_in_base(&ports(parse_location_id(0x0011_3400)), &ports(parse_location_id(0x0011_4400))).as_deref(), Some("1-3-4")); // dial
     }
 
     #[test]
     fn parses_libusb_paths() {
-        assert_eq!(parse_libusb_path("5-1.1.3.4:1.0"), vec![1, 1, 3, 4]);
-        assert_eq!(parse_libusb_path("1-2:1.0"), vec![2]);
-        assert_eq!(parse_libusb_path("/dev/hidraw3"), Vec::<u8>::new());
-        assert_eq!(parse_libusb_path("5-1.x.3:1.0"), Vec::<u8>::new());
+        assert_eq!(ports(parse_libusb_path("5-1.1.3.4:1.0")), vec![1, 1, 3, 4]);
+        assert_eq!(ports(parse_libusb_path("1-2:1.0")), vec![2]);
+        assert_eq!(ports(parse_libusb_path("/dev/hidraw3")), Vec::<u8>::new());
+        assert_eq!(ports(parse_libusb_path("5-1.x.3:1.0")), Vec::<u8>::new());
         // the same slots as on Windows and macOS: relative to the base, the root port drops out
-        assert_eq!(slot_in_base(&parse_libusb_path("5-1.1.3.4:1.0"), &parse_libusb_path("5-1.1.4.4:1.0")).as_deref(), Some("1-3-4"));
+        assert_eq!(slot_in_base(&ports(parse_libusb_path("5-1.1.3.4:1.0")), &ports(parse_libusb_path("5-1.1.4.4:1.0"))).as_deref(), Some("1-3-4"));
     }
 
     #[test]

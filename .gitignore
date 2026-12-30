@@ -27,6 +27,7 @@ app/public/looks/*
 !app/public/looks/calm-fireplace.*
 !app/public/looks/calm-lava-lamp.*
 !app/public/looks/calm-summer-night.*
+!app/public/looks/teardown.*
 !app/public/looks/clockwork.*
 !app/public/looks/newyear-midnight.*
 !app/public/looks/christmas-gingerbread.*
@@ -66,3 +67,5 @@ private/ab/*/co-nowego/makieta/film/
 private/ab/session74/co-nowego-2/d.html
 private/ab/session74/co-nowego-2/dane.js
 private/ab/session74/co-nowego-2/img*/
+private/ab/session79/x2-film/strona/x2.mp4
+private/funkcje-1-1/gotowe/out/

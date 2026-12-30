@@ -33,6 +33,14 @@ pub fn enabled(app: &AppHandle) -> bool {
     !pubkey(app).is_empty()
 }
 
+/// What a copy built from the source on Linux says instead of updating itself.
+const BUILT_BY_HAND: &str = "This HubDeck was built from the source, so it cannot update itself. Install the .deb or .rpm from the release page, or build it again.";
+
+/// Such a copy belongs to no package, and the updater would write the downloaded package over the program itself.
+fn built_by_hand() -> bool {
+    cfg!(target_os = "linux") && tauri::utils::platform::bundle_type().is_none()
+}
+
 async fn find(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
     if !enabled(app) {
         return Ok(None);
@@ -46,19 +54,43 @@ pub async fn update_check(app: AppHandle) -> Result<Option<UpdateInfo>, String> 
     Ok(find(&app).await?.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone().unwrap_or_default(), date: u.date.map(|d| d.to_string()) }))
 }
 
+/// Downloads the update, checks its signature and installs it. `older`: on the way back to an earlier version.
+async fn put_in(update: &tauri_plugin_updater::Update, older: bool) -> Result<(), String> {
+    let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    let bytes = {
+        let (bytes, done) = tauri::async_runtime::spawn_blocking(move || {
+            let done = crate::linux_package::install(&bytes, older);
+            (bytes, done)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if let Some(done) = done {
+            return done;
+        }
+        bytes
+    };
+    #[cfg(not(target_os = "linux"))]
+    let _ = older;
+    update.install(bytes).map_err(|e| e.to_string())
+}
+
 /// Download, verify and install the newer version, then restart. Only when the user asked.
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
+    if built_by_hand() {
+        return Err(BUILT_BY_HAND.into());
+    }
     let update = find(&app).await?.ok_or("no newer version")?;
     log::info!("installing HubDeck {}", update.version);
     // the installer ends this HubDeck (on Windows from inside download_and_install): the guard
     // must not start the old one again
     crate::guard::leaving();
-    if let Err(e) = update.download_and_install(|_, _| {}, || {}).await {
+    if let Err(e) = put_in(&update, false).await {
         if let (Ok(data), Ok(logs)) = (app.path().app_data_dir(), app.path().app_log_dir()) {
             crate::guard::spawn(&data, &logs);
         }
-        return Err(e.to_string());
+        return Err(e);
     }
     app.restart()
 }
@@ -77,13 +109,15 @@ fn version_of(tag: &str) -> Option<(u64, u64, u64)> {
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
-/// The newest published release older than `current` in a GitHub releases list: (version, notes).
-pub fn previous_release(releases: &serde_json::Value, current: &str) -> Option<(String, String)> {
+/// The newest published release older than `current` in a GitHub releases list: (version, notes). `packaged`: only one that
+/// brought a Linux package, for the versions before 1.1 have none to go back to.
+pub fn previous_release(releases: &serde_json::Value, current: &str, packaged: bool) -> Option<(String, String)> {
+    let has_package = |r: &serde_json::Value| r["assets"].as_array().is_some_and(|a| a.iter().any(|x| x["name"].as_str().is_some_and(|n| n.ends_with(".deb") || n.ends_with(".rpm"))));
     let now = version_of(current)?;
     releases
         .as_array()?
         .iter()
-        .filter(|r| r["draft"] != true && r["prerelease"] != true)
+        .filter(|r| r["draft"] != true && r["prerelease"] != true && (!packaged || has_package(r)))
         .filter_map(|r| {
             let tag = r["tag_name"].as_str()?;
             let v = version_of(tag)?;
@@ -108,7 +142,7 @@ pub async fn update_previous(app: AppHandle) -> Result<Option<UpdateInfo>, Strin
     })
     .await
     .map_err(|e| e.to_string())??;
-    Ok(previous_release(&list, &current).map(|(version, notes)| UpdateInfo { version, notes, date: None }))
+    Ok(previous_release(&list, &current, cfg!(target_os = "linux")).map(|(version, notes)| UpdateInfo { version, notes, date: None }))
 }
 
 /// Go back to `version`: the profiles are backed up first, then that release's signed update is
@@ -118,10 +152,18 @@ pub async fn update_rollback(app: AppHandle, version: String) -> Result<(), Stri
     if !enabled(&app) || version_of(&version).is_none() {
         return Err("no such version".into());
     }
+    if built_by_hand() {
+        return Err(BUILT_BY_HAND.into());
+    }
     if let Ok(data) = app.path().app_data_dir() {
         crate::engine::backup::create(&data, &format!("before going back to {version}")).map_err(|e| e.to_string())?;
     }
     let url: tauri::Url = format!("https://github.com/Przemotar/hubdeck/releases/download/v{version}/latest.json").parse().map_err(|e| format!("{e}"))?;
+    go_back(app, url, version).await
+}
+
+/// The version `version`, by the update file at `url`.
+pub async fn go_back(app: AppHandle, url: tauri::Url, version: String) -> Result<(), String> {
     let wanted = version.clone();
     let update = app
         .updater_builder()
@@ -137,11 +179,11 @@ pub async fn update_rollback(app: AppHandle, version: String) -> Result<(), Stri
         .ok_or_else(|| format!("version {version} has no update file"))?;
     log::info!("going back to HubDeck {}", update.version);
     crate::guard::leaving();
-    if let Err(e) = update.download_and_install(|_, _| {}, || {}).await {
+    if let Err(e) = put_in(&update, true).await {
         if let (Ok(data), Ok(logs)) = (app.path().app_data_dir(), app.path().app_log_dir()) {
             crate::guard::spawn(&data, &logs);
         }
-        return Err(e.to_string());
+        return Err(e);
     }
     app.restart()
 }
@@ -280,9 +322,18 @@ mod tests {
             {"tag_name": "v0.1.1", "draft": false, "prerelease": false, "body": "old"},
             {"tag_name": "v0.1.9", "draft": true, "prerelease": false, "body": "draft"}
         ]);
-        assert_eq!(previous_release(&list, "0.2.0"), Some(("0.1.2".into(), "fixes".into())));
-        assert_eq!(previous_release(&list, "0.1.1"), None);
-        assert_eq!(previous_release(&serde_json::json!([]), "0.1.0"), None);
+        assert_eq!(previous_release(&list, "0.2.0", false), Some(("0.1.2".into(), "fixes".into())));
+        assert_eq!(previous_release(&list, "0.1.1", false), None);
+        assert_eq!(previous_release(&serde_json::json!([]), "0.1.0", false), None);
+        // on Linux only a release that brought a package
+        let list = serde_json::json!([
+            {"tag_name": "v1.1.1", "body": "b", "assets": [{"name": "HubDeck_1.1.1_amd64.deb"}]},
+            {"tag_name": "v1.1.0", "body": "a", "assets": [{"name": "HubDeck-1.1.0-1.x86_64.rpm"}]},
+            {"tag_name": "v1.0.1", "body": "none", "assets": [{"name": "HubDeck_1.0.1_x64-setup.exe"}]}
+        ]);
+        assert_eq!(previous_release(&list, "1.1.1", true), Some(("1.1.0".into(), "a".into())));
+        assert_eq!(previous_release(&list, "1.1.0", true), None);
+        assert_eq!(previous_release(&list, "1.1.0", false), Some(("1.0.1".into(), "none".into())));
         assert_eq!(version_of("v0.10.2"), Some((0, 10, 2)));
         assert!(version_of("0.1.0-rc.6").is_none());
     }

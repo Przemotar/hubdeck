@@ -2,6 +2,7 @@ import { api, type DialStyle, editScreens, type IconMaterial, type Screens, setP
 import { useEffect, useState } from "react";
 import { getLanguage, t, useLanguage } from "../../i18n";
 import { askInWindow, open } from "../../confirm";
+import { HubsAll } from "../HubPart";
 import { Icon } from "../Icon";
 
 /** What HubDeck's own icons are made of (owner, 2026-12-21: enamel, with a choice in the app),
@@ -100,6 +101,7 @@ export function ScreensSettings() {
         </select>
       </div>
       <p className="help">{t("screens.help")}</p>
+      <HubsAll />
     </section>
   );
 }
@@ -178,6 +180,7 @@ export function DeckTextSettings() {
           <option value="12">{t("screens.hours12")}</option>
         </select>
         <p className="help">{t("screens.whenHelp")}</p>
+        <HubsAll />
       </div>
     </section>
   );
@@ -245,7 +248,7 @@ export function Backups() {
   useEffect(() => {
     load();
   }, []);
-  const reasons: Record<string, string> = { daily: t("backups.daily"), "before import": t("backups.beforeImport"), "before delete": t("backups.beforeDelete"), "before restore": t("backups.beforeRestore"), "by hand": t("backups.byHand") };
+  const reasons: Record<string, string> = { daily: t("backups.daily"), "before import": t("backups.beforeImport"), "before delete": t("backups.beforeDelete"), "before restore": t("backups.beforeRestore"), "before a second hub's profiles": t("backups.beforeHub"), "by hand": t("backups.byHand") };
   return (
     <section id="set-backups" className="sec">
       <div className="sec-head">

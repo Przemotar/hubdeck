@@ -11,12 +11,14 @@ pub mod assistant;
 pub mod audiodev;
 pub mod auto;
 pub mod backup;
+mod battery;
 pub mod beat;
 mod brightness;
 pub mod builder;
 pub mod call;
 pub mod calls;
 mod calm;
+mod camera;
 pub mod canvas;
 pub mod catch;
 pub mod changes;
@@ -24,6 +26,7 @@ pub mod check;
 pub mod cli;
 pub mod clips;
 pub mod commands;
+mod counter;
 mod crank;
 mod cutout;
 pub mod cutpick;
@@ -37,6 +40,7 @@ pub mod elevated;
 pub(crate) mod exec;
 pub mod faces;
 mod finetimer;
+mod fixed;
 mod foreground;
 pub mod gallery;
 pub mod game_icons;
@@ -52,6 +56,7 @@ pub mod ha_watch;
 pub mod homeassistant;
 pub(crate) mod hotkey;
 pub mod house;
+pub mod hubs;
 pub mod hush;
 pub mod iconpacks;
 mod icons;
@@ -60,7 +65,11 @@ pub mod images;
 pub mod insights;
 pub mod installed;
 mod jpeg;
+mod keep;
+mod lampfind;
+mod lamps;
 pub mod languages;
+mod later;
 mod leds;
 pub mod letter;
 mod lhm;
@@ -87,9 +96,11 @@ pub mod names;
 mod next;
 pub mod nudge;
 pub mod obs;
+mod opening;
 mod pace;
 mod peek;
 mod pet;
+mod place;
 pub mod plugins;
 pub(crate) mod presets;
 pub mod presses;
@@ -99,7 +110,9 @@ pub mod render;
 mod rest;
 pub mod rules;
 mod run;
+mod savedclip;
 mod saver;
+mod scenes;
 pub mod sdapps;
 pub mod sdcatalog;
 pub mod sdlocal;
@@ -117,6 +130,7 @@ pub mod solid;
 mod songs;
 pub mod sound;
 pub mod spotify;
+mod stacked;
 pub mod starter;
 pub mod states;
 mod steel;
@@ -127,6 +141,7 @@ mod test_presets;
 mod timer;
 pub mod tips;
 pub mod tour;
+mod traffic;
 mod turning;
 pub mod twitch;
 #[cfg(target_os = "linux")]
@@ -159,6 +174,7 @@ use crate::placements::Placements;
 pub use exec::InputEvent;
 use exec::{Executor, Feedback};
 use gestures::{Bound, Gestures, Held, accel_factor, fader_filter};
+use hubs::OnHub;
 use mh_protocol::report::{LedMode, LedTarget, Rgb};
 use profile::{Binding, Look, Profile, Store, control_id};
 use render::Renderer;
@@ -241,9 +257,19 @@ pub enum Msg {
     ProfilesChanged,
     /// The living deck reacts as if key `0..15` were pressed (an app's event, a walk, a film).
     CanvasPress(usize, bool),
+    /// The window shows this one of several hubs ([`Worker::hub_shown`]).
+    HubShown(String),
     /// A key's call over the network came back (it runs beside the deck): the key's place, and
     /// what to show on the deck or why it failed.
     CallDone(String, Result<Option<String>, String>),
+    /// A worker turned what a control asked for (`later.rs`); `place`: `<profile>|<control>`.
+    Turned {
+        place: String,
+        binding: Box<Binding>,
+        result: later::Turned,
+    },
+    /// Little is left in a mouse, earphones or a pad: its name and percent, said once (`battery.rs`).
+    LowBattery(String, u8),
     /// The app in front (exe file name) and its window title.
     Foreground {
         exe: String,
@@ -274,6 +300,12 @@ pub enum Msg {
     IntegrationValue {
         key: String,
         value: String,
+    },
+    /// The window of what a key opens is there, or it is not waited for any longer (`opening.rs`).
+    Opened {
+        place: String,
+        target: String,
+        came: bool,
     },
     /// An integration failed doing what a control asked for.
     IntegrationError {
@@ -370,7 +402,7 @@ pub fn effects_try(engine: tauri::State<'_, Engine>, effects: Option<profile::Ef
     {
         let mut s = engine.lock();
         s.effects_trial = match effects {
-            Some(fx) => Some((s.active.clone().ok_or("no active profile")?, fx, Instant::now() + Duration::from_secs(30), bare.unwrap_or(false))),
+            Some(fx) => Some((s.here().active.clone().ok_or("no active profile")?, fx, Instant::now() + Duration::from_secs(30), bare.unwrap_or(false))),
             None => None,
         };
         // a look tried is not a screensaver's preview (owner, 2026-10-30: Deck look showed the
@@ -422,6 +454,7 @@ pub fn saver_try(engine: tauri::State<'_, Engine>, effect: String, layers: Optio
     {
         let mut s = engine.lock();
         s.saver_preview_layers = layers.filter(|_| saver::preset(&effect).is_some());
+        s.saver_preview_on = None;
         s.saver_preview = Some((effect, Instant::now() + Duration::from_secs(20)));
     }
     let _ = engine.sender().send(Msg::ProfilesChanged);
@@ -509,11 +542,12 @@ pub struct PluginLook {
     pub strip: Option<String>,
 }
 
-/// A profile on the deck for a try, and what was showing before: (active, home, the app that took over).
+/// A profile on the deck for a try, on which hub, and what was showing there before.
 #[derive(Debug, Clone)]
 pub struct Trying {
     pub profile: String,
-    pub back: (Option<String>, Option<String>, Option<String>),
+    pub hub: usize,
+    pub back: OnHub,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -532,6 +566,30 @@ pub struct ProfileSummary {
     pub switch_in: bool,
     /// The colours of its first page's 15 keys, None where a key is empty: the profile's small picture in the window's list.
     pub keys: Vec<Option<String>>,
+    /// The hub it is for, one after the first ([`EngineState::hubs`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hub: Option<String>,
+}
+
+/// One of several hubs, as the window is told of it: what [`EngineState`] says of the first one, for each.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubState {
+    pub id: String,
+    /// The user's name for it; None = its place in the list.
+    pub name: Option<String>,
+    pub active: Option<String>,
+    pub fallback: Option<String>,
+    pub home: Option<String>,
+    pub auto_app: Option<String>,
+    pub page: Option<String>,
+    /// It wears the first hub's profile.
+    pub same: bool,
+    /// The parts of its look that are its own (`hubs::PARTS`); the others are as on the first hub.
+    pub own: Vec<&'static str>,
+    /// Pictures a second its scene is held to while the scenes together are too much for this computer; 0: it stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slowed: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -579,13 +637,20 @@ pub struct EngineState {
     pub comparing: Option<(usize, usize)>,
     /// Timers that ran out (the window names them and can stop them).
     pub ringing: Vec<Ringing>,
+    /// Every hub, the first one first; left out while there is one. What stands above is the first one's.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hubs: Vec<HubState>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineError {
+    /// As its profile names it.
     pub control: String,
     pub message: String,
+    /// The hub it is on, of several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hub: Option<String>,
 }
 
 /// The key panel calibration in progress: a draft geometry and the parameter the dial changes.
@@ -610,14 +675,15 @@ pub(crate) struct Shared {
     /// [`Shared::profile_now`]'s copy.
     profile_kept: Option<Arc<Profile>>,
     pub store: Store,
-    pub active: Option<String>,
-    /// The profile the user picked by hand (or the home profile at start).
-    pub home: Option<String>,
-    /// The app whose own profile is showing now.
-    pub auto_app: Option<String>,
+    /// What each hub shows, the first one first; one with one hub. Read by [`Shared::of`], [`Shared::at`] and their like.
+    on: Vec<OnHub>,
+    /// Whose control each number of the deck is.
+    seats: Arc<hubs::Seats>,
+    /// The hub the window shows: Look, the drafts, the tour and the assistant are about it.
+    window: usize,
+    /// See [`HubState::slowed`], by hub.
+    pub slowed: Vec<Option<u8>>,
     pub foreground: String,
-    /// Key page of the active profile on the deck; None = the main page.
-    pub page: Option<String>,
     pub calibration: Option<Calibration>,
     pub compare: Option<CompareVariant>,
     /// Game mode is on (the worker owns the arcade itself).
@@ -646,6 +712,8 @@ pub(crate) struct Shared {
     pub draft_compare: Option<(Vec<String>, usize)>,
     /// A screensaver shown on request for a moment (the tour's finale): its effect and until when.
     pub saver_preview: Option<(String, Instant)>,
+    /// The hub whose key asked for it; None: the one the window shows.
+    pub saver_preview_on: Option<usize>,
     /// A preset's layers for that preview (`saver::preset`).
     pub saver_preview_layers: Option<Vec<profile::Layer>>,
     /// A look tried on the deck from the Deck look view, not saved (a preset clicked, an element
@@ -706,22 +774,281 @@ fn worn_layers(layers: Vec<profile::Layer>) -> profile::Effects {
 }
 
 impl Shared {
+    /// As HubDeck starts: every hub with its home profile.
+    fn new(store: Store) -> Self {
+        let on = (0..store.settings.hubs.len().max(1)).map(|h| OnHub::start(&store, h)).collect();
+        Self {
+            profile_kept: None,
+            store,
+            on,
+            seats: Default::default(),
+            window: 0,
+            slowed: Vec::new(),
+            foreground: String::new(),
+            calibration: None,
+            compare: None,
+            playing: false,
+            games_request: None,
+            leds: HashMap::new(),
+            leds_out: HashMap::new(),
+            prompt: None,
+            status: None,
+            levels: HashMap::new(),
+            call_hold: false,
+            trying: None,
+            change: None,
+            draft_compare: None,
+            saver_preview: None,
+            saver_preview_on: None,
+            saver_preview_layers: None,
+            effects_trial: None,
+            tour_dry_run: false,
+            highlight: None,
+            ringing: Vec::new(),
+        }
+    }
+
     /// Another profile was picked during a try: the try is over, and not "interrupted by a restart" either
     /// (the note in the settings is for that; left there, the window offered to put the draft back at once).
     /// The caller saves the settings.
-    fn end_try(&mut self) -> bool {
+    fn end_try(&mut self, hub: usize) -> bool {
         self.store.settings.trying = None;
-        let was = self.trying.take().is_some();
+        let tried = self.trying.take();
+        let was = tried.is_some();
+        // picked on another hub: the one it was tried on shows its own again
+        if let Some(t) = tried.filter(|t| t.hub != hub) {
+            *self.of_mut(t.hub) = t.back;
+        }
         if was && self.draft_compare.take().is_some() {
             self.status = None;
         }
         was
     }
 
-    /// The active profile to read without the lock: the same copy while nothing in it changes. A deck in motion copied it whole at
+    pub fn hubs(&self) -> usize {
+        self.on.len()
+    }
+
+    /// The hub whose profile hub `hub` wears: its own, or the first one's.
+    fn wearer(&self, hub: usize) -> usize {
+        let same = self.store.settings.hubs.get(hub).is_some_and(|r| r.same);
+        if same || hub >= self.on.len() { 0 } else { hub }
+    }
+
+    /// Hub `hub`'s own id, whatever it wears.
+    pub fn id_of_hub(&self, hub: usize) -> Option<String> {
+        self.on.get(hub).map(|h| h.id.clone())
+    }
+
+    pub fn of(&self, hub: usize) -> &OnHub {
+        &self.on[self.wearer(hub)]
+    }
+
+    pub fn of_mut(&mut self, hub: usize) -> &mut OnHub {
+        self.store.laid.take();
+        let hub = self.wearer(hub);
+        &mut self.on[hub]
+    }
+
+    /// The hub the window shows: its number, and what it shows.
+    pub fn window(&self) -> usize {
+        self.wearer(self.window)
+    }
+
+    pub fn here(&self) -> &OnHub {
+        self.of(self.window)
+    }
+
+    pub fn show_hub(&mut self, hub: usize) {
+        self.window = hub.min(self.on.len() - 1);
+    }
+
+    /// The hub a command of the window is for: the one it names, else the one it shows.
+    pub fn hub_named(&self, id: Option<&str>) -> usize {
+        id.and_then(|id| self.on.iter().position(|h| h.id == id)).unwrap_or(self.window)
+    }
+
+    /// The id a new profile gets in [`Profile::hub`] to be for hub `hub`; None for the first one.
+    pub fn hub_id(&self, hub: usize) -> Option<String> {
+        Some(self.wearer(hub)).filter(|h| *h > 0).map(|h| self.on[h].id.clone())
+    }
+
+    /// A profile just made in the window: it is for the hub the window shows.
+    pub fn for_window(&self, p: Profile) -> Profile {
+        Profile { hub: self.hub_id(self.window), ..p }
+    }
+
+    /// Profile `id` is the one its hub starts with. The caller saves the settings.
+    pub fn set_home(&mut self, id: &str) {
+        let hub = self.store.profiles.get(id).map_or(0, |p| self.store.hub_of(p));
+        let settings = &mut self.store.settings;
+        match settings.hubs.get_mut(hub).filter(|_| hub > 0) {
+            Some(r) => r.own.home = Some(id.into()),
+            None => settings.fallback = Some(id.into()),
+        }
+    }
+
+    /// Changes what hub `hub` has of its own and saves it; None for the first one, whose own the settings are.
+    pub fn change_style<T>(&mut self, hub: usize, change: impl FnOnce(&mut hubs::HubStyle) -> T) -> Option<Result<T, String>> {
+        let done = change(self.store.settings.own_style(hub)?);
+        Some(self.store.save_settings().map(|()| done).map_err(|e| e.to_string()))
+    }
+
+    /// The window's name of a control (as the profile has it) under the deck's number.
+    pub fn deck_id(&self, control: &str) -> Option<String> {
+        self.seats.to_deck(self.window, control)
+    }
+
+    /// The hub profile `id` goes on; an error while that one shows the first hub's profile instead of its own.
+    pub fn hub_worn(&self, id: &str) -> Result<usize, String> {
+        let hub = self.store.profiles.get(id).map_or(0, |p| self.store.hub_of(p)).min(self.on.len() - 1);
+        if self.wearer(hub) == hub { Ok(hub) } else { Err(format!("{} shows the first hub's profile", hubs::name_of(&self.store.settings, hub))) }
+    }
+
+    /// The profile on hub `hub`, its controls under the deck's numbers: to read. Its file is `store.profiles`' own, by [`Shared::of`].
+    pub fn on_hub(&self, hub: usize) -> Option<&Profile> {
+        let file = |h: usize| self.of(h).active.as_ref().and_then(|id| self.store.profiles.get(id));
+        if self.on.len() == 1 {
+            return file(0);
+        }
+        self.laid().get(hub)?.as_deref()
+    }
+
+    fn laid(&self) -> &Vec<Option<Arc<Profile>>> {
+        let file = |h: usize| self.of(h).active.as_ref().and_then(|id| self.store.profiles.get(id));
+        self.store.laid.get_or_init(|| (0..self.on.len()).map(|h| file(h).map(|p| Arc::new(self.seats.lay(h, p)))).collect())
+    }
+
+    /// Every hub's profile, as [`Shared::on_hub`] gives it.
+    pub fn worn(&self) -> impl Iterator<Item = &Profile> {
+        (0..self.on.len()).filter_map(|h| self.on_hub(h))
+    }
+
+    /// The profile of the hub control `id` of the deck is on.
+    pub fn at(&self, id: &str) -> Option<&Profile> {
+        self.on_hub(self.seats.at(id))
+    }
+
+    /// What control `id` of the deck does.
+    pub fn binding(&self, id: &str) -> Option<&Binding> {
+        self.at(id)?.controls.get(id)
+    }
+
+    /// The id a control's binding has now: with the page its hub shows.
+    pub fn id_of(&self, control: &str) -> String {
+        control_id(self.of(self.seats.at(control)).page.as_deref(), control)
+    }
+
+    /// The profile and the name in it of control `id` of the deck: what is kept or looked up by a profile's control goes by these.
+    pub fn place(&self, id: &str) -> (String, String) {
+        let (hub, own) = self.seats.owner(id);
+        (self.of(hub).active.clone().unwrap_or_default(), own)
+    }
+
+    /// The profiles the hubs show, the first one's first.
+    pub fn shown_profiles(&self) -> Vec<&str> {
+        let mut all: Vec<&str> = (0..self.on.len()).filter_map(|h| self.of(h).active.as_deref()).collect();
+        all.dedup();
+        all
+    }
+
+    /// The user picked profile `id` for hub `hub`: app profiles give back to it. The caller saves the settings.
+    fn pick(&mut self, hub: usize, id: &str) {
+        let hub = self.wearer(hub);
+        let on = self.of_mut(hub);
+        on.home = Some(id.to_string());
+        on.auto_app = None;
+        *self.picked_mut(hub) = Some(id.to_string());
+    }
+
+    /// Where the settings keep the profile picked last on hub `hub`.
+    fn picked_mut(&mut self, hub: usize) -> &mut Option<String> {
+        let settings = &mut self.store.settings;
+        match settings.hubs.get_mut(hub).filter(|_| hub > 0) {
+            Some(r) => &mut r.own.active,
+            None => &mut settings.active,
+        }
+    }
+
+    /// The list of hubs as the device service has it now goes into the settings; the ones without a profile of their own. None: all is
+    /// known.
+    fn hubs_met(&mut self, hubs: Vec<hubs::HubRecord>) -> Option<Vec<usize>> {
+        let known = hubs::with_own(hubs, &self.store.settings.hubs);
+        let has = |id: &str| self.store.profiles.values().any(|p| p.hub.as_deref() == Some(id));
+        let new: Vec<usize> = (1..known.len()).filter(|h| !has(&known[*h].id)).collect();
+        if new.is_empty() && known == self.store.settings.hubs {
+            return None;
+        }
+        self.store.settings.hubs = known;
+        Some(new)
+    }
+
+    /// Their first profiles for the hubs `new`, and what every hub shows from now on. The caller saves the settings.
+    fn welcome(&mut self, new: &[usize], modules: &[crate::deck::ModuleInfo]) {
+        let seats = hubs::Seats::of(modules, &self.store.settings.hubs);
+        for hub in new {
+            let name = hubs::name_of(&self.store.settings, *hub);
+            let made = hubs::first_profiles(&self.store, &seats, *hub, &name);
+            let copy_of = |id: Option<&String>| made.iter().find(|(from, _)| from.is_some() && from.as_ref() == id).map(|(_, p)| p.id.clone());
+            let home = copy_of(self.store.fallback_id().as_ref()).or_else(|| made.first().map(|(_, p)| p.id.clone()));
+            let active = copy_of(self.of(0).active.as_ref()).or_else(|| home.clone());
+            let own = &mut self.store.settings.hubs[*hub].own;
+            (own.home, own.active) = (home, active);
+            log::info!("hub {}: {} profile(s) of its own", hub + 1, made.len());
+            for (_, p) in made {
+                if let Err(e) = self.store.save_profile(p) {
+                    log::warn!("a hub's first profile: {e}");
+                }
+            }
+        }
+        self.seats = Arc::new(seats);
+        self.know_hubs();
+    }
+
+    /// A hub was let go of and these are `left`; `first`: it was the first one, and how the one that is that now is turned.
+    fn hub_gone(&mut self, left: Vec<hubs::HubRecord>, first: Option<Option<i32>>) {
+        self.store.settings.hubs = hubs::with_own(left, &self.store.settings.hubs);
+        if let Some(turn) = first {
+            self.store.settings.first_is(turn);
+            self.on.remove(0);
+        }
+        self.know_hubs();
+    }
+
+    /// The hubs the settings know by now, in their order; one that was there goes on with what it shows.
+    fn know_hubs(&mut self) {
+        self.store.laid.take();
+        let window = self.on[self.window.min(self.on.len() - 1)].id.clone();
+        let mut on: Vec<OnHub> = (0..self.store.settings.hubs.len().max(1))
+            .map(|h| {
+                let fresh = OnHub::start(&self.store, h);
+                match self.on.iter().find(|o| o.id == fresh.id || h == 0 && o.id.is_empty()) {
+                    Some(was) => OnHub { id: fresh.id, ..was.clone() },
+                    None => OnHub { active: self.store.settings.hubs[h].own.active.clone().filter(|id| self.store.profiles.contains_key(id)).or(fresh.active), ..fresh },
+                }
+            })
+            .collect();
+        // a profile that is not there any more, or is another hub's by now
+        for (h, o) in on.iter_mut().enumerate() {
+            let own = |id: &String| self.store.profiles.get(id).is_some_and(|p| self.store.hub_of(p) == h);
+            if !o.active.as_ref().is_some_and(own) {
+                (o.active, o.page, o.auto_app) = (self.store.home_of(h), None, None);
+            }
+            if !o.home.as_ref().is_some_and(own) {
+                o.home.clone_from(&o.active);
+            }
+        }
+        self.window = on.iter().position(|o| o.id == window).unwrap_or(0);
+        self.on = on;
+    }
+
+    /// A hub's profile to read without the lock: the same copy while nothing in it changes. A deck in motion copied it whole at
     /// every turn of the engine, some hundred times a second (2026-12-23); to compare it takes no memory.
-    fn profile_now(&mut self) -> Option<Arc<Profile>> {
-        let now = self.active_profile()?;
+    fn profile_now(&mut self, hub: usize) -> Option<Arc<Profile>> {
+        if self.on.len() > 1 {
+            return self.laid().get(hub)?.clone();
+        }
+        let now = self.on_hub(0)?;
         if let Some(kept) = self.profile_kept.as_ref().filter(|kept| ***kept == *now) {
             return Some(kept.clone());
         }
@@ -737,37 +1064,35 @@ impl Shared {
             .as_ref()
             .and_then(|c| c.shown().target)
             .filter(own)
-            .or_else(|| self.active.clone().filter(own))
-            .or_else(|| self.home.clone().filter(own))
-            .or_else(|| self.store.fallback_id().filter(own))
-    }
-
-    fn active_profile(&self) -> Option<&Profile> {
-        self.active.as_ref().and_then(|id| self.store.profiles.get(id))
+            .or_else(|| self.here().active.clone().filter(own))
+            .or_else(|| self.here().home.clone().filter(own))
+            .or_else(|| self.store.home_of(self.window()).filter(own))
     }
 
     /// The layers of screensaver `effect`: a scene's, or a preset's (the profile's own look, or the
     /// layers that came with the preset: a preview's, the profile's own saver's, the shared one's),
     /// without answering presses.
-    pub fn saver_effects(&self, effect: &str) -> Option<profile::Effects> {
+    pub fn saver_effects(&self, hub: usize, effect: &str) -> Option<profile::Effects> {
         if let Some(fx) = saver::scene(effect) {
             return Some(fx);
         }
         let preset = saver::preset(effect)?;
         if preset.is_empty() {
-            return self.active_profile().and_then(|p| p.effects.as_ref()).filter(|e| e.active()).map(saver::still);
+            return self.on_hub(hub).and_then(|p| p.effects.as_ref()).filter(|e| e.active()).map(saver::still);
         }
         let previewing = self.saver_preview.as_ref().is_some_and(|(e, until)| e == effect && *until > Instant::now());
-        let own = self.active_profile().and_then(|p| p.saver.as_ref()).filter(|o| o.effect == effect).and_then(|o| o.layers.clone());
-        let layers = if previewing { self.saver_preview_layers.clone() } else { own.or_else(|| self.store.settings.saver_layers.clone()) }?;
+        let own = self.on_hub(hub).and_then(|p| p.saver.as_ref()).filter(|o| o.effect == effect).and_then(|o| o.layers.clone());
+        let layers = if previewing { self.saver_preview_layers.clone() } else { own.or_else(|| self.store.settings.saver_on(hub).layers) }?;
         Some(saver::still(&profile::Effects { layers, ..profile::Effects::default() })).filter(|e| e.active())
     }
 
     /// Every scene the profiles and the screensavers wear, with the one each brings for the dial (`canvas::warm_up`).
     fn worn_scenes(&self) -> Vec<String> {
         let own = self.store.profiles.values().flat_map(|p| p.effects.iter().cloned().chain(p.saver.iter().filter_map(|s| s.layers.clone()).map(worn_layers)));
-        let mut kinds: Vec<String> =
-            own.chain(self.store.settings.saver_layers.clone().map(worn_layers)).flat_map(|fx| fx.stack().into_iter().chain(dialscene::layer_of(&fx)).map(|l| l.kind).collect::<Vec<_>>()).collect();
+        let mut kinds: Vec<String> = own
+            .chain((0..self.on.len()).filter_map(|h| self.store.settings.saver_on(h).layers).map(worn_layers))
+            .flat_map(|fx| fx.stack().into_iter().chain(dialscene::layer_of(&fx)).map(|l| l.kind).collect::<Vec<_>>())
+            .collect();
         kinds.sort();
         kinds.dedup();
         kinds
@@ -798,6 +1123,7 @@ impl Shared {
                         ready: self.store.settings.ready.contains(&p.id),
                         switch_in: p.switch_in != Some(false),
                         keys: (0..15).map(|i| p.controls.get(&format!("keys.{i}")).map(|b| b.look.icon_color.clone().or_else(|| b.look.bg.clone()).unwrap_or_else(|| "#8b7cf6".into()))).collect(),
+                        hub: p.hub.clone().filter(|_| self.store.hub_of(p) > 0),
                     }
                 })
                 .collect(),
@@ -805,14 +1131,14 @@ impl Shared {
             change: self.change.as_ref().filter(|c| self.trying.as_ref().is_some_and(|t| c.is(&t.profile))).map(changes::Trial::shown),
             interrupted_try: self.store.settings.trying.clone().filter(|id| self.trying.is_none() && self.store.settings.drafts.contains(id) && self.store.profiles.contains_key(id)),
             comparing: self.draft_compare.as_ref().map(|(ids, i)| (i + 1, ids.len())),
-            active: self.active.clone(),
+            active: self.of(0).active.clone(),
             fallback: self.store.fallback_id(),
-            home: self.home.clone(),
-            auto_app: self.auto_app.clone(),
+            home: self.of(0).home.clone(),
+            auto_app: self.of(0).auto_app.clone(),
             pinned: self.store.settings.pinned,
             auto_switch: self.store.settings.auto_switch,
             foreground: self.foreground.clone(),
-            page: self.page.clone(),
+            page: self.of(0).page.clone(),
             onboarded: self.store.settings.onboarded,
             playing: self.playing,
             auto_made: self.store.settings.auto_made.clone(),
@@ -822,6 +1148,24 @@ impl Shared {
             auto_profiles: self.store.settings.auto_profiles,
             api_run: self.store.settings.api_run,
             ringing: self.ringing.clone(),
+            hubs: (0..self.on.len())
+                .filter(|_| self.on.len() > 1)
+                .map(|h| {
+                    let on = self.of(h).clone();
+                    HubState {
+                        id: self.on[h].id.clone(),
+                        name: self.store.settings.hubs.get(h).and_then(|r| r.name.clone()),
+                        active: on.active,
+                        fallback: self.store.home_of(self.wearer(h)),
+                        home: on.home,
+                        auto_app: on.auto_app,
+                        page: on.page,
+                        same: self.wearer(h) != h,
+                        own: self.store.settings.hubs.get(h).map(|r| r.own.style.own()).unwrap_or_default(),
+                        slowed: self.slowed.get(h).copied().flatten(),
+                    }
+                })
+                .collect(),
         }
     }
 }
@@ -897,35 +1241,7 @@ impl Engine {
             }
         }
         // HubDeck starts with the home profile at start; the user's pick replaces it until next time
-        let active = store.fallback_id();
-        let shared = Arc::new(Mutex::new(Shared {
-            profile_kept: None,
-            store,
-            home: active.clone(),
-            auto_app: None,
-            active,
-            foreground: String::new(),
-            page: None,
-            calibration: None,
-            compare: None,
-            playing: false,
-            games_request: None,
-            leds: HashMap::new(),
-            leds_out: HashMap::new(),
-            prompt: None,
-            status: None,
-            levels: HashMap::new(),
-            call_hold: false,
-            trying: None,
-            change: None,
-            draft_compare: None,
-            saver_preview: None,
-            saver_preview_layers: None,
-            effects_trial: None,
-            tour_dry_run: false,
-            highlight: None,
-            ringing: Vec::new(),
-        }));
+        let shared = Arc::new(Mutex::new(Shared::new(store)));
         let (tx, rx) = unbounded();
         let engine = Self { data_dir: data_dir.to_path_buf(), tx: tx.clone(), shared: shared.clone(), app: app.clone() };
         if engine.lock().store.settings.onboarded {
@@ -942,7 +1258,13 @@ impl Engine {
             feedback: None,
             slot_table: parse_slot_table(),
             dial_dirty: true,
+            scenes: vec![scenes::Scene::new()],
+            seats: Default::default(),
+            rule: Default::default(),
+            touched: 0,
+            drawn_for: 0,
             gestures: Gestures::default(),
+            stacked: stacked::Stacked::default(),
             held: Held::default(),
             scheduled: VecDeque::new(),
             levels: HashMap::new(),
@@ -953,8 +1275,6 @@ impl Engine {
             notify_until: None,
             rainbow_running: false,
             music_running: false,
-            music_glow: None,
-            music_edge: false,
             music_sent: HashMap::new(),
             leds_shown: HashMap::new(),
             in_call: None,
@@ -976,12 +1296,9 @@ impl Engine {
             away: pet::Break::default(),
             pet_frame: Instant::now(),
             pet_next: None,
-            dial_scene: None,
-            dial_scene_next: None,
             kinds_seen: Vec::new(),
-            answered: None,
-            motion: motion::Stage::default(),
             sheet: None,
+            sheet_hub: 0,
             sheet_answer: None,
             sheet_later: None,
             beside: None,
@@ -989,6 +1306,7 @@ impl Engine {
             pasted: None,
             desks: desks::Desks::start(data_dir),
             rest: Default::default(),
+            now_music: false,
             walk_songs: false,
             catch: catch::Catch::default(),
             catch_checked: Instant::now(),
@@ -998,15 +1316,11 @@ impl Engine {
             next: next::Next::new(Some(data_dir.join("next.json"))),
             hush: hush::Hush::start(data_dir),
             cuts: None,
-            cuts_sideways: [false; 2],
+            cuts_sideways: [false; api::DECK_MODULES],
             cut_stopped: None,
             cuts_told: None,
-            panel_moving: None,
             clips_checked: Instant::now() - CLIPS_WANTED_EVERY,
             windows_warmed: None,
-            motion_frame: 0,
-            motion_was: (false, false),
-            motion_lights: Instant::now(),
             moments: Default::default(),
             begun: Instant::now(),
             asking: leds::Asking::default(),
@@ -1037,18 +1351,13 @@ impl Engine {
             plugin_looks: HashMap::new(),
             fleet: agents::Fleet::default(),
             fleet_pulse: Instant::now(),
-            saver_on: false,
             saver_next: 0,
-            saver_running: String::new(),
-            keys_waiting: false,
-            keys_moved: Instant::now(),
             perf: Perf::new(),
             fleet_sweep: Instant::now(),
             fleet_alive: Instant::now(),
             plugin_leds: HashMap::new(),
             plugin_panel: None,
-            before_call: None,
-            no_canvas: None,
+            before_call: Vec::new(),
             toggles: load_toggles(data_dir),
             arcade: None,
             profiles_stamp: None,
@@ -1063,13 +1372,12 @@ impl Engine {
             highlight_shown: None,
             press_flash: None,
             press_springs: false,
-            canvas: None,
             pace: HashMap::new(),
-            canvas_frame: 0,
-            canvas_page: None,
             sent_panels: HashMap::new(),
             tiles: HashMap::new(),
             failed_keys: HashMap::new(),
+            openings: Default::default(),
+            keep: Default::default(),
         };
         std::thread::Builder::new().name("engine".into()).spawn(move || (finetimer::ahead(), worker.run(rx)).1).expect("spawn engine thread");
         let media_tx = tx.clone();
@@ -1083,8 +1391,10 @@ impl Engine {
             let s = engine.shared.lock().unwrap_or_else(|e| e.into_inner());
             obs::start(media_tx.clone(), s.store.settings.obs_url.clone().unwrap_or_else(|| obs::DEFAULT_URL.into()));
             homeassistant::start(media_tx.clone(), s.store.settings.ha_url.clone().unwrap_or_default());
-            twitch::start(media_tx.clone());
+            twitch::start(media_tx.clone(), s.store.settings.twitch_client_id.clone().unwrap_or_default());
             live::init(media_tx.clone());
+            camera::init(media_tx.clone());
+            lamps::init(media_tx.clone());
             // the user's own apps: HubDeck listens to their state (docs/APP-CONTRACT.md)
             states::init(media_tx.clone());
             states::connect_all(s.store.settings.apps.clone());
@@ -1148,8 +1458,8 @@ impl Engine {
         let _ = self.tx.send(Msg::Foreground { exe, title });
     }
 
-    pub fn test_song(&self, title: &str, artist: &str, cover: Option<(String, Vec<u8>)>, uri: &str, liked: Option<bool>) {
-        let _ = self.tx.send(Msg::TestSong(media::Track { title: title.into(), artist: artist.into(), playing: true, cover, position: None }));
+    pub fn test_song(&self, title: &str, artist: &str, cover: Option<(String, Vec<u8>)>, uri: &str, liked: Option<bool>, music: bool) {
+        let _ = self.tx.send(Msg::TestSong(media::Track { title: title.into(), artist: artist.into(), playing: true, cover, position: None, music }));
         if !uri.is_empty() {
             let _ = self.tx.send(Msg::SongKnown { title: title.into(), uri: uri.into(), liked });
         }
@@ -1186,27 +1496,70 @@ impl Engine {
     pub fn reload(&self) {
         {
             let mut s = self.lock();
-            let store = Store::load(&self.data_dir);
-            let active = s.active.clone().filter(|id| store.profiles.contains_key(id)).or_else(|| store.fallback_id());
-            let home = s.home.clone().filter(|id| store.profiles.contains_key(id)).or_else(|| active.clone());
+            let mut store = Store::load(&self.data_dir);
+            // which hubs there are is this computer's to say, not the backup's; each one's own things are the backup's
+            let now = std::mem::take(&mut s.store.settings.hubs);
+            store.settings.hubs = hubs::with_own(now, &store.settings.hubs);
             s.store = store;
-            s.active = active;
-            s.home = home;
-            s.page = None;
+            s.know_hubs();
+            for h in 0..s.hubs() {
+                s.of_mut(h).page = None;
+            }
+        }
+        // (profiles from before there was a second hub have none for it)
+        let hubs = self.lock().store.settings.hubs.clone();
+        self.hubs_known(hubs);
+        self.changed();
+    }
+
+    /// The device service found or let go of a hub, or its base sits elsewhere: the list as it has it now. A hub seen for the first
+    /// time gets its first profiles, after a backup.
+    pub fn hubs_known(&self, hubs: Vec<hubs::HubRecord>) {
+        let deck = self.deck().snapshot();
+        let Some(new) = self.lock().hubs_met(hubs) else { return };
+        if !new.is_empty()
+            && let Err(e) = backup::create(&self.data_dir, "before a second hub's profiles")
+        {
+            log::warn!("no backup before a hub's first profiles: {e}");
+        }
+        {
+            let mut s = self.lock();
+            s.welcome(&new, &deck.modules);
+            if let Err(e) = s.store.save_settings() {
+                log::warn!("hubs not saved: {e}");
+            }
         }
         self.changed();
     }
 
-    /// Show a key page of the active profile on the deck (None = the main page).
-    pub fn set_page(&self, page: Option<String>) -> Result<(), String> {
+    /// Lets go of a hub that is not attached (the window's "Forget this hub"): its settings go, its profiles stay.
+    pub fn forget_hub(&self, id: &str) -> Result<(), String> {
+        let deck = self.deck();
+        let first = deck.is_first_hub(id);
+        // a try on it would go back to what is not there any more
+        self.try_profile(None)?;
+        let turn = self.lock().store.settings.hubs.get(1).and_then(|r| r.turn);
+        let left = deck.forget_hub(id)?;
+        {
+            let mut s = self.lock();
+            s.hub_gone(left, first.then_some(turn));
+            s.store.save_settings().map_err(|e| e.to_string())?;
+        }
+        let _ = self.tx.send(Msg::DeckChanged);
+        self.changed();
+        Ok(())
+    }
+
+    /// Show a key page of the profile on hub `hub` (None = the main page).
+    pub fn set_page(&self, hub: usize, page: Option<String>) -> Result<(), String> {
         {
             let mut s = self.lock();
             if let Some(p) = &page
-                && !s.active_profile().is_some_and(|prof| prof.pages.iter().any(|x| &x.id == p))
+                && !s.on_hub(hub).is_some_and(|prof| prof.pages.iter().any(|x| &x.id == p))
             {
                 return Err(format!("no page {p}"));
             }
-            s.page = page;
+            s.of_mut(hub).page = page;
         }
         self.changed();
         Ok(())
@@ -1220,18 +1573,18 @@ impl Engine {
             if !s.store.profiles.contains_key(id) {
                 return Err(format!("no profile {id}"));
             }
-            if s.active.as_deref() != Some(id) {
-                s.page = None;
+            let hub = s.hub_worn(id)?;
+            let on = s.of_mut(hub);
+            if on.active.as_deref() != Some(id) {
+                on.page = None;
             }
             // a profile picked by hand during a try ends the try: the bar went on saying "Trying"
             // and a ready-made profile tried was never thrown away (2026-10-20)
-            s.end_try();
+            s.end_try(hub);
             // picked by hand: app profiles give back to it; HubDeck still starts on the home profile,
             // set only by "Set as home" (owner, 2026-10-22: a click made the profile home)
-            s.active = Some(id.to_string());
-            s.home = Some(id.to_string());
-            s.auto_app = None;
-            s.store.settings.active = Some(id.to_string());
+            s.of_mut(hub).active = Some(id.to_string());
+            s.pick(hub, id);
             s.store.save_settings().map_err(|e| e.to_string())?;
         }
         self.changed();
@@ -1248,20 +1601,28 @@ impl Engine {
                     if !s.store.profiles.contains_key(id) {
                         return Err(format!("no profile {id}"));
                     }
+                    let hub = s.hub_worn(id)?;
                     let back = match s.trying.take() {
-                        Some(t) => t.back,
-                        None => (s.active.clone(), s.home.clone(), s.auto_app.clone()),
+                        Some(t) if t.hub == hub => t.back,
+                        other => {
+                            // one tried on another hub: that hub goes back
+                            if let Some(t) = other {
+                                *s.of_mut(t.hub) = t.back;
+                            }
+                            OnHub { page: None, ..s.of(hub).clone() }
+                        }
                     };
-                    s.trying = Some(Trying { profile: id.to_string(), back });
+                    s.trying = Some(Trying { profile: id.to_string(), hub, back });
                     if s.store.settings.trying.as_deref() != Some(id) {
                         s.store.settings.trying = Some(id.to_string());
                         if let Err(e) = s.store.save_settings() {
                             log::warn!("settings: {e}");
                         }
                     }
-                    s.active = Some(id.to_string());
-                    s.auto_app = None;
-                    s.page = None;
+                    let on = s.of_mut(hub);
+                    on.active = Some(id.to_string());
+                    on.auto_app = None;
+                    on.page = None;
                 }
                 None => {
                     // the end of a try ends a comparison too, and its note on the dial
@@ -1278,11 +1639,8 @@ impl Engine {
                         self.changed();
                         return Ok(());
                     };
-                    let (active, home, auto_app) = t.back;
-                    s.active = active.filter(|a| s.store.profiles.contains_key(a)).or_else(|| s.store.fallback_id());
-                    s.home = home;
-                    s.auto_app = auto_app;
-                    s.page = None;
+                    let active = t.back.active.clone().filter(|a| s.store.profiles.contains_key(a)).or_else(|| s.store.home_of(t.hub));
+                    *s.of_mut(t.hub) = OnHub { active, ..t.back };
                 }
             }
         }
@@ -1464,9 +1822,11 @@ impl Engine {
             if pinned {
                 // what shows now stays; the start profile does not change ("Set as home" sets it;
                 // owner, 2026-10-22)
-                s.home = s.active.clone();
-                s.auto_app = None;
-                s.store.settings.active = s.active.clone();
+                for hub in 0..s.hubs() {
+                    if let Some(id) = s.of(hub).active.clone() {
+                        s.pick(hub, &id);
+                    }
+                }
             }
             s.store.save_settings().map_err(|e| e.to_string())?;
         }
@@ -1481,15 +1841,16 @@ fn publish_state(app: &AppHandle, state: EngineState) {
     crate::tray::refresh(app);
 }
 
-/// The profile that lists `exe` (a rule with a window title beats one for the app alone).
-fn profile_for_app(store: &Store, exe: &str, title: &str) -> Option<String> {
+/// The profile of hub `hub` that lists `exe` (a rule with a window title beats one for the app alone).
+fn profile_for_app(store: &Store, hub: usize, exe: &str, title: &str) -> Option<String> {
     // a draft never takes over: it is only a proposal until the user picks it; nor does a ready
     // profile the user has not switched on
     store
         .profiles
         .values()
-        .filter(|p| !store.settings.drafts.contains(&p.id) && p.switch_in != Some(false))
-        .filter_map(|p| p.app_match(exe, title).map(|rank| (rank, p)))
+        .filter(|p| !store.settings.drafts.contains(&p.id) && p.switch_in != Some(false) && store.hub_of(p) == hub && !store.is_stray(p))
+        // (one made for this very hub before one that came to it when the hub before was let go of)
+        .filter_map(|p| p.app_match(exe, title).map(|rank| ((rank, p.hub.is_some()), p)))
         .max_by_key(|(rank, _)| *rank)
         .map(|(_, p)| p.id.clone())
 }
@@ -1538,13 +1899,13 @@ fn put_version(store: &mut Store, id: &str, target: &str) -> Result<String, Stri
 /// the home profile again when an app's profile was showing and this app has none (`None`).
 /// Apps without a profile never switch anything; nothing switches while pinned or auto-switch is
 /// off. None = stay.
-fn switch_target(store: &Store, home: Option<&str>, active: Option<&str>, exe: &str, title: &str) -> Option<(String, Option<String>)> {
+fn switch_target(store: &Store, hub: usize, on: &OnHub, exe: &str, title: &str) -> Option<(String, Option<String>)> {
     if !store.settings.auto_switch || store.settings.pinned {
         return None;
     }
-    match profile_for_app(store, exe, title) {
+    match profile_for_app(store, hub, exe, title) {
         Some(id) => Some((id, Some(exe.to_string()))),
-        None => home.filter(|h| Some(*h) != active && store.profiles.contains_key(*h)).map(|h| (h.to_string(), None)),
+        None => on.home.clone().filter(|h| Some(h) != on.active.as_ref() && store.profiles.contains_key(h)).map(|h| (h, None)),
     }
 }
 
@@ -1621,7 +1982,7 @@ static KEYS_SENT_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 
 /// Key panel pictures sent by keys module (group) since the last `Perf` note: with two keys modules
 /// the log says each one's rate, so a user with two can tell whether the base keeps up.
-static KEYS_SENT_BY_MODULE: [std::sync::atomic::AtomicU64; api::SAME_KIND_MODULES] = [const { std::sync::atomic::AtomicU64::new(0) }; api::SAME_KIND_MODULES];
+static KEYS_SENT_BY_MODULE: [std::sync::atomic::AtomicU64; api::DECK_MODULES] = [const { std::sync::atomic::AtomicU64::new(0) }; api::DECK_MODULES];
 
 /// Where the key panel's frames spend their time since the window last asked ([`frame_cost`]):
 /// the frame cost debugger in the Living deck panel (owner, 2026-10-27: the ms each effect or
@@ -1731,7 +2092,9 @@ fn picture_failed() -> &'static Mutex<HashSet<String>> {
 
 /// A send that failed, in the log once in five seconds a module: one pulled off the deck fails twenty times a second
 /// until its reader notices, and a crash report was nothing but those lines (2026-12-20).
-fn send_failed(what: &str, id: &str, error: &dyn std::fmt::Display) {
+fn send_failed(what: &str, id: &str, module: &mh_device::Module, error: &mh_device::Error) {
+    let part = if what == "leds" { "leds" } else { "picture" };
+    insights::note_fault(&format!("{}.{part}.{}", module.kind().name(), error.code()));
     static SAID: Mutex<BTreeMap<String, (Option<Instant>, u32)>> = Mutex::new(BTreeMap::new());
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     let (at, more) = said.entry(format!("{what} {id}")).or_default();
@@ -1749,6 +2112,14 @@ fn picture_failures() -> Vec<String> {
     picture_failed().lock().unwrap_or_else(|e| e.into_inner()).drain().collect()
 }
 
+/// Clockwise degrees to turn a module's image so it reads upright on the desk: undo the module's own
+/// rotation in its slot (the user's arrangement, else the table's) and the turn of the hub it sits on
+/// (the same rule the settings window uses).
+pub(crate) fn content_rotation(m: &crate::deck::ModuleInfo, user: &BTreeMap<String, crate::placements::Placement>, table: &HashMap<String, i32>) -> i32 {
+    let rotation = m.slot.as_deref().map(|s| format!("{}@{s}", m.kind)).and_then(|key| user.get(&key).map(|p| p.rotation as i32).or_else(|| table.get(&key).copied())).unwrap_or(0);
+    (-(rotation + m.turn)).rem_euclid(360)
+}
+
 /// A test copy draws its virtual keys and dial for the window's mirror and sends them nowhere, so
 /// the window can be measured with the deck's pictures coming in (owner's pick 2a, 2026-10-16:
 /// the window as a stage of the release gate, on the test copy).
@@ -1756,15 +2127,18 @@ fn mirror_only() -> bool {
     crate::automation::get().is_some()
 }
 
+/// What ran on a test copy since a walk last asked (`GET /api/test/ran`).
+static RAN: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+
 /// Senders made so far, by screen and group (a second keys module or dial is group 1).
-static SENDERS: [[std::sync::OnceLock<PictureSender>; api::SAME_KIND_MODULES]; 2] = [const { [const { std::sync::OnceLock::new() }; api::SAME_KIND_MODULES] }; 2];
+static SENDERS: [[std::sync::OnceLock<PictureSender>; api::DECK_MODULES]; 2] = [const { [const { std::sync::OnceLock::new() }; api::DECK_MODULES] }; 2];
 
 /// Pictures for one module go through a sender of its own: two keys modules shared one slot, so the
 /// picture of one replaced the other's waiting one and a module lost frames (found 2026-11-02, from
 /// the code, while giving a second keys module keys of its own).
 fn picture_sender(screen: Screen, group: usize) -> &'static PictureSender {
     let i = screen as usize;
-    let group = group.min(api::SAME_KIND_MODULES - 1);
+    let group = group.min(api::DECK_MODULES - 1);
     SENDERS[i][group].get_or_init(|| {
         let slot: Arc<(Mutex<Option<Picture>>, std::sync::Condvar)> = Arc::new((Mutex::new(None), std::sync::Condvar::new()));
         let mine = slot.clone();
@@ -1807,7 +2181,7 @@ fn picture_sender(screen: Screen, group: usize) -> &'static PictureSender {
                     }
                     Err(None) => {}
                     Err(Some(e)) => {
-                        send_failed(&name, &id, &e);
+                        send_failed(&name, &id, &module, &e);
                         crate::module_check::note(&id, "picture failed", &e);
                         picture_failed().lock().unwrap_or_else(|e| e.into_inner()).insert(id);
                     }
@@ -1826,9 +2200,9 @@ fn picture_sender(screen: Screen, group: usize) -> &'static PictureSender {
     })
 }
 
-/// A picture waits to go out to any module of `screen` (see [`PictureSender::waiting`]).
-fn pictures_waiting(screen: Screen) -> bool {
-    SENDERS[screen as usize].iter().filter_map(|s| s.get()).any(PictureSender::waiting)
+/// A picture waits to go out to a module of `screen` whose group is one `of` those asked about (see [`PictureSender::waiting`]).
+fn pictures_waiting(screen: Screen, of: impl Fn(usize) -> bool) -> bool {
+    SENDERS[screen as usize].iter().enumerate().filter(|(group, _)| of(*group)).filter_map(|(_, s)| s.get()).any(PictureSender::waiting)
 }
 
 /// What the deck really got while things moved: pictures of the key panel and the dial, LED
@@ -1883,7 +2257,9 @@ impl Perf {
         let (dial_sent, dial_us) = sent(1);
         let by_module: Vec<u64> = KEYS_SENT_BY_MODULE.iter().map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
         let by_module = if by_module.iter().skip(1).any(|n| *n > 0) {
-            format!(" (by keys module: {})", by_module.iter().map(|n| format!("{:.1}/s", *n as f32 / secs)).collect::<Vec<_>>().join(", "))
+            // as many as one hub has places for, and more only when they send
+            let shown = by_module.iter().rposition(|n| *n > 0).map_or(0, |i| i + 1).max(api::SAME_KIND_MODULES);
+            format!(" (by keys module: {})", by_module.iter().take(shown).map(|n| format!("{:.1}/s", *n as f32 / secs)).collect::<Vec<_>>().join(", "))
         } else {
             String::new()
         };
@@ -1973,7 +2349,7 @@ fn led_sender() -> &'static LedSender {
                     continue;
                 }
                 if let Err(e) = module.send_all(&reports) {
-                    send_failed("leds", &id, &e);
+                    send_failed("leds", &id, &module, &e);
                     crate::module_check::note(&id, "lights failed", &e);
                     failures.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
                 }
@@ -2146,8 +2522,19 @@ struct Worker {
     sent: HashMap<String, String>,
     feedback: Option<(Feedback, Instant)>,
     slot_table: HashMap<String, i32>,
+    /// Every dial is to be drawn.
     dial_dirty: bool,
+    /// What moves on each hub, by its number; one with one hub.
+    scenes: Vec<scenes::Scene>,
+    seats: Arc<hubs::Seats>,
+    rule: scenes::Rule,
+    /// The hub used last: what a control says of itself is said there.
+    touched: usize,
+    /// The hub that is drawn now ([`Worker::draw_with`]).
+    drawn_for: usize,
     gestures: Gestures,
+    /// Keys that show their hold or double press now (`stacked.rs`).
+    stacked: stacked::Stacked,
     /// Controls held down whose binding hears the release, by the module's own name (`keys.3`): the control's
     /// id on its page and the binding.
     held: Held<(String, Binding)>,
@@ -2157,9 +2544,9 @@ struct Worker {
     levels: HashMap<String, f32>,
     /// What each module's LEDs were last set to (None = rainbow), so only changes are sent.
     leds_sent: HashMap<String, Option<leds::Lights>>,
-    /// Effects set by the "Lighting effect" action per module kind (`knobs`, `faders`, `base`),
-    /// until the profile changes.
-    lighting: HashMap<String, leds::Override>,
+    /// Effects set by the "Lighting effect" action per hub and module kind (`knobs`, `faders`, `base`),
+    /// until the hub's profile changes.
+    lighting: HashMap<(usize, &'static str), leds::Override>,
     /// Current mode index of each control bound to the modes action.
     modes: HashMap<String, usize>,
     /// The look the dial gallery shows (`gallery::at`).
@@ -2174,10 +2561,6 @@ struct Worker {
     rainbow_last: Instant,
     /// A light follows the music now (`beat.rs`): the LEDs are set every [`MUSIC_STEP`].
     music_running: bool,
-    /// The edge's music color and brightness of the last step, for the dial's ring.
-    music_glow: Option<(String, f32)>,
-    /// The edge follows the music (knobs and faders join it by their switch).
-    music_edge: bool,
     /// When each module last got a music brightness.
     music_sent: HashMap<String, Instant>,
     /// The LEDs of each module as set before the music's brightness (to tell a new color from a
@@ -2216,13 +2599,10 @@ struct Worker {
     pet_frame: Instant,
     /// When Mochi's next resting frame is due (the engine wakes for it); None without Mochi.
     pet_next: Option<Instant>,
-    /// The preset's scene behind the dial's face (`dialscene.rs`), and when its next picture is due.
-    dial_scene: Option<dialscene::DialScene>,
-    dial_scene_next: Option<Instant>,
-    /// The last press the lights answer, while they still do ([`leds::answer`]).
-    answered: Option<Instant>,
-    /// The open windows or the copied things over all the keys (`sheet.rs`), and what became of the window picked last.
+    /// The open windows or the copied things over all the keys of the hub that asked for them (`sheet.rs`), and what became of
+    /// the window picked last.
     sheet: Option<sheet::Sheet>,
+    sheet_hub: usize,
     sheet_answer: Option<sheet::Answer>,
     /// The desk while a question or the screensaver has the keys.
     sheet_later: Option<sheet::Sheet>,
@@ -2235,6 +2615,8 @@ struct Worker {
     desks: desks::Desks,
     /// How much is set of what the dial turns (`rest.rs`).
     rest: rest::Rest,
+    /// What plays now comes from a music program.
+    now_music: bool,
     /// A test copy plays a walk's songs (`Msg::TestSong`).
     walk_songs: bool,
     /// The programs the knobs caught, and when it was last seen whether any may.
@@ -2251,22 +2633,13 @@ struct Worker {
     /// The parts of windows on the keys to be seen now (`cutout.rs`), how each keys module lies, and when one of them
     /// stopped and the edge says so.
     cuts: Option<cutout::Cuts>,
-    cuts_sideways: [bool; 2],
+    cuts_sideways: [bool; api::DECK_MODULES],
     cut_stopped: Option<Instant>,
     /// The cut-outs that tell when they stop, on every page and profile.
     cuts_told: Option<cutout::Cuts>,
-    /// The keys as last drawn on the way to a page: another change of page goes on from there.
-    panel_moving: Option<Vec<u8>>,
     clips_checked: Instant,
     /// When the icons of the open windows were read ahead.
     windows_warmed: Option<Instant>,
-    /// What moves across the deck: a change of page, a new song's cover (`motion.rs`).
-    motion: motion::Stage,
-    /// Counts its pictures: each is a new one to send.
-    motion_frame: u64,
-    /// The keys moved, the light was on its way at the last look: what stands after them is drawn once more.
-    motion_was: (bool, bool),
-    motion_lights: Instant,
     /// What has the dial for now (`moments.rs`).
     moments: moments_deck::Desk,
     begun: Instant,
@@ -2329,15 +2702,8 @@ struct Worker {
     fleet: agents::Fleet,
     /// When the fleet keys last blinked, and when stale sessions were last dropped.
     fleet_pulse: Instant,
-    /// The screensaver runs (idle minutes passed; the first touch ends it).
-    saver_on: bool,
     /// The next effect a "Screensaver: Next" key shows.
     saver_next: usize,
-    /// The screensaver running now (its effect), to notice another one taking its place.
-    saver_running: String,
-    /// A moving key panel has a frame not drawn yet (USB was busy or it came too soon).
-    keys_waiting: bool,
-    keys_moved: Instant,
     /// What the deck really gets while things move, noted in the log every 10 s.
     perf: Perf,
     fleet_sweep: Instant,
@@ -2347,10 +2713,8 @@ struct Worker {
     plugin_leds: HashMap<String, (Rgb, String)>,
     /// A picture for the whole key panel set by a plugin or the API (data URI).
     plugin_panel: Option<(String, String)>,
-    /// The profile a call took the deck from, and the call's.
-    before_call: Option<(String, String)>,
-    /// When the canvas for the effects asked for could not be made.
-    no_canvas: Option<Instant>,
+    /// The hubs a call took, each with the profile it had and the call's.
+    before_call: Vec<(usize, String, String)>,
     /// Toggles that ran their first steps last (the next press runs the second), by
     /// `profile/control`; kept in `toggles.json` so a toggle shows the same side after a restart.
     toggles: HashMap<String, bool>,
@@ -2377,20 +2741,18 @@ struct Worker {
     press_flash: Option<(usize, Instant)>,
     /// Its icon is on the way back up.
     press_springs: bool,
-    /// The living deck's effects of the profile on screen (`canvas.rs`), kept between frames.
-    canvas: Option<canvas::Canvas>,
     /// The quality of each keys module's moving scene, by the module.
     pace: HashMap<String, pace::Pace>,
-    /// Pictures the canvas drew (each one is new, so it always goes out).
-    canvas_frame: u64,
-    /// The profile and page the canvas last drew: a new page of the same profile turns the cards.
-    canvas_page: Option<(String, Option<String>)>,
     /// The key panel's pixels as the deck has them now, per module: what changed goes out alone.
     sent_panels: HashMap<String, Vec<u8>>,
     /// The keys' drawings, by keys module.
     tiles: HashMap<String, render::Tiles>,
     /// Keys whose last press failed, by `profile|control id` without the gesture, and why.
     failed_keys: HashMap<String, String>,
+    /// The programs that open now, and why something did not work.
+    openings: opening::Openings,
+    /// An empty key held down.
+    keep: keep::Keep,
 }
 
 impl Worker {
@@ -2400,25 +2762,23 @@ impl Worker {
             line["pc"] = serde_json::json!({"cpu": s.cpu.round(), "gpu": s.gpu.map(f32::round), "ram": s.ram.round()});
         }
         let s = self.lock();
-        line["scene"] = serde_json::json!(s.active_profile().and_then(|p| s.shown_effects(p)).map(|fx| fx.stack().into_iter().map(|l| l.kind).collect::<Vec<_>>()));
-        line["saver"] = serde_json::json!(self.saver_on);
+        line["scene"] = serde_json::json!(s.on_hub(0).and_then(|p| s.shown_effects(p)).map(|fx| fx.stack().into_iter().map(|l| l.kind).collect::<Vec<_>>()));
+        line["saver"] = serde_json::json!(self.saving());
+        if self.several() {
+            line["hubs"] = serde_json::json!(self.scenes.iter().map(|s| scenes::STEPS[s.step]).collect::<Vec<_>>());
+        }
         line["window"] = serde_json::json!(!crate::tray::main_hidden());
     }
 
-    /// How far apart the dial's pictures go: a game's pace, a scene's behind its face, or the usual one.
-    fn dial_frame(&self) -> Duration {
+    /// How far apart hub `hub`'s dial pictures go: a game's pace, a scene's behind its face, or the usual one.
+    fn dial_frame(&self, hub: usize) -> Duration {
         if self.arcade.is_some() {
             Duration::from_millis(33)
-        } else if self.dial_scene.is_some() || self.turning.moves() {
-            dialscene::EVERY
+        } else if self.scenes[hub].dial_scene.is_some() || self.turning.moves() && (!self.several() || hub == self.touched) {
+            self.scenes[hub].dial_every()
         } else {
             DIAL_FRAME
         }
-    }
-
-    /// How far apart moving key pictures go: the living deck's pace while its canvas runs.
-    fn keys_every(&self) -> Duration {
-        if self.canvas.is_some() || self.motion_was.0 { CANVAS_EVERY } else { KEYS_MOVING_EVERY }
     }
 
     fn lock(&self) -> MutexGuard<'_, Shared> {
@@ -2429,12 +2789,18 @@ impl Worker {
         volume::init_thread();
         installed::scan_ahead();
         canvas::warm_up(self.lock().worn_scenes());
-        let mut last_dial = Instant::now() - DIAL_FRAME;
+        self.seat_hubs();
         let mut fine = finetimer::FineTimer::default();
         let mut busy_from: Option<Instant> = None;
         loop {
             if let Some(b) = busy_from.take() {
-                self.perf.busy += b.elapsed();
+                let worked = b.elapsed();
+                self.perf.busy += worked;
+                self.rule.busy += worked;
+            }
+            let secs = self.perf.since.elapsed().as_secs_f32();
+            if secs >= 10.0 {
+                self.note_rates(secs);
             }
             if let Some(mut line) = self.perf.note(self.samples.back().map(|s| s.cpu)) {
                 self.around(&mut line);
@@ -2460,25 +2826,32 @@ impl Worker {
             let wait = if self.music_running { wait.min(MUSIC_STEP) } else { wait };
             // a frame that waits, or the living deck moving: wake when the next may go (on the
             // 40 ms tick a 41.7 ms pace ran at 17.5 a second, 2026-10-26)
-            let pacing = self.keys_waiting || self.motion_was.0 || self.canvas.as_ref().is_some_and(|c| c.busy());
-            let wait = if pacing {
-                let gap = (self.keys_moved + self.keys_every()).saturating_duration_since(now);
-                let poll = if pictures_waiting(Screen::Keys) { Duration::from_millis(4) } else { gap };
-                wait.min(gap.max(poll)).max(Duration::from_millis(2))
-            } else {
-                wait
-            };
+            // (each hub at its own beat)
+            let (mut wait, mut pacing) = (wait, false);
+            for (h, scene) in self.scenes.iter().enumerate() {
+                if scene.keys_waiting || scene.motion_was.0 || scene.canvas.as_ref().is_some_and(|c| c.busy()) && !scene.stands() {
+                    pacing = true;
+                    let gap = (scene.keys_moved + self.keys_every(h)).saturating_duration_since(now);
+                    let poll = if self.keys_wait(h) { Duration::from_millis(4) } else { gap };
+                    wait = wait.min(gap.max(poll)).max(Duration::from_millis(2));
+                }
+            }
             // Mochi's next frame on time, not at the next tick
-            let wait = self.pet_next.map_or(wait, |at| wait.min(at.saturating_duration_since(now).max(Duration::from_millis(2))));
-            let wait = self.dial_scene_next.map_or(wait, |at| wait.min(at.saturating_duration_since(now).max(Duration::from_millis(2))));
-            // a dial picture held back by DIAL_FRAME goes when it may, not at the next wake
-            let dial_frame = self.dial_frame();
-            let wait = if self.dial_dirty { wait.min(dial_frame.saturating_sub(last_dial.elapsed()).max(Duration::from_millis(2))) } else { wait };
-            fine.want(pacing || self.turning.moves() || self.dial_scene_next.is_some() || self.pet_next.is_some() || !self.frames.is_empty() || self.music_running || self.arcade.is_some());
+            let mut wait = self.pet_next.map_or(wait, |at| wait.min(at.saturating_duration_since(now).max(Duration::from_millis(2))));
+            for (h, scene) in self.scenes.iter().enumerate() {
+                wait = scene.dial_scene_next.map_or(wait, |at| wait.min(at.saturating_duration_since(now).max(Duration::from_millis(2))));
+                // a dial picture held back by DIAL_FRAME goes when it may, not at the next wake
+                if self.dial_dirty || scene.dial_due {
+                    wait = wait.min(self.dial_frame(h).saturating_sub(scene.last_dial.elapsed()).max(Duration::from_millis(2)));
+                }
+            }
+            let any_dial_scene = self.scenes.iter().any(|s| s.dial_scene_next.is_some());
+            fine.want(pacing || self.turning.moves() || any_dial_scene || self.pet_next.is_some() || !self.frames.is_empty() || self.music_running || self.arcade.is_some());
             let playing = self.arcade.is_some();
             // under a sheet nothing moves unless a window does: standing still is no fault there
             let scenes = !self.blanked && !playing && self.sheet.is_none() && !self.hush.on();
-            self.perf.watch.moving(self.canvas.as_ref().is_some_and(|c| c.busy()) && scenes, self.dial_scene.is_some() && scenes);
+            let (keys_move, dial_moves) = (self.scenes.iter().any(|s| s.canvas.as_ref().is_some_and(|c| c.busy())), self.scenes.iter().any(|s| s.dial_scene.is_some()));
+            self.perf.watch.moving(keys_move && scenes, dial_moves && scenes);
             let asked = Instant::now();
             let first = rx.recv_timeout(wait);
             if first.is_err() {
@@ -2508,7 +2881,8 @@ impl Worker {
                         // only modules that came back get their backlight again: each set is a feature
                         // report the keys and dial sometimes never answer on macOS (2026-10-14: a turn of
                         // the base resent it and the keys timed out)
-                        let modules = self.deck.snapshot().modules;
+                        let deck = self.deck.snapshot();
+                        let modules = &deck.modules;
                         let present: HashSet<String> = modules.iter().map(|m| m.id.clone()).collect();
                         let kinds: Vec<&'static str> = modules.iter().map(|m| m.kind).collect();
                         for (kind, what) in self.kinds_seen.iter().filter(|k| !kinds.contains(k)).map(|k| (k, "off")).chain(kinds.iter().filter(|k| !self.kinds_seen.contains(k)).map(|k| (k, "on"))) {
@@ -2519,18 +2893,27 @@ impl Worker {
                         // a module that came off under a finger never says that the key came up: "talk
                         // while held" left the microphone on (his keys drop off USB for 2 s now and then)
                         let firsts: Vec<(&str, u16)> = modules.iter().map(|m| (m.kind, m.first)).collect();
+                        self.stacked.let_go(|c| !gestures::attached(&firsts, c));
                         for (id, binding) in self.held.lost(|c| !gestures::attached(&firsts, c)) {
                             log::info!("{id}: its module came off while it was held, so it comes up now");
                             self.fire_binding(&id, &binding, InputEvent::Press(false));
                         }
                         self.grip_lost(|c| gestures::attached(&firsts, c));
                         self.desk_lost(|c| gestures::attached(&firsts, c));
+                        self.keep_lost(|c| gestures::attached(&firsts, c));
+                        // (what came off under a finger was let go of as the control it was)
+                        let hubs = self.scenes.len();
+                        self.seat_hubs();
                         if let Some(open) = &mut self.sheet {
                             open.let_go();
                         }
                         self.redraw_keys();
                         self.update_leds();
                         self.dial_dirty = true;
+                        if self.several() || hubs > 1 {
+                            // the plugins' controls and the values to fetch are of other numbers now
+                            self.want_integrations();
+                        }
                     }
                     Msg::CallDone(place, result) => {
                         let was_failed = self.failed_keys.contains_key(&place);
@@ -2544,8 +2927,9 @@ impl Worker {
                             Err(message) => {
                                 log::warn!("{place}: {message}");
                                 // the window says it too, as for an action run here
-                                let control = place.split_once('|').map_or("", |(_, c)| c).to_string();
-                                let _ = self.app.emit(ERROR_EVENT, EngineError { control, message: message.clone() });
+                                let control = place.split_once('|').map_or("", |(_, c)| c);
+                                self.tell_error(self.of_place(&place).0, control, &message);
+                                self.trouble(&place, &message);
                                 if place.rsplit(['/', '|']).next().is_some_and(|c| c.starts_with("keys.")) {
                                     self.failed_keys.insert(place.clone(), message);
                                 }
@@ -2555,24 +2939,39 @@ impl Worker {
                             self.redraw_keys();
                         }
                     }
+                    Msg::HubShown(hub) => {
+                        // its picture goes to the window at once, also when it stands still
+                        for m in self.deck.snapshot().modules.iter().filter(|m| m.kind == "keys" && m.hub.as_deref() == Some(&hub)) {
+                            self.sent.remove(&m.id);
+                        }
+                        let at = self.lock().window;
+                        if at < self.scenes.len() {
+                            self.use_hub(at);
+                        }
+                        self.redraw_keys();
+                    }
+                    Msg::Turned { place, binding, result } => self.turned_later(&place, &binding, result),
+                    Msg::LowBattery(name, left) => self.low_battery(name, left),
                     Msg::CanvasPress(key, like) => {
-                        if let Some(d) = &mut self.dial_scene {
+                        let hub = self.lock().window.min(self.scenes.len() - 1);
+                        let scene = &mut self.scenes[hub];
+                        if let Some(d) = &mut scene.dial_scene {
                             d.press(key);
                         }
-                        if let Some(c) = &mut self.canvas {
+                        if let Some(c) = &mut scene.canvas {
                             c.press(key);
                             if like {
                                 c.like(key);
                             }
                             if c.lights_answer() {
-                                self.answered = Some(Instant::now());
+                                scene.answered = Some(Instant::now());
                             }
                             self.redraw_keys();
                         }
                     }
                     Msg::WindowTouched => {
                         self.last_deck_input = Instant::now();
-                        if self.saver_on {
+                        if self.saving() {
                             log::info!("screensaver off (the window)");
                             self.end_saver();
                         }
@@ -2598,7 +2997,7 @@ impl Worker {
                     Msg::StopTimer { profile, control } => self.stop_timer(profile, control),
                     Msg::Notify { rgb, seconds } => {
                         self.notify_until = Some(Instant::now() + Duration::from_secs(seconds.clamp(1, 120)));
-                        self.set_lighting(exec::Lighting { target: "base".into(), effect: Some(leds::Override { mode: LedMode::Breathing, rgb, speed: 85 }) });
+                        self.set_lighting(None, exec::Lighting { target: "base".into(), effect: Some(leds::Override { mode: LedMode::Breathing, rgb, speed: 85 }) });
                     }
                     Msg::Locked(locked) => {
                         if locked {
@@ -2678,9 +3077,11 @@ impl Worker {
                         let items = Self::input_items(picked.names.clone());
                         self.chose(picked, items);
                     }
+                    Msg::Opened { place, target, came } => self.opening_ends(&place, &target, came),
                     Msg::IntegrationError { source, message } => {
                         log::warn!("{source}: {message}");
-                        let _ = self.app.emit(ERROR_EVENT, EngineError { control: source, message });
+                        self.service_trouble(&source, &message);
+                        self.tell_error(None, &source, &message);
                     }
                     Msg::Level { control, value } => {
                         self.levels.insert(control, value as f32 / 100.0);
@@ -2732,6 +3133,8 @@ impl Worker {
             self.pace_grip(now);
             self.pace_catch(now);
             self.pace_next(now);
+            self.pace_keep(now);
+            self.pace_openings(now);
             self.pace_crank(now);
             self.pace_hush();
             self.pace_sheet(now);
@@ -2739,6 +3142,7 @@ impl Worker {
             self.pace_desks(now);
             self.pace_rest();
             self.pace_cuts(now);
+            self.pace_scenes(now);
             self.animate(now);
             self.send_mirrors();
             if now.duration_since(self.last_folder_check) >= Duration::from_secs(4) {
@@ -2766,15 +3170,29 @@ impl Worker {
             }
             // only the newest dial state is drawn, at most every DIAL_FRAME
             // games animate the dial at up to 30 fps
-            let frame = self.dial_frame();
-            if self.dial_dirty && last_dial.elapsed() >= frame {
-                self.dial_dirty = false;
-                last_dial = on_beat(last_dial, frame, Instant::now());
-                self.turning.before_drawing();
-                self.redraw_dial();
-                self.turning.drawn();
-                // the wheel is still on its way
-                self.dial_dirty |= self.turning.moves();
+            if std::mem::take(&mut self.dial_dirty) {
+                // a scene that moves on another hub's dial takes the change into its next picture
+                let (several, touched) = (self.several(), self.touched);
+                self.scenes.iter_mut().enumerate().for_each(|(h, s)| s.dial_due |= !several || h == touched || s.dial_scene_next.is_none());
+            }
+            for hub in 0..self.scenes.len() {
+                let frame = self.dial_frame(hub);
+                if !self.scenes[hub].dial_due || self.scenes[hub].last_dial.elapsed() < frame {
+                    continue;
+                }
+                self.scenes[hub].dial_due = false;
+                self.scenes[hub].last_dial = on_beat(self.scenes[hub].last_dial, frame, Instant::now());
+                // what the hand turns is on one hub's dial
+                let turned = !self.several() || self.seats.at(&self.dial_by(self.touched)) == hub;
+                if turned {
+                    self.turning.before_drawing();
+                }
+                self.redraw_dial(hub);
+                if turned {
+                    self.turning.drawn();
+                    // the wheel is still on its way
+                    self.scenes[hub].dial_due |= self.turning.moves();
+                }
             }
         }
     }
@@ -2784,13 +3202,23 @@ impl Worker {
         // the rollers did nothing on the owner's Mac (2026-10-14): every turn shows in the log for now
         if control.starts_with("rollers") {
             let s = self.lock();
-            log::info!("input {control} {event:?} (profile {:?}, bound: {})", s.active, s.active_profile().is_some_and(|p| p.controls.contains_key(control)));
+            log::info!("input {control} {event:?} (profile {:?}, bound: {})", s.of(s.seats.at(control)).active, s.binding(control).is_some());
+        }
+        let hub = self.seats.at(control);
+        self.use_hub(hub);
+        // a key held to be looked at shows its own again
+        if matches!(event, InputEvent::Press(false)) && self.stacked.let_go(|c| c == control) {
+            self.redraw_keys();
         }
         // the end of a press goes to what was pressed, whatever the deck shows by now
         if matches!(event, InputEvent::Press(false))
             && let Some((id, binding)) = self.held.up(control)
         {
-            plugins::send_to("api", serde_json::json!({"event": "input", "control": id, "kind": "up", "value": null}));
+            let mut told = serde_json::json!({"event": "input", "control": id, "kind": "up", "value": null});
+            if self.several() {
+                told["hub"] = serde_json::json!(self.lock().id_of_hub(hub));
+            }
+            plugins::send_to("api", told);
             self.fire_binding(&id, &binding, event);
             return;
         }
@@ -2802,20 +3230,24 @@ impl Worker {
             self.dress_again();
             return;
         }
-        if self.saver_on {
+        if self.saving() {
             // the release of the key that asked for a preview is not a touch that ends it
             if matches!(event, InputEvent::Press(false)) {
                 return;
             }
             // the first touch only ends the screensaver (a preview too)
             log::info!("screensaver off (a touch on the deck)");
-            let read = control == "dial" && self.moment_over_saver();
+            let read = control == self.main_dial() && self.moment_over_saver();
+            let covered = self.scenes[hub].saver_on;
             self.end_saver();
             // but a moment read on the dial over the screensaver is answered by that touch
             if read {
                 self.moment_input(event);
             }
-            return;
+            // a hub without one shows its keys: what is pressed there is meant
+            if covered {
+                return;
+            }
         }
         if self.lock().calibration.is_some() {
             self.on_calibration_input(control, event);
@@ -2838,23 +3270,24 @@ impl Worker {
             }
         }
         // a new song's cover makes way for a press at once, and the press does its own job
-        if matches!(event, InputEvent::Press(true)) && self.motion.hide_song() {
+        if matches!(event, InputEvent::Press(true)) && self.scenes[hub].motion.hide_song() {
             self.redraw_keys();
         }
         // a key shows at once that its press arrived (owner's pick 1a, 2026-10-16)
         if let (Some(index), InputEvent::Press(true)) = (control.strip_prefix("keys.").and_then(|i| i.parse::<usize>().ok()), event) {
             self.press_flash = Some((index, Instant::now()));
             self.press_springs = false;
-            self.motion.press(index, Instant::now());
-            // the scene is on the main keys module only: a second module's key does not reach it
-            let main_first = self.deck.snapshot().modules.iter().filter(|m| m.kind == "keys").map(|m| usize::from(m.first)).min().unwrap_or(0);
-            if let (Some(c), Some(key)) = (&mut self.canvas, index.checked_sub(main_first).filter(|k| *k < 15)) {
+            // the scene is on the main keys module of its hub only: a second module's key does not reach it
+            let main_first = self.main_first(hub);
+            let scene = &mut self.scenes[hub];
+            scene.motion.press(index, Instant::now());
+            if let (Some(c), Some(key)) = (&mut scene.canvas, index.checked_sub(main_first).filter(|k| *k < 15)) {
                 c.press(key);
-                if let Some(d) = &mut self.dial_scene {
+                if let Some(d) = &mut scene.dial_scene {
                     d.press(key);
                 }
                 if c.lights_answer() {
-                    self.answered = Some(Instant::now());
+                    scene.answered = Some(Instant::now());
                 }
             }
             self.redraw_keys();
@@ -2862,17 +3295,19 @@ impl Worker {
         // what is touched while a draft is tried (for the assistant), and, if the user allowed
         // it, how often each control is used
         if matches!(event, InputEvent::Press(true) | InputEvent::Turn(_)) {
-            let (profile, trying, counting) = {
+            let (profile, own, trying, counting) = {
                 let s = self.lock();
-                let trying = s.trying.as_ref().map(|t| t.profile.clone());
-                (trying.clone().or_else(|| s.active.clone()).unwrap_or_default(), trying, s.store.settings.count_presses)
+                let (active, own) = s.place(control);
+                // (a draft tried on another hub is not what was touched)
+                let trying = s.trying.as_ref().filter(|t| t.hub == s.wearer(hub)).map(|t| t.profile.clone());
+                (trying.clone().unwrap_or(active), own, trying, s.store.settings.count_presses)
             };
-            presses::record(&profile, control, trying.as_deref(), counting);
+            presses::record(&profile, &own, trying.as_deref(), counting);
         }
         // comparing drafts: the dial flips between them (its own job waits until one is picked)
         let comparing = self.lock().draft_compare.as_ref().map(|(ids, i)| (ids.len(), *i));
         if let Some((n, i)) = comparing
-            && control == "dial"
+            && control == self.dial_by(self.lock().trying.as_ref().map_or(0, |t| t.hub))
         {
             if let InputEvent::Turn(d) = event {
                 let next = (i as i64 + d.signum() as i64).rem_euclid(n as i64) as usize;
@@ -2889,10 +3324,11 @@ impl Worker {
         // a question on the deck: a key with an option answers it, a dial press dismisses it
         let asking = self.lock().prompt.as_ref().filter(|p| p.waiting()).map(|p| p.options.len());
         if let Some(n) = asking
-            && (control.starts_with("keys.") || control == "dial")
+            && (control.starts_with("keys.") || control == self.main_dial())
         {
             if let InputEvent::Press(true) = event {
-                let choice = control.strip_prefix("keys.").and_then(|i| i.parse::<usize>().ok());
+                // (a key before the ones that ask is no option)
+                let choice = control.strip_prefix("keys.").and_then(|i| i.parse::<usize>().ok()).map(|i| i.checked_sub(self.asked_first()).unwrap_or(usize::MAX));
                 let answer = match choice {
                     Some(i) if i < n => Some(Some(i)),
                     Some(_) => None, // a key without an option
@@ -2914,25 +3350,30 @@ impl Worker {
         if control.starts_with("dial") {
             self.desk_note_seen();
         }
-        if control.starts_with("dial") && self.beside_input(event) {
+        if self.by_hand(control) && self.beside_input(event) {
             return;
         }
-        let id = {
-            let s = self.lock();
-            control_id(s.page.as_deref(), control)
-        };
+        let id = self.lock().id_of(control);
         // scripts on the local API hear every control
         let (kind, value) = match event {
             InputEvent::Press(down) => (if down { "down" } else { "up" }, serde_json::Value::Null),
             InputEvent::Turn(d) => ("turn", serde_json::json!(d)),
             InputEvent::Slide(v) => ("slide", serde_json::json!(v)),
         };
-        plugins::send_to("api", serde_json::json!({"event": "input", "control": id, "kind": kind, "value": value}));
+        let mut told = serde_json::json!({"event": "input", "control": id, "kind": kind, "value": value});
+        if self.several() {
+            told["hub"] = serde_json::json!(self.lock().id_of_hub(hub));
+        }
+        plugins::send_to("api", told);
         if matches!(event, InputEvent::Press(true)) && control.starts_with("keys.") {
             self.next_pressed(&id);
         }
         // a desk's key goes there when it comes up; held, it shows the desk (`desks.rs`)
         if self.desk_input(control, &id, event) {
+            return;
+        }
+        // an empty key held down keeps the place he is at (`keep.rs`)
+        if self.keep_input(control, &id, event) {
             return;
         }
         // a key held down lends the dial its one thing; it acts when it comes up (`grip.rs`)
@@ -2942,31 +3383,33 @@ impl Worker {
         if matches!(event, InputEvent::Press(true)) {
             self.like_on_deck(&id);
         }
-        if control == "dial" && self.crank_dial(event) {
+        if (control == "dial" || self.several() && self.by_hand(control)) && self.crank_dial(event) {
             return;
         }
         // what matters now has the dial: the touch is for it (`moments.rs`)
-        if control == "dial" && self.moment_input(event) {
+        if control == self.main_dial() && self.moment_input(event) {
             return;
         }
         match event {
             InputEvent::Press(down) => {
                 let (binding, mut bound) = {
                     let s = self.lock();
-                    let p = s.active_profile();
+                    let p = s.at(&id);
                     let has = |gesture: &str| p.is_some_and(|p| p.controls.contains_key(&format!("{id}:{gesture}")));
                     (p.and_then(|p| p.controls.get(&id)).cloned(), Bound { hold: has("hold"), double: has("double") })
                 };
                 // push-to-talk / push-to-mute act at once on both edges; hold and double press do not apply
-                if binding.is_some_and(|b| actions::while_held(&b.action, &b.params)) {
+                if binding.as_ref().is_some_and(|b| actions::while_held(&b.action, &b.params)) {
                     bound = Bound::default();
                 }
+                // a counter's hold sets it back, when it has nothing else to do
+                bound.hold |= binding.as_ref().is_some_and(|b| counter::on_hold(b).is_some());
                 if let Some(gesture) = self.gestures.press(&id, down, Instant::now(), bound) {
                     self.fire_gesture(&id, gesture, down);
                 }
             }
             InputEvent::Turn(d) => {
-                let accel = self.lock().active_profile().and_then(|p| p.controls.get(&id)).is_some_and(|b| b.accel);
+                let accel = self.lock().binding(&id).is_some_and(|b| b.accel);
                 let now = Instant::now();
                 let factor = match self.last_turn.insert(id.clone(), now) {
                     Some(last) if accel => accel_factor(now.duration_since(last)),
@@ -2987,22 +3430,23 @@ impl Worker {
     /// A Like (Spotify's): the living deck's heart. `id`: the control, with its page.
     fn like_on_deck(&mut self, id: &str) {
         let Some(index) = id.rsplit('/').next().and_then(|c| c.strip_prefix("keys.")).and_then(|i| i.parse::<usize>().ok()) else { return };
-        let like = self.lock().active_profile().and_then(|p| p.controls.get(id)).is_some_and(|b| b.action.ends_with(".like"));
-        if like && let Some(c) = &mut self.canvas {
+        let like = self.lock().binding(id).is_some_and(|b| b.action.ends_with(".like"));
+        let hub = self.seats.at(id);
+        // (on a further hub the key's place on its own keys)
+        let index = if self.several() { index.saturating_sub(self.main_first(hub)) } else { index };
+        if like && let Some(c) = &mut self.scenes[hub].canvas {
             c.like(index);
             self.redraw_keys();
         }
     }
 
-    /// The first number of the keys module the preset and the sheets are on.
-    fn main_first(&self) -> usize {
-        self.deck.snapshot().modules.iter().filter(|m| m.kind == "keys").map(|m| usize::from(m.first)).min().unwrap_or(0)
-    }
-
     /// Lay the open windows or the copied things over the keys (`sheet.rs`).
     fn open_sheet(&mut self, id: &str, binding: &Binding) {
         let control = id.rsplit('/').next().unwrap_or(id).split(':').next().unwrap_or(id).to_string();
-        let key = control.strip_prefix("keys.").and_then(|i| i.parse::<usize>().ok()).and_then(|i| i.checked_sub(self.main_first()));
+        // over the keys of the hub that asked; one without keys has it on the first one's
+        let hub = self.seats.at(id);
+        self.sheet_hub = if self.several() && self.keys_of(hub).next().is_none() { self.seats.key_on(self.asked_first()).unwrap_or(0) } else { hub };
+        let key = control.strip_prefix("keys.").and_then(|i| i.parse::<usize>().ok()).and_then(|i| i.checked_sub(self.main_first(self.sheet_hub)));
         let language = self.lock().store.settings.language.clone();
         self.sheet_later = None;
         // the screen's places are on all the keys: its own key closes it only where no dial can
@@ -3017,7 +3461,7 @@ impl Worker {
 
     /// Something has all the keys now: what a key held down began ends.
     fn keys_taken(&self) -> bool {
-        self.sheet.is_some() || self.blanked || self.saver_on || self.locked || self.arcade.is_some() || self.hush.on() || {
+        self.sheet.is_some() || self.blanked || self.saving() || self.locked || self.arcade.is_some() || self.hush.on() || {
             let s = self.lock();
             s.calibration.is_some() || s.prompt.as_ref().is_some_and(|p| p.waiting())
         }
@@ -3031,10 +3475,12 @@ impl Worker {
 
     /// While a sheet lies over the keys they are its own, and so is the dial. True: the press was the sheet's.
     fn sheet_input(&mut self, control: &str, event: InputEvent) -> bool {
-        let first = self.main_first();
+        let first = self.main_first(self.sheet_hub);
+        // with several hubs the dial that shows it turns it; another hub's keys and dial go on with their own
+        let dial = control.starts_with("dial") && (!self.several() || control == self.dial_by(self.sheet_hub));
         let Some(open) = &mut self.sheet else { return false };
         let key = control.strip_prefix("keys.").and_then(|i| i.parse::<usize>().ok()).and_then(|i| i.checked_sub(first)).filter(|k| *k < 15);
-        let turns = control.starts_with("dial") || control == open.by;
+        let turns = dial || control == open.by;
         match (key, event) {
             (Some(key), InputEvent::Press(down)) => match if down { open.press(key) } else { open.release(key) } {
                 // a look at a window ended
@@ -3123,7 +3569,7 @@ impl Worker {
                 self.dial_dirty = true;
             }
         }
-        if self.sheet_later.is_some() && !(self.saver_on || self.blanked || self.locked || self.arcade.is_some()) {
+        if self.sheet_later.is_some() && !(self.saving() || self.blanked || self.locked || self.arcade.is_some()) {
             let busy = {
                 let s = self.lock();
                 s.calibration.is_some() || s.prompt.as_ref().is_some_and(|p| p.waiting())
@@ -3143,7 +3589,7 @@ impl Worker {
             let s = self.lock();
             s.calibration.is_some() || s.prompt.as_ref().is_some_and(|p| p.waiting())
         };
-        if gone || taken || self.saver_on || self.blanked || self.locked || self.arcade.is_some() {
+        if gone || taken || self.saving() || self.blanked || self.locked || self.arcade.is_some() {
             // the desk makes way for a question or the screensaver and comes back after
             self.sheet_later = self.sheet.take_if(|s| s.stays());
             self.close_sheet();
@@ -3196,24 +3642,19 @@ impl Worker {
             }
             self.update_leds();
         }
-        let hidden = self.sheet.is_some() || self.saver_on || self.blanked || self.locked || self.arcade.is_some();
+        // (with several hubs a sheet covers one of them)
+        let hidden = self.sheet.is_some() && !self.several() || self.saving() || self.blanked || self.locked || self.arcade.is_some();
         let places: Vec<cutout::Place> = {
             let s = self.lock();
             let busy = hidden || s.calibration.is_some() || s.prompt.as_ref().is_some_and(|p| p.waiting());
-            let page = s.page.as_deref();
-            s.active_profile().filter(|_| !busy).map_or_else(Vec::new, |p| {
-                p.controls
-                    .iter()
-                    .filter(|(_, b)| b.action == cutout::ACTION)
-                    .filter_map(|(id, b)| {
-                        let (on, control) = id.split_once('/').map_or((None, id.as_str()), |(page, c)| (Some(page), c));
-                        let key = control.strip_prefix("keys.")?.parse::<usize>().ok()?;
-                        let spec = cutout::Spec::of(&b.params).filter(|_| on == page)?;
-                        Some(cutout::Place { control: id.clone(), spec, sideways: self.cuts_sideways[(key / 15).min(1)], tells: false })
-                    })
-                    .take(wins::SHOTS)
-                    .collect()
-            })
+            let on_page = |id: &String, b: &Binding| {
+                let (on, control) = id.split_once('/').map_or((None, id.as_str()), |(page, c)| (Some(page), c));
+                let key = control.strip_prefix("keys.")?.parse::<usize>().ok()?;
+                let spec = cutout::Spec::of(&b.params).filter(|_| on == s.of(s.seats.at(control)).page.as_deref())?;
+                Some(cutout::Place { control: id.clone(), spec, sideways: self.cuts_sideways[(key / 15).min(api::DECK_MODULES - 1)], tells: false })
+            };
+            let all = s.worn().filter(|_| !busy).flat_map(|p| p.controls.iter());
+            all.filter(|(_, b)| b.action == cutout::ACTION).filter_map(|(id, b)| on_page(id, b)).take(wins::SHOTS).collect()
         };
         if places.is_empty() {
             self.cuts = None;
@@ -3235,13 +3676,26 @@ impl Worker {
     /// Run what a gesture on `id` stands for. Held notes, plugin actions and "while held" hear its end too:
     /// when the control comes up, or at once for a tap that is known only after that.
     fn fire_gesture(&mut self, id: &str, gesture: gestures::Gesture, down: bool) {
+        // one that has something to show puts it on its key, and that is all it does
+        let profile = self.lock().at(id).filter(|_| gesture != gestures::Gesture::Tap).cloned();
+        if profile.is_some_and(|p| self.stacked.fired(&p, id, gesture)) {
+            self.redraw_keys();
+            // the tour listens for the gesture; a command's value waits for a press to allow it
+            let asks = |b: &Binding| b.action == live::ACTION && live::waits_for_yes(&b.params);
+            let s = self.lock();
+            if !s.tour_dry_run && !s.binding(&format!("{id}{}", gesture.suffix())).is_some_and(asks) {
+                return;
+            }
+        }
         let full = format!("{id}{}", gesture.suffix());
-        let hears = self
-            .lock()
-            .active_profile()
-            .and_then(|p| p.controls.get(&full))
-            .filter(|b| actions::while_held(&b.action, &b.params) || b.action == "midi.note" || plugins::is_plugin_action(&b.action))
-            .cloned();
+        if gesture == gestures::Gesture::Hold {
+            let own = self.lock().at(id).filter(|p| !p.controls.contains_key(&full)).and_then(|p| p.controls.get(id)).and_then(counter::on_hold);
+            if let Some(back) = own {
+                self.run_binding(id, &back, InputEvent::Press(true));
+                return;
+            }
+        }
+        let hears = self.lock().binding(&full).filter(|b| actions::while_held(&b.action, &b.params) || b.action == "midi.note" || plugins::is_plugin_action(&b.action)).cloned();
         self.fire(&full, InputEvent::Press(true));
         if let Some(binding) = hears {
             if down {
@@ -3257,7 +3711,8 @@ impl Worker {
         // the tour ticks gestures off as they happen: a hold or a double press anywhere ("One control,
         // many jobs"), and the dial's turn and press too ("Your dial, many faces")
         if self.lock().tour_dry_run {
-            let name = id.rsplit('/').next().unwrap_or(id);
+            let name = self.seats.owner(id).1;
+            let name = name.rsplit('/').next().unwrap_or(&name);
             let tick = if name.ends_with(":hold") || name.ends_with(":double") {
                 Some(name.to_string())
             } else if name == "dial" {
@@ -3278,7 +3733,7 @@ impl Worker {
         if caught.is_some() {
             self.catch.touched(id, Instant::now());
         }
-        let Some(binding) = caught.or_else(|| self.lock().active_profile().and_then(|p| p.controls.get(id).cloned())) else { return };
+        let Some(binding) = caught.or_else(|| self.lock().binding(id).cloned()) else { return };
         self.fire_binding(id, &binding, event);
     }
 
@@ -3290,12 +3745,20 @@ impl Worker {
             self.fire_binding("multi-action", step, InputEvent::Press(true));
         } else {
             self.run_binding("multi-action", step, InputEvent::Press(true));
+            // a lamp is switched when its key comes up, and a step has no such moment
+            if step.action == lamps::ACTION {
+                self.run_binding("multi-action", step, InputEvent::Press(false));
+            }
         }
     }
 
     /// Run a binding for the control `id`: the one it has now, or at the end of a press the one it had then.
     /// A `run` message's binding on no control has a place of its own as `id` (see `run.rs`).
     fn fire_binding(&mut self, id: &str, binding: &Binding, event: InputEvent) {
+        if crate::automation::get().is_some() {
+            let (profile, own) = self.lock().place(id);
+            RAN.lock().unwrap_or_else(|e| e.into_inner()).push(serde_json::json!({"profile": profile, "control": own, "event": format!("{event:?}")}));
+        }
         if binding.action == actions::GAMES {
             if matches!(event, InputEvent::Press(true)) {
                 self.set_playing(true);
@@ -3335,8 +3798,8 @@ impl Worker {
                     Some(win) => self.sheet_answer = Some(sheet::bring(win)),
                     None => {
                         if spec.is_none() {
-                            let profile = self.lock().active.clone().unwrap_or_default();
-                            cutpick::from_deck(&self.app, profile, id.to_string());
+                            let (profile, own) = self.lock().place(id);
+                            cutpick::from_deck(&self.app, profile, own);
                         }
                         let polish = self.lock().store.settings.language.starts_with("pl");
                         let says = match (spec.is_some(), polish) {
@@ -3354,7 +3817,7 @@ impl Worker {
         }
         if binding.action == actions::TOGGLE {
             if matches!(event, InputEvent::Press(true)) {
-                let key = toggle_key(self.lock().active.as_deref(), id);
+                let key = self.toggle_place(id);
                 let on = self.toggle_on(&key, binding);
                 let list = actions::steps_at(&binding.params, if on { "second" } else { "first" });
                 self.scheduled.extend(schedule_steps_list(Instant::now(), list));
@@ -3376,7 +3839,7 @@ impl Worker {
             plugins::input(&binding.action, id, &binding.params, event, binding.swap_turns);
             // a Stream Deck two-state action flips on key-up, as Stream Deck does
             if event == InputEvent::Press(false)
-                && self.lock().active_profile().and_then(|p| p.controls.get(id)).is_some_and(|b| b.action == binding.action)
+                && self.lock().binding(id).is_some_and(|b| b.action == binding.action)
                 && let Some(state) = sdplugins::toggle_after_key_up(&binding.action, id)
             {
                 self.plugin_looks.entry(id.to_string()).or_default().state = Some(state);
@@ -3439,11 +3902,11 @@ impl Worker {
             let s = self.lock();
             // apps another control sets: "every other app" leaves them alone
             let mapped = s
-                .active_profile()
-                .map(|p| {
-                    p.controls.values().filter(|b| b.action == "core.volume" && actions::param_str(&b.params, "target") == "app").map(|b| actions::param_str(&b.params, "app").to_string()).collect()
-                })
-                .unwrap_or_default();
+                .worn()
+                .flat_map(|p| p.controls.values())
+                .filter(|b| b.action == "core.volume" && actions::param_str(&b.params, "target") == "app")
+                .map(|b| actions::param_str(&b.params, "app").to_string())
+                .collect();
             (s.foreground.clone(), mapped)
         };
         // scrubbing a song with the dial: the ring moves at every detent, the player is told once
@@ -3465,21 +3928,44 @@ impl Worker {
         self.executor.foreground = foreground;
         mapped.extend(self.catch.controls().map(|(_, c)| c.path.rsplit(['\\', '/']).next().unwrap_or("").to_string()));
         self.executor.mapped = mapped;
+        let hub = self.seats.at(id);
+        let (active, own) = self.lock().place(id);
+        self.executor.place = format!("{active}|{own}");
         // a key's red corner: set when its press fails, gone when one works (the gesture's suffix
         // is not part of the key's place)
-        let active = self.lock().active.clone().unwrap_or_default();
-        let key_place = format!("{active}|{}", id.split(':').next().unwrap_or(id));
+        let key_place = format!("{active}|{}", own.split(':').next().unwrap_or(&own));
         // a call over the network (an HTTP key, an app's state key) runs beside the deck: a server
         // that did not answer held every picture until it gave up, up to 5 s (owner, 2026-10-28:
         // the bin key froze the deck for a moment; Windows tries a refused
         // local port for about 2 s)
         let state_call = binding.action == states::ACTION && !actions::param_str(&binding.params, "url").trim().is_empty();
         let opens = exec::opens(&binding.action);
-        if matches!(event, InputEvent::Press(true)) && (binding.action == actions::HTTP || state_call || opens) && !exec::test_copy_holds(&binding.action) {
+        let slow = exec::slow(&binding.action);
+        if matches!(event, InputEvent::Press(true)) {
+            self.opening_pressed(&key_place, binding);
+        }
+        if matches!(event, InputEvent::Press(true)) && (binding.action == actions::HTTP || state_call || opens || slow.is_some()) && (!exec::held_back(binding) || opens && opening::rehearsed()) {
+            if opens && !self.opening_begins(&key_place, binding) {
+                return;
+            }
+            if binding.action == savedclip::ACTION {
+                let says = sheet::Words::now().pick("Saving the clip", "Zapisuję klip", "クリップを保存中");
+                self.feedback = Some((Feedback { value: None, caption: says.into() }, Instant::now()));
+                self.dial_dirty = true;
+            }
             let (action, params, tx, place) = (binding.action.clone(), binding.params.clone(), self.app.state::<Engine>().sender(), key_place);
             std::thread::spawn(move || {
-                let result = if opens {
-                    exec::open(&action, &params).map(|()| None)
+                if opens {
+                    let target = actions::param_str(&params, if action == "core.game" { "game" } else { "target" }).to_string();
+                    let came = opening::run(&action, &params, |result| {
+                        insights::note_action(&action, false, result.is_err());
+                        let _ = tx.send(Msg::CallDone(place.clone(), result.map(|()| None)));
+                    });
+                    let _ = tx.send(Msg::Opened { place, target, came });
+                    return;
+                }
+                let result = if let Some(run) = slow {
+                    run(&params)
                 } else if state_call {
                     states::press(&params)
                 } else {
@@ -3494,7 +3980,13 @@ impl Worker {
             });
             return;
         }
-        let result = self.executor.run(binding, event);
+        let mut result = self.executor.run(binding, event);
+        if binding.action == counter::ACTION && result.as_ref().is_ok_and(|out| out.face) {
+            let files = counter::files(binding, &self.executor.place, self.lock().store.profiles.values());
+            if let Err(e) = counter::write(binding, &self.executor.place, &files) {
+                result = Err(e);
+            }
+        }
         if !matches!(event, InputEvent::Press(false)) {
             insights::note_action(&binding.action, !matches!(event, InputEvent::Press(_)), result.is_err());
         }
@@ -3505,6 +3997,7 @@ impl Worker {
             }
             Err(message) if key_place.rsplit(['/', '|']).next().is_some_and(|c| c.starts_with("keys.")) => {
                 self.failed_keys.insert(key_place.clone(), message.clone());
+                self.trouble(&key_place, message);
             }
             Err(_) => {}
         }
@@ -3514,8 +4007,12 @@ impl Worker {
         match result {
             Ok(out) => {
                 if let Some(page) = out.page {
-                    let page = if page == exec::NEXT_PAGE || page == exec::PREVIOUS_PAGE { self.page_beside(page == exec::NEXT_PAGE) } else { (!page.is_empty()).then_some(page) };
-                    self.show_page(page);
+                    let page = if page == exec::NEXT_PAGE || page == exec::PREVIOUS_PAGE { self.page_beside(hub, page == exec::NEXT_PAGE) } else { (!page.is_empty()).then_some(page) };
+                    self.show_page(hub, page);
+                    // a turn passes page after page: the dial says where the hand is, as with profiles
+                    if let InputEvent::Turn(d) = event {
+                        self.page_turned(hub, i32::from(if binding.action == "core.previousPage" { -d.signum() } else { d.signum() }));
+                    }
                 }
                 if let Some(profile) = out.switch_profile {
                     self.choose(&profile);
@@ -3523,13 +4020,15 @@ impl Worker {
                 if let Some(step) = out.profile_step {
                     let target = {
                         let s = self.lock();
+                        let on = s.wearer(hub);
                         // not through drafts still being chosen, nor the ready ones that are not switched on
                         let off = |p: &Profile| s.store.settings.drafts.contains(&p.id) || (p.switch_in == Some(false) && s.store.settings.ready.contains(&p.id));
-                        let shown = s.active.as_deref();
-                        let mut list: Vec<(String, String)> = s.store.profiles.values().filter(|p| !off(p) || shown == Some(p.id.as_str())).map(|p| (p.name.to_lowercase(), p.id.clone())).collect();
+                        let shown = s.of(on).active.as_deref();
+                        let mut list: Vec<(String, String)> =
+                            s.store.profiles.values().filter(|p| s.store.hub_of(p) == on).filter(|p| !off(p) || shown == Some(p.id.as_str())).map(|p| (p.name.to_lowercase(), p.id.clone())).collect();
                         list.sort();
                         let ordered: Vec<String> = list.into_iter().map(|(_, id)| id).collect();
-                        exec::step_profile(&ordered, s.active.as_deref(), step).map(|id| (id, ordered))
+                        exec::step_profile(&ordered, shown, step).map(|id| (id, ordered))
                     };
                     if let Some((id, ordered)) = target {
                         self.choose(&id);
@@ -3541,14 +4040,13 @@ impl Worker {
                     }
                 }
                 if let Some(cmd) = out.lighting {
-                    self.set_lighting(cmd);
+                    self.set_lighting(Some(hub), cmd);
                 }
                 if let Some(cmd) = out.timer {
-                    let control = id.split(':').next().unwrap_or(id).to_string();
+                    let control = own.split(':').next().unwrap_or(&own).to_string();
                     let total = timer::total_of(&binding.params);
                     let now = Instant::now();
-                    let profile_id = self.lock().active.clone().unwrap_or_default();
-                    let t = self.timers.entry((profile_id, control)).or_insert_with(|| timer::Timer::new(total));
+                    let t = self.timers.entry((active.clone(), control)).or_insert_with(|| timer::Timer::new(total));
                     if !t.running() && t.total != total && !matches!(cmd, timer::TimerCmd::Adjust(_)) && t.remaining(now) == t.total {
                         // its length was changed in the editor since
                         *t = timer::Timer::new(total);
@@ -3558,10 +4056,14 @@ impl Worker {
                     self.live_dirty = true;
                     self.update_leds();
                 }
+                if out.face {
+                    self.live_sig.clear();
+                    self.live_dirty = true;
+                }
                 if let Some(cmd) = out.clock {
                     let control = id.split(':').next().unwrap_or(id).to_string();
                     // the base control's own setting (a gesture's binding may carry other params)
-                    let own = self.lock().active_profile().and_then(|p| p.controls.get(&control).cloned()).unwrap_or_else(|| binding.clone());
+                    let own = self.lock().binding(&control).cloned().unwrap_or_else(|| binding.clone());
                     let (view, h12) = (actions::param_str(&own.params, "show").to_string(), actions::param_str(&own.params, "hours") == "12");
                     self.clocks.entry(control).or_default().apply(cmd, Instant::now(), &view, h12);
                     self.live_sig.clear();
@@ -3569,7 +4071,7 @@ impl Worker {
                 }
                 if let Some(cmd) = out.pomodoro {
                     let control = id.split(':').next().unwrap_or(id).to_string();
-                    let own = self.lock().active_profile().and_then(|p| p.controls.get(&control).cloned()).unwrap_or_else(|| binding.clone());
+                    let own = self.lock().binding(&control).cloned().unwrap_or_else(|| binding.clone());
                     self.pomodoros.entry(control).or_insert_with(|| timer::pomodoro_of(&own.params)).apply(cmd, Instant::now());
                     self.live_sig.clear();
                     self.live_dirty = true;
@@ -3591,7 +4093,9 @@ impl Worker {
                         self.saver_next += 1;
                         next.to_string()
                     };
-                    self.lock().saver_preview = Some((effect, Instant::now() + Duration::from_secs(12)));
+                    let mut s = self.lock();
+                    s.saver_preview = Some((effect, Instant::now() + Duration::from_secs(12)));
+                    s.saver_preview_on = Some(hub);
                 }
                 if let Some(cmd) = out.weather {
                     let control = id.split(':').next().unwrap_or(id).to_string();
@@ -3617,7 +4121,7 @@ impl Worker {
                 }
                 if let Some(step) = out.monitor_step {
                     let control = id.split(':').next().unwrap_or(id).to_string();
-                    let own = self.lock().active_profile().and_then(|p| p.controls.get(&control).cloned()).unwrap_or_else(|| binding.clone());
+                    let own = self.lock().binding(&control).cloned().unwrap_or_else(|| binding.clone());
                     let now = self.monitor_value(&control, &own).map(|(m, _)| m).unwrap_or(monitor::Metric::Cpu);
                     let at = monitor::Metric::CYCLE.iter().position(|m| *m == now).unwrap_or(0) as i32;
                     let next = monitor::Metric::CYCLE[(at + step).rem_euclid(monitor::Metric::CYCLE.len() as i32) as usize];
@@ -3667,30 +4171,50 @@ impl Worker {
             }
             Err(message) => {
                 log::warn!("{id}: {message}");
-                let _ = self.app.emit(ERROR_EVENT, EngineError { control: id.into(), message });
+                self.tell_error(Some(hub), &own, &message);
             }
         }
     }
 
+    /// The window says why something did not work: `control` as its profile names it.
+    fn tell_error(&self, hub: Option<usize>, control: &str, message: &str) {
+        let hub = hub.filter(|_| self.several()).and_then(|h| self.lock().id_of_hub(h));
+        let _ = self.app.emit(ERROR_EVENT, EngineError { control: control.into(), message: message.into(), hub });
+    }
+
+    /// The hub that shows the profile of a kept place (`<profile>|<control>`), and what its control is called on the deck.
+    fn of_place(&self, place: &str) -> (Option<usize>, String) {
+        let (profile, control) = place.split_once('|').unwrap_or(("", place));
+        let s = self.lock();
+        let hub = (0..s.hubs()).find(|h| s.of(*h).active.as_deref() == Some(profile));
+        (hub, hub.and_then(|h| s.seats.to_deck(h, control)).unwrap_or_else(|| control.to_string()))
+    }
+
+    /// [`toggle_key`] of a control of the deck.
+    fn toggle_place(&self, id: &str) -> String {
+        let (profile, own) = self.lock().place(id);
+        toggle_key(Some(&profile), &own)
+    }
+
     /// The page after (or before) the one shown, the main page counting as the first; it wraps,
     /// so one key steps through all of them.
-    fn page_beside(&self, next: bool) -> Option<String> {
+    fn page_beside(&self, hub: usize, next: bool) -> Option<String> {
         let s = self.lock();
         let mut all: Vec<Option<String>> = vec![None];
-        all.extend(s.active_profile().map(|p| p.pages.iter().map(|x| Some(x.id.clone())).collect::<Vec<_>>()).unwrap_or_default());
-        let at = all.iter().position(|x| *x == s.page).unwrap_or(0);
+        all.extend(s.on_hub(hub).map(|p| p.pages.iter().map(|x| Some(x.id.clone())).collect::<Vec<_>>()).unwrap_or_default());
+        let at = all.iter().position(|x| *x == s.of(hub).page).unwrap_or(0);
         let n = all.len();
         all[if next { (at + 1) % n } else { (at + n - 1) % n }].clone()
     }
 
-    fn show_page(&mut self, page: Option<String>) {
+    fn show_page(&mut self, hub: usize, page: Option<String>) {
         {
             let mut s = self.lock();
-            let exists = page.as_ref().is_none_or(|p| s.active_profile().is_some_and(|prof| prof.pages.iter().any(|x| &x.id == p)));
-            if !exists || s.page == page {
+            let exists = page.as_ref().is_none_or(|p| s.on_hub(hub).is_some_and(|prof| prof.pages.iter().any(|x| &x.id == p)));
+            if !exists || s.of(hub).page == page {
                 return;
             }
-            s.page = page;
+            s.of_mut(hub).page = page;
         }
         self.gestures.clear();
         self.next_page_came();
@@ -3738,83 +4262,96 @@ impl Worker {
         if self.lock().calibration.is_some() {
             return; // stay put while calibrating
         }
-        let (target, same_app) = {
+        // each hub that has a profile for it goes there; one that has none stays, or goes back to its own
+        let (targets, same_app) = {
             let mut s = self.lock();
             let same_app = s.foreground == exe;
             s.foreground = exe.clone();
             // during a call the deck stays on the call's profile
             // during a call or while a draft is tried the deck stays where it is
-            let target = if s.call_hold || s.trying.is_some() { None } else { switch_target(&s.store, s.home.as_deref(), s.active.as_deref(), &exe, &title) };
-            (target, same_app)
+            let stays = s.call_hold || s.trying.is_some();
+            let own = (0..s.hubs()).filter(|h| !stays && s.wearer(*h) == *h);
+            let targets: Vec<_> = own.filter_map(|h| Some((h, switch_target(&s.store, h, s.of(h), &exe, &title)?))).collect();
+            (targets, same_app)
         };
         if !same_app {
             self.game_front = starter::is_game(&exe, "");
         }
-        if !same_app && target.is_none() {
+        if !same_app && targets.iter().all(|(_, (_, app))| app.is_none()) && (targets.is_empty() || self.several()) {
             auto::on_foreground(&self.app, &exe, &title);
         }
         // only the title changed and it changes nothing: stay quiet (some apps retitle every second)
-        if same_app && target.as_ref().map(|(id, _)| id.as_str()) == self.lock().active.as_deref() {
-            return;
-        }
-        if let Some((_, app)) = &target {
-            self.lock().auto_app = app.clone();
-        }
-        match target.map(|(id, _)| id) {
-            Some(id) if self.lock().active.as_deref() != Some(id.as_str()) => {
-                let t = Instant::now();
-                self.activate(&id);
-                let name = self.lock().store.profiles.get(&id).map(|p| p.name.clone()).unwrap_or_default();
-                log::info!("foreground {exe} -> profile \"{name}\" drawn in {:?}", t.elapsed());
+        let goes: Vec<(usize, String)> = {
+            let mut s = self.lock();
+            if same_app && !targets.is_empty() && targets.iter().all(|(h, (id, _))| s.of(*h).active.as_ref() == Some(id)) {
+                return;
             }
-            _ => {
-                let state = self.lock().state();
-                publish_state(&self.app, state);
-            }
+            targets
+                .into_iter()
+                .filter_map(|(h, (id, app))| {
+                    s.of_mut(h).auto_app = app;
+                    (s.of(h).active.as_ref() != Some(&id)).then_some((h, id))
+                })
+                .collect()
+        };
+        if goes.is_empty() {
+            let state = self.lock().state();
+            publish_state(&self.app, state);
+        }
+        for (hub, id) in goes {
+            let t = Instant::now();
+            self.activate(hub, &id);
+            let name = self.lock().store.profiles.get(&id).map(|p| p.name.clone()).unwrap_or_default();
+            log::info!("foreground {exe} -> profile \"{name}\" drawn in {:?}", t.elapsed());
         }
     }
 
     /// The user picked a profile (on the deck, by a plugin): app profiles give back to it, then it
     /// shows. The start profile stays as it is ("Set as home" sets it; owner, 2026-10-22).
     fn choose(&mut self, id: &str) {
-        {
+        let hub = {
             let mut s = self.lock();
             if !s.store.profiles.contains_key(id) {
                 return;
             }
+            let hub = match s.hub_worn(id) {
+                Ok(hub) => hub,
+                Err(e) => return log::info!("not picked: {e}"),
+            };
             // as picking one in the window: a draft being tried is tried no more (the bar went on saying
             // "Trying" and no app switched the deck until Back; 2026-12-17)
-            let ended = s.trying.as_ref().is_some_and(|t| t.profile != id) && s.end_try();
-            s.home = Some(id.to_string());
-            s.auto_app = None;
-            if ended || s.store.settings.active.as_deref() != Some(id) {
-                s.store.settings.active = Some(id.to_string());
-                if let Err(e) = s.store.save_settings() {
-                    log::warn!("cannot save the picked profile: {e}");
-                }
+            let ended = s.trying.as_ref().is_some_and(|t| t.profile != id) && s.end_try(hub);
+            let new = s.picked_mut(hub).as_deref() != Some(id);
+            s.pick(hub, id);
+            if (ended || new)
+                && let Err(e) = s.store.save_settings()
+            {
+                log::warn!("cannot save the picked profile: {e}");
             }
-        }
+            hub
+        };
         let name = self.lock().store.profiles.get(id).map(|p| p.name.clone()).unwrap_or_default();
         log::info!("picked on the deck: profile \"{name}\"");
-        self.activate(id);
+        self.activate(hub, id);
     }
 
-    fn activate(&mut self, id: &str) {
+    fn activate(&mut self, hub: usize, id: &str) {
         let changed = {
             let mut s = self.lock();
             if !s.store.profiles.contains_key(id) {
                 return;
             }
-            let changed = s.active.as_deref() != Some(id);
+            let on = s.of_mut(hub);
+            let changed = on.active.as_deref() != Some(id);
             if changed {
-                s.page = None;
+                on.page = None;
             }
-            s.active = Some(id.to_string());
+            on.active = Some(id.to_string());
             changed
         };
         // effects from the "Lighting effect" action last until the profile changes
         if changed {
-            self.lighting.clear();
+            self.lighting.retain(|(on, _), _| *on != hub);
         }
         self.gestures.clear();
         self.redraw();
@@ -3824,27 +4361,33 @@ impl Worker {
         publish_state(&self.app, state);
     }
 
-    /// Clockwise degrees to turn a module's image so it reads upright on the desk: undo the
-    /// module's own rotation and the base's turn (the same rule the settings window uses).
-    fn content_rotation(&self, kind: &str, slot: Option<&str>, base_turn: i32, user: &BTreeMap<String, crate::placements::Placement>) -> i32 {
-        let rotation = slot.map(|s| format!("{kind}@{s}")).and_then(|key| user.get(&key).map(|p| p.rotation as i32).or_else(|| self.slot_table.get(&key).copied())).unwrap_or(0);
-        (-(rotation + base_turn)).rem_euclid(360)
-    }
-
     fn redraw(&mut self) {
         self.redraw_keys();
         self.dial_dirty = true;
     }
 
+    /// Every hub's keys. With several, a scene that moves on another hub than the one used last takes the change into its next
+    /// picture: a press would wait for all of them to be drawn before its action runs.
     fn redraw_keys(&mut self) {
         self.publish_looks();
         self.publish_saver();
+        for hub in 0..self.scenes.len() {
+            let next = self.several() && hub != self.touched && !self.blanked && self.arcade.is_none() && self.scenes[hub].canvas.is_some() && self.canvas_due(hub, Instant::now());
+            if next {
+                self.scenes[hub].keys_waiting = true;
+            } else {
+                self.draw_keys(hub);
+            }
+        }
+    }
+
+    /// Hub `hub`'s keys, drawn now: what changed goes out.
+    fn draw_keys(&mut self, hub: usize) {
+        let (started, drawn) = (Instant::now(), self.perf.panel);
         let snapshot = self.deck.snapshot();
         let user = self.app.state::<Placements>().all();
-        let (profile, page) = {
-            let mut s = self.lock();
-            (s.profile_now(), s.page.clone())
-        };
+        let (profile, page) = self.worn(hub);
+        self.draw_with(hub);
         let (geometry, calibrating, compare) = {
             let s = self.lock();
             match &s.calibration {
@@ -3854,11 +4397,17 @@ impl Worker {
         };
         // what keys' rules and label values read, once for this drawing (the lock is free here)
         let ruled = self.rules_now();
-        // the keys module with the lowest numbers is the main one: the living deck's preset and the
+        // the keys module with the lowest numbers is its hub's main one: the living deck's preset and the
         // screensaver show there, and the window mirrors it live; a second keys module shows its own
         // keys without the scene, and goes dark while the screensaver runs (owner, 2026-11-02)
-        let mirror_first = snapshot.modules.iter().filter(|m| m.kind == "keys").map(|m| usize::from(m.first)).min().unwrap_or(0);
-        for m in snapshot.modules.iter().filter(|m| m.kind == "keys") {
+        let main_first = self.main_first(hub);
+        // with several hubs the window mirrors the one it shows; one it shows without keys: the first one's
+        let mirrored = if self.several() { self.lock().window } else { 0 };
+        let mirrored = if self.several() && self.keys_of(mirrored).next().is_none() { self.seats.key_on(self.asked_first()).unwrap_or(0) } else { mirrored };
+        // a question and a game are on the first keys module there is
+        let asked_first = self.asked_first();
+        let seats = self.seats.clone();
+        for m in snapshot.modules.iter().filter(|m| m.kind == "keys" && seats.hub_of(&m.id) == hub) {
             // a test copy's virtual keys have no module: their picture is drawn for the window only
             let module = self.deck.module(&m.id);
             if module.is_none() && !mirror_only() {
@@ -3868,22 +4417,24 @@ impl Worker {
             // through a sender of its own
             let first = usize::from(m.first);
             let keys_group = first / 15;
-            let main_keys = first == mirror_first;
-            let rotation = self.content_rotation(m.kind, m.slot.as_deref(), snapshot.turn, &user);
-            self.cuts_sideways[keys_group.min(1)] = rotation % 180 != 0;
+            // its keys in the profile, for what is kept by a profile's control
+            let own_first = if self.several() { usize::from(m.own()) } else { first };
+            let main_keys = first == main_first;
+            let mirror = main_keys && hub == mirrored;
+            let rotation = content_rotation(m, &user, &self.slot_table);
+            self.cuts_sideways[keys_group.min(api::DECK_MODULES - 1)] = rotation % 180 != 0;
             let mut looks: Vec<Look> = (0..15)
                 .map(|i| {
                     let mut look = profile
                         .as_ref()
-                        .and_then(|p| p.controls.get(&control_id(page.as_deref(), &format!("keys.{}", first + i))))
-                        .map(|b| {
-                            let id = control_id(page.as_deref(), &format!("keys.{}", first + i));
+                        .and_then(|p| Some(self.face_id(p, page.as_deref(), first + i)).and_then(|id| Some((p.controls.get(&id)?, id))))
+                        .map(|(b, id)| {
                             let state = self
                                 .plugin_looks
                                 .get(&id)
                                 .and_then(|p| p.state)
                                 .map(|n| n == 1)
-                                .or_else(|| (b.action == actions::TOGGLE).then(|| self.toggle_on(&toggle_key(profile.as_ref().map(|p| p.id.as_str()), &id), b)))
+                                .or_else(|| (b.action == actions::TOGGLE).then(|| self.toggle_on(&self.toggle_place(&id), b)))
                                 .or_else(|| self.state_of(b));
                             // a Stream Deck action's state picks its picture, it is not HubDeck's red "on";
                             // nor is a key of two audio devices': both its icons say which one is in use
@@ -3914,6 +4465,9 @@ impl Worker {
                             }
                             if b.action == live::ACTION {
                                 return live::key_look(&b.params, look, live::value_key(&b.params).and_then(|k| self.values.get(&k)).map(String::as_str));
+                            }
+                            if b.action == savedclip::ACTION {
+                                return savedclip::key_look(&b.params, look);
                             }
                             if b.action == states::ACTION {
                                 let blink = (Instant::now().duration_since(self.fleet_sweep).as_millis() / agents::PULSE.as_millis()) % 2 == 1;
@@ -3962,7 +4516,7 @@ impl Worker {
                 })
                 .collect();
             // a question: its options on the first keys, the other keys dark (on the first keys module)
-            if let Some(prompt) = self.lock().prompt.clone().filter(|p| first == 0 && p.waiting()) {
+            if let Some(prompt) = self.lock().prompt.clone().filter(|p| first == asked_first && p.waiting()) {
                 looks = (0..15)
                     .map(|i| match prompt.options.get(i) {
                         Some(option) => Look { label: Some(option.clone()), bg: Some("#2b2540".into()), fg: Some("#ffffff".into()), ..Look::default() },
@@ -3984,7 +4538,7 @@ impl Worker {
                 (look.pressed, look.sprung) = if at.elapsed() < PRESS_DOWN { (true, false) } else { (false, true) };
             }
             for (i, look) in looks.iter_mut().enumerate() {
-                let place = format!("{}|{}", profile.as_ref().map_or("", |p| p.id.as_str()), control_id(page.as_deref(), &format!("keys.{}", first + i)));
+                let place = format!("{}|{}", profile.as_ref().map_or("", |p| p.id.as_str()), control_id(page.as_deref(), &format!("keys.{}", own_first + i)));
                 look.failed = self.failed_keys.contains_key(&place);
             }
             // the tour points at a key: it turns white (the label and icon stay readable)
@@ -3992,10 +4546,11 @@ impl Worker {
                 *look = Look { bg: Some(HIGHLIGHT.into()), fg: Some("#111018".into()), icon_color: None, style: None, image: None, ..look.clone() };
             }
             // a game plays on the first keys module; a second one keeps its keys
-            let game_screen = self.arcade.as_ref().filter(|_| first == 0).map(|a| a.screen(Instant::now()));
+            let game_screen = self.arcade.as_ref().filter(|_| first == asked_first).map(|a| a.screen(Instant::now()));
             // the screensaver: the living deck's layers of its scene on black keys
-            let saver_effect = if self.saver_on && game_screen.is_none() { Some(self.saver_pick().0) } else { None };
-            let saver_scene = saver_effect.as_deref().and_then(|e| self.lock().saver_effects(e));
+            let saver_on = self.scenes[hub].saver_on;
+            let saver_effect = if saver_on && game_screen.is_none() { Some(self.saver_pick(hub).0) } else { None };
+            let saver_scene = saver_effect.as_deref().and_then(|e| self.lock().saver_effects(hub, e));
             // or the user's own picture across the keys; a second keys module goes dark beside it
             let saver_picture = saver_effect.as_deref().and_then(saver::picture).map(|image| profile::PanelContent::Picture { image: image.to_string() });
             let saver_dark = saver_scene.is_some() || saver_picture.is_some();
@@ -4006,14 +4561,16 @@ impl Worker {
                 None => looks,
             };
             // the parts of windows: their pictures are laid over their keys, unless something else has the keys
-            let asked = self.lock().prompt.as_ref().is_some_and(|p| first == 0 && p.waiting());
+            let asked = self.lock().prompt.as_ref().is_some_and(|p| first == asked_first && p.waiting());
+            // a sheet lies over the keys of the hub that asked for it
+            let sheet_here = main_keys && self.sheet.is_some() && self.sheet_hub == hub;
             let cut_keys: Vec<(usize, String, Option<String>, bool)> = profile
                 .as_ref()
-                .filter(|_| self.cuts.is_some() && !asked && !bare && !saver_dark && !self.blanked && self.arcade.is_none() && !self.hush.on() && !(main_keys && self.sheet.is_some()))
+                .filter(|_| self.cuts.is_some() && !asked && !bare && !saver_dark && !self.blanked && self.arcade.is_none() && !self.hush.on() && !sheet_here)
                 .map_or_else(Vec::new, |p| {
                     (0..15)
                         .filter_map(|i| {
-                            let id = control_id(page.as_deref(), &format!("keys.{}", first + i));
+                            let id = self.face_id(p, page.as_deref(), first + i);
                             let b = p.controls.get(&id).filter(|b| b.action == cutout::ACTION)?;
                             Some((i, id, b.look.label.clone(), looks[i].pressed))
                         })
@@ -4022,13 +4579,13 @@ impl Worker {
             // the desks' keys: drawn over theirs, too
             let desk_keys = profile
                 .as_ref()
-                .filter(|_| !asked && !bare && !saver_dark && !self.blanked && self.arcade.is_none() && !self.hush.on() && !(main_keys && self.sheet.is_some()))
-                .map_or_else(Vec::new, |p| desks::Desks::keys(p, page.as_deref(), first, &looks, &self.lock().store.settings.language));
+                .filter(|_| !asked && !bare && !saver_dark && !self.blanked && self.arcade.is_none() && !self.hush.on() && !sheet_here)
+                .map_or_else(Vec::new, |p| desks::Desks::keys(p, page.as_deref(), first, own_first, &looks, &self.lock().store.settings.language));
             // screens off: black keys (the backlight is never set to 0, see apply_screens)
             // a sheet over the main keys: nothing is drawn behind it
             // someone is here: the key that said so alone on a dark deck, nothing behind it either
             let alone = self.hush.on() && !self.blanked;
-            let sheet = main_keys && self.sheet.is_some() || alone;
+            let sheet = sheet_here || alone;
             let looks = if alone {
                 let mut dark = vec![Look { bg: Some("#000000".into()), ..Look::default() }; 15];
                 if let Some(own) = self.hush.key().and_then(|k| k.checked_sub(first)).and_then(|i| dark.get_mut(i)) {
@@ -4064,18 +4621,29 @@ impl Worker {
                 self.sent.remove(&m.id);
                 continue;
             }
+            // a program that opens, a place being kept: a light at the key's edge
+            let edges = if sheet || self.blanked || saver_on || asked || bare || self.arcade.is_some() {
+                Vec::new()
+            } else {
+                self.key_edges(profile.as_ref().map_or("", |p| p.id.as_str()), page.as_deref(), first, own_first)
+            };
             // a held key has the dial: the others stand back
-            let held = self.lent_key().filter(|_| !sheet && !self.blanked && !saver_dark && self.arcade.is_none());
-            let lit = self.next_key(page.as_deref(), first).filter(|_| held.is_none() && !sheet && !self.blanked && !self.saver_on && self.arcade.is_none() && !self.hush.on());
+            // (those of its own hub)
+            let of_hub = |key: &usize| !self.several() || seats.key_on(*key) == Some(hub);
+            let held = self.lent_key().filter(of_hub).filter(|_| !sheet && !self.blanked && !saver_dark && self.arcade.is_none());
+            let lit = self.next_key(page.as_deref(), first).filter(|_| held.is_none() && !sheet && !self.blanked && !saver_on && self.arcade.is_none() && !self.hush.on());
             // so do they from a window looked at
-            let held = held.or_else(|| self.sheet.as_ref().filter(|_| main_keys)?.looked_at().map(|(key, ..)| first + key)).or_else(|| self.desk_looked().filter(|_| !sheet));
+            let held = held.or_else(|| self.sheet.as_ref().filter(|_| sheet_here)?.looked_at().map(|(key, ..)| first + key)).or_else(|| self.desk_looked().filter(of_hub).filter(|_| !sheet));
             // moving pictures keep the full quality too (owner, 2026-10-26; at 80 the encoder halved the colour and Firefox's icon showed it);
             // a living scene too heavy for 24 pictures a second goes a few steps lower, in full colour (`pace.rs`; owner, 2026-12-23)
             let gifs = looks.iter().any(|l| l.image.as_deref().is_some_and(|i| i.contains('#')));
             let motion = looks.iter().any(|l| l.t > 0.0);
             // the window plays GIFs itself; the screensaver and built-in motion it takes from here
             // (the screensaver drawn in the window grew WebView2 by 45 MB a minute, 2026-10-16)
-            self.keys_mirror_slow = WINDOW_PLAYS_GIFS && gifs && !motion && !self.saver_on;
+            // (of several hubs, the one it shows)
+            if m.hub.is_none() || mirror {
+                self.keys_mirror_slow = WINDOW_PLAYS_GIFS && gifs && !motion && !saver_on;
+            }
             let quality = (compare == Some(CompareVariant::C)).then_some(100);
             // one full-panel image: ~11 ms over USB and all keys change at once
             let mut tiles: Option<Vec<Arc<render::Tile>>> = None;
@@ -4098,44 +4666,48 @@ impl Worker {
                     let fx = saver_scene.as_ref().or(trial.as_ref()).filter(|e| e.active() && !self.blanked && !sheet && game_panel.is_none());
                     // a second keys module: plain keys, the main module's scene left as it is
                     let scene = main_keys && fx.is_some();
+                    // the presses are counted by the profile's own numbers
+                    let counted_first = if self.several() { own_first } else { 0 };
                     if let Some(fx) = fx.filter(|_| main_keys) {
-                        match &mut self.canvas {
+                        let moving = &mut self.scenes[hub];
+                        match &mut moving.canvas {
                             // the same layers: their options may have moved (a slider), live
                             Some(c) if c.is_for(fx) => c.update(fx),
                             _ => {
-                                self.canvas = canvas::Canvas::new(fx);
+                                moving.canvas = canvas::Canvas::new(fx);
+                                moving.canvas_made = true;
                                 // each scene starts at the full quality, whatever the one before needed
-                                self.pace.clear();
-                                self.no_canvas = self.canvas.is_none().then(Instant::now);
+                                self.pace.retain(|id, _| seats.hub_of(id) != hub);
+                                moving.no_canvas = moving.canvas.is_none().then(Instant::now);
                             }
                         }
                         // another page of the same profile: the page-turn layer gets the old picture
                         let here = (profile.as_ref().map(|p| p.id.clone()).unwrap_or_default(), page.clone());
-                        if self.canvas_page.as_ref().is_some_and(|(p, pg)| *p == here.0 && *pg != here.1)
-                            && let Some(c) = &mut self.canvas
+                        if moving.canvas_page.as_ref().is_some_and(|(p, pg)| *p == here.0 && *pg != here.1)
+                            && let Some(c) = &mut moving.canvas
                         {
                             c.page_turned();
                         }
                         // how rarely each key of this page is pressed (the owner's counts): eyes and
                         // the spider like the keys he never touches
-                        if self.canvas_page.as_ref() != Some(&here) || self.canvas.as_ref().is_some_and(|c| c.fresh()) {
+                        if moving.canvas_page.as_ref() != Some(&here) || moving.canvas.as_ref().is_some_and(|c| c.fresh()) {
                             let counts = presses::counts(&here.0);
                             let mut rare = [1.0f32; 15];
                             for (i, r) in rare.iter_mut().enumerate() {
-                                let id = control_id(page.as_deref(), &format!("keys.{i}"));
+                                let id = control_id(page.as_deref(), &format!("keys.{}", counted_first + i));
                                 let n = counts.iter().find(|(c, _)| *c == id).map_or(0, |(_, n)| n.count);
                                 *r = 1.0 / (1.0 + n as f32 / 8.0);
                             }
-                            if let Some(c) = &mut self.canvas {
+                            if let Some(c) = &mut moving.canvas {
                                 c.set_rare(rare);
                             }
                         }
-                        self.canvas_page = Some(here);
+                        moving.canvas_page = Some(here);
                     } else if main_keys && !sheet {
-                        self.canvas = None;
+                        self.scenes[hub].canvas = None;
                     }
                     let mut looks = looks;
-                    if scene && self.canvas.is_some() {
+                    if scene && self.scenes[hub].canvas.is_some() {
                         for l in &mut looks {
                             l.t = l.t.max(0.0001);
                         }
@@ -4158,36 +4730,45 @@ impl Worker {
                     if let Some((key, k)) = lit {
                         sig += &format!("<!--next {key} {k}-->");
                     }
+                    for (key, light, _) in &edges {
+                        sig += &format!("<!--edge {key} {light:.3?}-->");
+                    }
                     if main_keys {
                         let now = Instant::now();
                         // a sheet is a page of its own: it comes and goes as pages do
-                        let place = self.sheet.as_ref().map(sheet::Sheet::page).or_else(|| page.clone());
+                        let place = self.sheet.as_ref().filter(|_| sheet_here).map(sheet::Sheet::page).or_else(|| page.clone());
                         let here = (profile.as_ref().map(|p| p.id.clone()).unwrap_or_default(), place);
                         // a scene with its own page turn (the living deck's "flip") does it itself
                         let own = !sheet && trial.as_ref().is_some_and(|fx| fx.stack().iter().any(|l| l.kind == "flip"));
-                        let still = own || self.blanked || self.saver_on || self.arcade.is_some();
-                        let set = self.lock().store.settings.motion.clone();
-                        self.motion.settings = set;
-                        self.motion.arrive(here, self.sent_panels.get(&m.id).or(self.panel_moving.as_ref()), still, now);
-                        if let Some(open) = &mut self.sheet {
+                        let still = own || self.blanked || saver_on || self.arcade.is_some();
+                        let set = self.lock().store.settings.motion_on(hub);
+                        let moving = &mut self.scenes[hub];
+                        moving.motion.settings = set;
+                        moving.motion.arrive(here, self.sent_panels.get(&m.id).or(moving.panel_moving.as_ref()), still, now);
+                        if let Some(open) = self.sheet.as_mut().filter(|_| sheet_here) {
                             sig += &open.sign();
                         }
-                        if self.motion.moving(now) {
-                            self.motion_was.0 = true;
-                            self.motion_frame += 1;
-                            sig += &format!("<!--motion {}-->", self.motion_frame);
+                        if moving.motion.moving(now) {
+                            moving.motion_was.0 = true;
+                            moving.motion_frame += 1;
+                            sig += &format!("<!--motion {}-->", moving.motion_frame);
                         }
                     }
-                    if scene && let Some(c) = &mut self.canvas {
+                    let moving = &mut self.scenes[hub];
+                    let (stands, made) = (moving.stands(), std::mem::take(&mut moving.canvas_made));
+                    if scene && let Some(c) = &mut moving.canvas {
                         let places: Vec<canvas::KeyPlace> = (0..15)
                             .map(|i| {
                                 let (x, y, w, h) = geometry.key_rect(i);
                                 canvas::KeyPlace { x, y, w, h }
                             })
                             .collect();
-                        c.step(&places, canvas::down_for(rotation));
-                        self.canvas_frame += 1;
-                        sig += &format!("<!--canvas {}-->", self.canvas_frame);
+                        // while it waits for the others the same picture of it lies behind what changed
+                        if !stands || made {
+                            c.step(&places, canvas::down_for(rotation));
+                            moving.canvas_frame += 1;
+                        }
+                        sig += &format!("<!--canvas {}-->", moving.canvas_frame);
                     }
                     tiles = Some(t);
                     sig
@@ -4203,18 +4784,18 @@ impl Worker {
             // the whole panel at 98 took 55-58 ms to send and 22.7 % of a core)
             if let Some(t) = &tiles {
                 // a break: Back alone on a dark deck, the scene waits
-                let painted = self.renderer.panel_pixmap_with(t, if main_keys && !alone { self.canvas.as_mut() } else { None });
+                let painted = self.renderer.panel_pixmap_with(t, if main_keys && !alone { self.scenes[hub].canvas.as_mut() } else { None });
                 let paint = drawing.elapsed();
                 self.perf.paint_time += paint;
-                let layer_costs = if main_keys { self.canvas.as_mut().map(|c| c.costs()).unwrap_or_default() } else { Default::default() };
-                if main_keys && self.motion.wants_cover() {
+                let layer_costs = if main_keys { self.scenes[hub].canvas.as_mut().map(|c| c.costs()).unwrap_or_default() } else { Default::default() };
+                if main_keys && self.scenes[hub].motion.wants_cover() {
                     let picture = profile::PanelContent::Picture { image: images::COVER_REF.into() };
                     let drawn = images::uri(images::COVER_REF).and_then(|_| self.renderer.pixmap(&render::panel_content_svg(&picture, rotation, "", &[])).ok());
-                    self.motion.cover(drawn.map(resvg::tiny_skia::Pixmap::take));
+                    self.scenes[hub].motion.cover(drawn.map(resvg::tiny_skia::Pixmap::take));
                 }
                 let mut moved = motion::Shown::Keys;
                 let painted = painted.map(|mut pixmap| {
-                    if let Some(open) = self.sheet.as_mut().filter(|_| main_keys) {
+                    if let Some(open) = self.sheet.as_mut().filter(|_| sheet_here) {
                         open.paint(&self.renderer, &mut pixmap, &geometry, rotation);
                     }
                     if let Some(cuts) = self.cuts.as_mut().filter(|_| !cut_keys.is_empty()) {
@@ -4230,8 +4811,11 @@ impl Worker {
                     if let Some((key, k)) = lit {
                         next::paint(pixmap.data_mut(), render::PANEL_W as usize, geometry.key_rect(key), f32::from(k) / 12.0);
                     }
+                    for (key, light, tone) in &edges {
+                        opening::paint(pixmap.data_mut(), render::PANEL_W as usize, geometry.key_rect(*key), *light, *tone, rotation);
+                    }
                     if main_keys {
-                        moved = self.motion.draw(pixmap.data_mut(), &geometry, rotation % 180 == 0, Instant::now());
+                        moved = self.scenes[hub].motion.draw(pixmap.data_mut(), &geometry, rotation % 180 == 0, Instant::now());
                     }
                     pixmap
                 });
@@ -4247,14 +4831,15 @@ impl Worker {
                             self.sent_panels.remove(&m.id);
                         }
                         if main_keys {
-                            self.panel_moving = (moved == motion::Shown::Moving).then(|| pixmap.data().to_vec());
+                            self.scenes[hub].panel_moving = (moved == motion::Shown::Moving).then(|| pixmap.data().to_vec());
                         }
                         let quality = if moved == motion::Shown::Moving { Some(motion::QUALITY) } else { quality };
                         // no scene here: the next one starts at the full quality
-                        if self.canvas.is_none() || !main_keys {
+                        let moves = main_keys && self.scenes[hub].canvas.is_some();
+                        if !moves {
                             self.pace.remove(&m.id);
                         }
-                        let scene = (main_keys && self.canvas.is_some()).then(|| self.pace.entry(m.id.clone()).or_default().quality());
+                        let scene = moves.then(|| self.pace.entry(m.id.clone()).or_default().quality());
                         let keys = self.sent_panels.get(&m.id).and_then(|old| render::changed_keys(old, pixmap.data(), &geometry));
                         let window = crate::tray::main_open(&self.app);
                         let result = match (keys, &module) {
@@ -4274,7 +4859,7 @@ impl Worker {
                                 }
                                 // the window's mirror needs the whole picture, only while it is open;
                                 // its JPEG is made when it goes to the window
-                                if window && first == mirror_first {
+                                if window && mirror {
                                     self.mirror_keys_pixmap(profile.as_ref().map(|p| p.id.as_str()), page.as_deref(), &m.id, &pixmap, &geometry);
                                 }
                                 Ok(None)
@@ -4305,7 +4890,7 @@ impl Worker {
                         match result {
                             Ok(jpeg) => {
                                 self.sent.insert(m.id.clone(), svg);
-                                if let Some(jpeg) = jpeg.filter(|_| first == mirror_first) {
+                                if let Some(jpeg) = jpeg.filter(|_| mirror) {
                                     self.mirror_keys(profile.as_ref().map(|p| p.id.as_str()), page.as_deref(), &m.id, &jpeg, &geometry);
                                 }
                             }
@@ -4329,13 +4914,23 @@ impl Worker {
                     }
                     self.sent.insert(m.id.clone(), svg);
                     // the window mirrors one keys module (the lowest numbers); another shows its keys' looks there
-                    if first == mirror_first {
+                    if mirror {
                         self.mirror_keys(profile.as_ref().map(|p| p.id.as_str()), page.as_deref(), &m.id, &jpeg, &geometry);
                     }
                 }
                 Err(e) => log::warn!("draw keys: {e}"),
             }
         }
+        if self.perf.panel > drawn {
+            self.scenes[hub].drew(false, started.elapsed());
+        }
+    }
+
+    /// What is drawn from here on is for hub `hub`: its icons and letters, and its dial's face.
+    fn draw_with(&mut self, hub: usize) {
+        let own = if hub > 0 { Some(self.lock().store.settings.text_on(hub)) } else { None };
+        render::own_text(own.as_ref());
+        self.drawn_for = hub;
     }
 
     fn on_now_playing(&mut self, track: Option<media::Track>) {
@@ -4357,6 +4952,7 @@ impl Worker {
                     images::set_cover(t.cover.as_ref().map(|(m, b)| (m.as_str(), b.as_slice())));
                 }
                 self.now_playing = Some((t.title, t.artist, t.playing));
+                self.now_music = t.music;
             }
             None => {
                 images::set_cover(None);
@@ -4365,50 +4961,65 @@ impl Worker {
         }
         self.remember_song();
         self.song_moment();
-        let shown = {
-            let s = self.lock();
-            let page = s.page.clone();
-            s.active_profile().is_some_and(|p| {
-                p.controls.get("dial").is_some_and(|b| b.action == actions::NOW_PLAYING)
-                    || (0..self.keys_on_deck()).any(|i| p.controls.get(&control_id(page.as_deref(), &format!("keys.{i}"))).is_some_and(|b| b.action == actions::NOW_PLAYING))
-            })
-        };
-        if shown {
+        if self.shows(actions::NOW_PLAYING) != (false, false) {
             self.redraw_keys();
             self.dial_dirty = true;
         }
     }
 
-    /// What is going on that keeps a song's cover off the keys.
-    fn cover_kept_off(&self) -> motion::Around {
+    /// Whether a key to be seen, and the dials that say one thing each, show what this action has to show.
+    fn shows(&self, action: &str) -> (bool, bool) {
+        let s = self.lock();
+        let has = |p: &Profile, id: &str| p.controls.get(id).is_some_and(|b| b.action == action);
+        let keys = (0..self.scenes.len()).any(|h| s.on_hub(h).is_some_and(|p| self.keys_of(h).any(|i| has(p, &self.face_id(p, s.of(h).page.as_deref(), i)))));
+        let dial = if self.several() {
+            s.worn().any(|p| p.controls.iter().any(|(id, b)| b.action == action && id.starts_with("dial") && !id.contains(':')))
+        } else {
+            s.on_hub(0).is_some_and(|p| has(p, "dial"))
+        };
+        (keys, dial)
+    }
+
+    /// What is going on that keeps a song's cover off hub `hub`'s keys.
+    fn cover_kept_off(&self, hub: usize) -> motion::Around {
         let s = self.lock();
         motion::Around {
             call: self.in_call.is_some(),
             game: self.arcade.is_some() || self.game_front,
-            saver: self.saver_on,
+            saver: self.scenes[hub].saver_on,
             dark: self.blanked || self.hush.on(),
-            busy: s.calibration.is_some() || s.prompt.as_ref().is_some_and(|p| p.waiting()) || s.highlight.is_some() || s.effects_trial.is_some() || self.sheet.is_some(),
+            busy: s.calibration.is_some() || s.prompt.as_ref().is_some_and(|p| p.waiting()) || s.highlight.is_some() || s.effects_trial.is_some() || self.sheet.is_some() && self.sheet_hub == hub,
         }
     }
 
     /// A new song: its cover over the keys for a moment, its colours on the knobs and the edge while it plays.
     fn song_moment(&mut self) {
         let now = Instant::now();
-        let set = self.lock().store.settings.motion.clone();
-        self.motion.settings = set;
         let track = self.now_playing.as_ref().map(|(title, artist, _)| format!("{artist}\n{title}"));
         let playing = self.now_playing.as_ref().is_some_and(|(_, _, playing)| *playing);
         // the first song the player names after a start was on already
         let just_started = now.duration_since(self.begun) < Duration::from_secs(10);
         self.see_song(just_started, now);
-        let fresh = self.motion.plays(track.as_deref(), playing, images::cover_small().is_some(), just_started, now);
-        if fresh && !self.cover_kept_off().quiet() {
-            let player = {
-                let s = self.lock();
-                let page = s.page.clone();
-                s.active_profile().and_then(|p| (0..15).find(|i| p.controls.get(&control_id(page.as_deref(), &format!("keys.{i}"))).is_some_and(|b| b.action == actions::NOW_PLAYING)))
-            };
-            self.motion.sing(player, now);
+        let mut sings = false;
+        for hub in 0..self.scenes.len() {
+            let set = self.lock().store.settings.motion_on(hub);
+            // a film in a browser is no song, unless he wants it (Wesley, Discord; owner, 2026-12-28)
+            let counts = self.now_music || set.song_any;
+            let motion = &mut self.scenes[hub].motion;
+            motion.settings = set;
+            let fresh = motion.plays(track.as_deref(), playing, counts && images::cover_small().is_some(), just_started, now);
+            if fresh && !self.cover_kept_off(hub).quiet() {
+                let first = if self.several() { self.main_first(hub) } else { 0 };
+                let player = {
+                    let s = self.lock();
+                    let page = s.of(hub).page.as_deref();
+                    s.on_hub(hub).and_then(|p| (0..15).find(|i| p.controls.get(&self.face_id(p, page, first + *i)).is_some_and(|b| b.action == actions::NOW_PLAYING)))
+                };
+                self.scenes[hub].motion.sing(player, now);
+                sings = true;
+            }
+        }
+        if sings {
             self.tip("song");
             self.redraw_keys();
         }
@@ -4423,10 +5034,7 @@ impl Worker {
         }
         self.progress = p.map(|(at, of, playing)| (at, of, playing, Instant::now()));
         if self.progress_share().map(|v| (v * 1000.0) as u16).is_some_and(|v| self.progress_drawn.is_none_or(|d| v.abs_diff(d) >= 10)) || (self.progress.is_none() && self.progress_drawn.is_some()) {
-            let on_dial = self.lock().active_profile().is_some_and(|p| p.controls.get("dial").is_some_and(|b| b.action == actions::NOW_PLAYING));
-            if on_dial {
-                self.dial_dirty = true;
-            }
+            self.dial_dirty |= self.shows(actions::NOW_PLAYING).1;
         }
     }
 
@@ -4457,19 +5065,9 @@ impl Worker {
         while self.samples.len() > monitor::HISTORY {
             self.samples.pop_front();
         }
-        let (keys, dial) = {
-            let s = self.lock();
-            let page = s.page.clone();
-            match s.active_profile() {
-                Some(p) => (
-                    matches!(p.panel, Some(profile::PanelContent::Graph { .. }))
-                        || (0..self.keys_on_deck()).any(|i| p.controls.get(&control_id(page.as_deref(), &format!("keys.{i}"))).is_some_and(|b| b.action == actions::MONITOR)),
-                    p.controls.get("dial").is_some_and(|b| b.action == actions::MONITOR),
-                ),
-                None => (false, false),
-            }
-        };
-        if keys {
+        let graph = self.lock().worn().any(|p| matches!(p.panel, Some(profile::PanelContent::Graph { .. })));
+        let (keys, dial) = self.shows(actions::MONITOR);
+        if keys || graph {
             self.redraw_keys();
         }
         if dial {
@@ -4481,8 +5079,19 @@ impl Worker {
     fn monitor_value(&self, control: &str, binding: &Binding) -> Option<(monitor::Metric, Option<f32>)> {
         (binding.action == actions::MONITOR).then(|| {
             let metric = self.monitor_pick.get(control).copied().unwrap_or_else(|| monitor::Metric::from_param(actions::param_str(&binding.params, "metric")));
+            // read only while something shows it
+            match metric {
+                monitor::Metric::Net => traffic::want_net(),
+                monitor::Metric::Disk => traffic::want_disk(),
+                _ => {}
+            }
             (metric, self.samples.back().and_then(|s| s.get(metric)))
         })
+    }
+
+    /// The id whose binding a key shows now: its own, or its hold's or double press's (`stacked.rs`).
+    fn face_id(&self, p: &Profile, page: Option<&str>, key: usize) -> String {
+        self.stacked.shown(p, &control_id(page, &format!("keys.{key}")))
     }
 
     /// What a clock or timer shows now; None for other actions.
@@ -4490,7 +5099,8 @@ impl Worker {
         let p = &binding.params;
         match binding.action.as_str() {
             actions::CLOCK => {
-                let state = self.clocks.get(control.split(':').next().unwrap_or(control));
+                // a hold's clock is a clock of its own: what the key's own was turned to, or its stopwatch, is not on it
+                let state = self.clocks.get(control).filter(|_| !control.contains(':'));
                 // a stopwatch that runs or was stopped shows instead of the time
                 if let Some(d) = state.and_then(|c| c.stopwatch(now)) {
                     let polish = self.lock().store.settings.language.starts_with("pl");
@@ -4519,13 +5129,18 @@ impl Worker {
             }
             actions::TIMER => {
                 let fresh = timer::Timer::new(timer::total_of(p));
-                let active = self.lock().active.clone().unwrap_or_default();
-                let t = self.timers.get(&(active, control.to_string())).unwrap_or(&fresh);
+                let place = self.lock().place(control);
+                let t = self.timers.get(&place).unwrap_or(&fresh);
                 let caption = binding.look.label.clone().filter(|l| !l.trim().is_empty());
                 // not started yet: no ring, so a press shows at once (owner, 2026-10-14: "25:00" stayed the
                 // same for the first second and the press felt a second late)
                 let fresh_now = !t.running() && t.remaining(now) == t.total;
                 Some(LiveFace { main: t.label(now), second: caption, ring: (!fresh_now).then(|| t.fraction(now)), done: t.finished(now) && t.running() })
+            }
+            counter::ACTION => {
+                let (active, own) = self.lock().place(control);
+                let (main, second) = counter::face(binding, &format!("{active}|{own}"));
+                Some(LiveFace { main, second, ring: None, done: false })
             }
             _ => None,
         }
@@ -4581,9 +5196,9 @@ impl Worker {
                 let settings = m["settings"].clone();
                 let saved = {
                     let mut s = self.lock();
-                    let active = s.active.clone();
-                    match active.and_then(|id| s.store.profiles.get(&id).cloned()) {
-                        Some(mut p) => match p.controls.get_mut(&context) {
+                    let (active, own) = s.place(&context);
+                    match s.store.profiles.get(&active).cloned() {
+                        Some(mut p) => match p.controls.get_mut(&own) {
                             // whose control it is now: the answer may come after the deck went to another profile
                             Some(b) if b.params != settings && b.action.split_once('/').is_some_and(|(p, _)| p == plugin) => {
                                 b.params = settings;
@@ -4616,10 +5231,11 @@ impl Worker {
                 look.feedback = Some((bar.or(old.0), value.unwrap_or(old.1), title.unwrap_or(old.2)));
                 // knobs have no screen: what they set shows on the dial, but only while they are turned
                 // or pressed (a song's clock ticking on a knob must not take the dial)
-                if context != "dial" && !context.ends_with("/dial") && sdplugins::touched_lately(&context) {
+                let dial = if self.several() { context.starts_with("dial") } else { context == "dial" || context.ends_with("/dial") };
+                if !dial && sdplugins::touched_lately(&context) {
                     let (v, main, t) = look.feedback.clone().unwrap_or_default();
                     // the user's own label for the knob names it on the dial ("Spotify 45%")
-                    let own = self.lock().active_profile().and_then(|p| p.controls.get(&context)).and_then(|b| b.look.label.clone()).filter(|l| !l.trim().is_empty());
+                    let own = self.lock().binding(&context).and_then(|b| b.look.label.clone()).filter(|l| !l.trim().is_empty());
                     let t = own.unwrap_or(t);
                     let caption = [t, main].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
                     self.feedback = Some((Feedback { value: v, caption }, Instant::now()));
@@ -4639,9 +5255,12 @@ impl Worker {
             }
             // the plugin turns the pages of the layout it brought
             "sdSwitch" => {
-                let page = self.lock().active_profile().and_then(|p| sdprofiles::page_asked(p, plugin, &m["payload"]));
-                if let Some(page) = page {
-                    self.show_page(page);
+                let asked = {
+                    let s = self.lock();
+                    (0..s.hubs()).find_map(|h| Some((h, sdprofiles::page_asked(s.on_hub(h)?, plugin, &m["payload"])?)))
+                };
+                if let Some((hub, page)) = asked {
+                    self.show_page(hub, page);
                 }
                 return;
             }
@@ -4690,7 +5309,7 @@ impl Worker {
                 // touched the deck, so it wakes no screen, ends no screensaver and counts no press
                 let checked = {
                     let s = self.lock();
-                    run::check(&s.store, s.active.as_deref(), &m)
+                    run::check(&s.store, &s.shown_profiles(), &m).and_then(|r| run::on_deck(r, &s.seats))
                 };
                 match checked {
                     Ok(r) => {
@@ -4728,13 +5347,18 @@ impl Worker {
     /// What plugins show on the active profile's controls, for the window's drawing of the deck
     /// (it draws saved looks; these change while HubDeck runs). Sent when it changes.
     fn publish_looks(&mut self) {
-        let profile = self.lock().profile_now();
+        // of the hub the window shows, by its profile's own names
+        let hub = if self.several() { self.lock().window } else { 0 };
+        let profile = self.lock().profile_now(hub);
+        let several = self.several();
+        let seats = self.seats.clone();
+        let own = |id: &String| if several { seats.owner(id).1 } else { id.clone() };
         let mut now: HashMap<String, Look> = HashMap::new();
         let id = profile.as_ref().map(|p| p.id.clone()).unwrap_or_default();
         if let Some(p) = profile {
             for (id, b) in p.controls.iter().filter(|(_, b)| plugins::is_plugin_action(&b.action)) {
                 let look = self.sd_look(id, b, self.plugin_look(id, b.look_for(None)));
-                now.insert(id.clone(), look);
+                now.insert(own(id), look);
             }
             // keys whose look follows conditions or shows values (`rules.rs`): as the deck shows them
             let ruled = p.controls.iter().filter(|(_, b)| !b.look.rules.is_empty() || b.look.label.as_deref().is_some_and(|l| l.contains('{'))).collect::<Vec<_>>();
@@ -4749,7 +5373,7 @@ impl Worker {
                     values: &self.values,
                 };
                 for (id, b) in ruled {
-                    now.insert(id.clone(), rules::apply(b.look_for(None), &at).0);
+                    now.insert(own(id), rules::apply(b.look_for(None), &at).0);
                 }
             }
         }
@@ -4775,13 +5399,10 @@ impl Worker {
 
     /// Tell plugins which of their controls are on screen now.
     fn report_visible(&mut self) {
-        let (profile, page) = {
-            let mut s = self.lock();
-            (s.profile_now(), s.page.clone())
-        };
         let mut now = HashMap::new();
         let mut titles = HashMap::new();
-        if let Some(p) = profile {
+        for hub in 0..self.scenes.len() {
+            let (Some(p), page) = self.worn(hub) else { continue };
             for (id, b) in &p.controls {
                 let base = id.split(':').next().unwrap_or(id);
                 let on_page = match base.split_once('/') {
@@ -4846,17 +5467,18 @@ impl Worker {
     /// Keep the OBS connection open while the active profile has OBS controls.
     fn want_integrations(&mut self) {
         self.report_visible();
-        let profile = self.lock().profile_now();
-        let uses_obs = profile.as_ref().is_some_and(|p| p.controls.values().any(|b| b.action.starts_with("obs.")));
-        obs::want(uses_obs);
-        streamlabs::want(profile.as_ref().is_some_and(|p| p.controls.values().any(|b| b.action.starts_with("streamlabs."))));
+        // what any hub shows
+        let worn: Vec<Arc<Profile>> = (0..self.scenes.len()).filter_map(|h| self.lock().profile_now(h)).collect();
+        let any = |is: &dyn Fn(&Binding) -> bool| worn.iter().any(|p| p.controls.values().any(is));
+        obs::want(any(&|b| b.action.starts_with("obs.") || savedclip::wants_obs(b) || live::wants_obs(b)));
+        streamlabs::want(any(&|b| b.action.starts_with("streamlabs.")));
         spotify::follow(self.lock().store.profiles.values().any(|p| p.controls.values().any(|b| b.action == "spotify.like")));
-        spotify::watch(profile.as_ref().is_some_and(|p| p.controls.values().any(|b| b.action == "spotify.like")));
+        spotify::watch(any(&|b| b.action == "spotify.like"));
         // CPU temperature and non-NVIDIA GPUs come from LibreHardwareMonitor (Linux: the kernel's
         // sensors, which also tell an AMD card's memory): read them only when shown
         let linux = cfg!(target_os = "linux");
         let sensor_metric = |m: &str| matches!(m, "cpuTemp" | "gpu" | "gpuTemp") || (linux && m == "vram");
-        monitor::want_sensors(profile.as_ref().is_some_and(|p| {
+        monitor::want_sensors(worn.iter().any(|p| {
             p.controls.values().any(|b| b.action == actions::MONITOR && sensor_metric(actions::param_str(&b.params, "metric")))
                 || match p.panel {
                     Some(profile::PanelContent::Graph { metric }) => {
@@ -4867,7 +5489,7 @@ impl Worker {
         }));
         // Home Assistant entities whose state a key shows, or a look's rule waits for
         let shown = |b: &Binding| (b.action == "ha.toggle").then(|| actions::param_str(&b.params, "entity").trim().to_string());
-        let mut entities: Vec<String> = profile.iter().flat_map(|p| p.controls.values()).flat_map(|b| shown(b).into_iter().chain(rules::entities(&b.look))).filter(|e| e.contains('.')).collect();
+        let mut entities: Vec<String> = worn.iter().flat_map(|p| p.controls.values()).flat_map(|b| shown(b).into_iter().chain(rules::entities(&b.look))).filter(|e| e.contains('.')).collect();
         entities.sort();
         entities.dedup();
         homeassistant::watch(entities);
@@ -4878,11 +5500,16 @@ impl Worker {
     /// first time one is shown). A page opened from the deck needs it too, or its values stay "…"
     /// (8bitcanvascode, Discussions #3, 2026-10-19).
     fn watch_live(&self) {
-        let (profile, page, ha_url) = {
-            let mut s = self.lock();
-            (s.profile_now(), s.page.clone(), s.store.settings.ha_url.clone().unwrap_or_default())
-        };
-        live::show(profile.as_deref(), page.as_deref(), &ha_url);
+        let ha_url = self.lock().store.settings.ha_url.clone().unwrap_or_default();
+        let shown: Vec<_> = (0..self.scenes.len())
+            .filter_map(|h| {
+                let (profile, page) = self.worn(h);
+                // its own keys and dial; with one hub the first of each, as they always were
+                let (first, dial) = if self.several() { (self.main_first(h), self.dial_by(h)) } else { (0, "dial".into()) };
+                Some((profile?, page, first, dial))
+            })
+            .collect();
+        live::show(&shown, &ha_url);
     }
 
     /// A step's condition, checked when the step is due (unknown conditions hold).
@@ -4925,19 +5552,24 @@ impl Worker {
 
     /// Ask the system for the state of every stateful key on screen; true when one changed.
     fn refresh_states(&mut self) -> bool {
-        let (profile, page) = {
-            let mut s = self.lock();
-            (s.profile_now(), s.page.clone())
-        };
-        let Some(profile) = profile else { return false };
         // a toggle's first steps too: their state tells which side the toggle is on
-        let dials = self.dial_ids();
-        let mut wanted: Vec<String> = (0..self.keys_on_deck())
-            .filter_map(|i| profile.controls.get(&control_id(page.as_deref(), &format!("keys.{i}"))))
-            .chain(dials.iter().filter_map(|d| profile.controls.get(d)))
-            .flat_map(|b| std::iter::once(b.clone()).chain(if b.action == actions::TOGGLE { toggle_first(b) } else { Vec::new() }))
-            .filter_map(|b| Self::state_key(&b))
-            .collect();
+        let mut wanted: Vec<String> = {
+            let dials = self.dial_ids();
+            let s = self.lock();
+            if s.on_hub(0).is_none() && !self.several() {
+                return false;
+            }
+            (0..self.keys_on_deck())
+                .map(|i| s.id_of(&format!("keys.{i}")))
+                .chain(dials)
+                .filter_map(|id| s.binding(&id).cloned())
+                .flat_map(|b| {
+                    let first = if b.action == actions::TOGGLE { toggle_first(&b) } else { Vec::new() };
+                    std::iter::once(b).chain(first)
+                })
+                .filter_map(|b| Self::state_key(&b))
+                .collect()
+        };
         wanted.sort();
         wanted.dedup();
         let mut changed = false;
@@ -4984,7 +5616,7 @@ impl Worker {
         let text = |k: &str| actions::param_str(p, k).trim().to_string();
         match binding.action.as_str() {
             // a day mode is on while its profile shows
-            actions::DAY_MODE => (!text("profile").is_empty()).then(|| self.lock().active.as_deref() == Some(text("profile").as_str())),
+            actions::DAY_MODE => (!text("profile").is_empty()).then(|| self.lock().shown_profiles().contains(&text("profile").as_str())),
             "obs.record" => Some(self.integration.get("obs:record").copied().unwrap_or(false)),
             "obs.stream" => Some(self.integration.get("obs:stream").copied().unwrap_or(false)),
             "obs.mute" => Some(self.integration.get(&format!("obs:mute:{}", text("input"))).copied().unwrap_or(false)),
@@ -5032,9 +5664,12 @@ impl Worker {
                 self.profiles_stamp = Some(0);
             }
             let mut s = self.lock();
-            if s.active.as_ref().is_none_or(|id| !s.store.profiles.contains_key(id)) {
-                s.active = s.store.fallback_id();
-                s.page = None;
+            for hub in 0..s.hubs() {
+                if s.of(hub).active.as_ref().is_none_or(|id| !s.store.profiles.contains_key(id)) {
+                    let home = s.store.home_of(s.wearer(hub));
+                    let on = s.of_mut(hub);
+                    (on.active, on.page) = (home, None);
+                }
             }
         }
         log::info!("profiles folder changed: profiles read again");
@@ -5061,35 +5696,42 @@ impl Worker {
         let nobody_looks = !blank && idle >= Duration::from_secs(600);
         gpu::renew(nobody_looks);
         // the next frame makes it again, its clock at nought
-        if self.canvas.as_ref().is_some_and(|c| c.worn(nobody_looks)) {
-            log::info!("living deck: the scene starts anew after hours of running (its clock grows coarse)");
-            self.canvas = None;
-        }
-        if self.dial_scene.as_ref().is_some_and(|d| d.worn(nobody_looks)) {
-            self.dial_scene = None;
-        }
-        // the screensaver: after its idle minutes, unless the screens are off or a game runs
-        let preview = self.lock().saver_preview.as_ref().is_some_and(|(_, until)| *until > Instant::now());
-        let (effect, minutes) = self.saver_pick();
-        let saver =
-            !blank && self.arcade.is_none() && !self.hush.on() && (preview || (!effect.is_empty() && self.lock().trying.is_none() && deck_idle >= Duration::from_secs(u64::from(minutes.max(1)) * 60)));
-        // another screensaver while one runs (a preview, his profile's own): the dial and the lights
-        // take its colour, the keys its scene
-        if saver && self.saver_on && effect != self.saver_running {
-            log::info!("screensaver now ({effect})");
-            self.saver_running = effect.clone();
-            self.dress_again();
-        }
-        if saver != self.saver_on {
-            self.saver_on = saver;
-            self.saver_running = if saver { effect.clone() } else { String::new() };
-            if saver {
-                log::info!("screensaver on ({effect})");
-            } else {
-                log::info!("screensaver off");
+        for scene in &mut self.scenes {
+            if scene.canvas.as_ref().is_some_and(|c| c.worn(nobody_looks)) {
+                log::info!("living deck: the scene starts anew after hours of running (its clock grows coarse)");
+                scene.canvas = None;
             }
-            // the dial and the lights take its look, and give it back
-            self.dress_again();
+            if scene.dial_scene.as_ref().is_some_and(|d| d.worn(nobody_looks)) {
+                scene.dial_scene = None;
+            }
+        }
+        // the screensaver: after its idle minutes, unless the screens are off or a game runs; each hub's after its own
+        for hub in 0..self.scenes.len() {
+            // a preview is on the hub the window shows
+            let preview = self.previews(hub);
+            let (effect, minutes) = self.saver_pick(hub);
+            let saver = !blank
+                && self.arcade.is_none()
+                && !self.hush.on()
+                && (preview || (!effect.is_empty() && self.lock().trying.is_none() && deck_idle >= Duration::from_secs(u64::from(minutes.max(1)) * 60)));
+            // another screensaver while one runs (a preview, his profile's own): the dial and the lights
+            // take its colour, the keys its scene
+            if saver && self.scenes[hub].saver_on && effect != self.scenes[hub].saver_running {
+                log::info!("screensaver now ({effect})");
+                self.scenes[hub].saver_running = effect.clone();
+                self.dress_again();
+            }
+            if saver != self.scenes[hub].saver_on {
+                self.scenes[hub].saver_on = saver;
+                self.scenes[hub].saver_running = if saver { effect.clone() } else { String::new() };
+                if saver {
+                    log::info!("screensaver on ({effect})");
+                } else {
+                    log::info!("screensaver off");
+                }
+                // the dial and the lights take its look, and give it back
+                self.dress_again();
+            }
         }
         if blank != self.blanked {
             self.blanked = blank;
@@ -5109,8 +5751,10 @@ impl Worker {
     /// The screensaver ends now, at a touch.
     fn end_saver(&mut self) {
         self.lock().saver_preview = None;
-        self.saver_on = false;
-        self.saver_running = String::new();
+        for scene in &mut self.scenes {
+            scene.saver_on = false;
+            scene.saver_running = String::new();
+        }
         self.dress_again();
     }
 
@@ -5179,47 +5823,50 @@ impl Worker {
     }
 
     /// The preset's scene for the dial made, kept or let go, and its next picture asked for.
-    fn pace_dial_scene(&mut self, now: Instant) {
+    fn pace_dial_scene(&mut self, hub: usize, now: Instant) {
         // the screensaver's clock stands on the screensaver's scene, when that has one for the dial; a dial that stays
         // as it is keeps its own, a dark one has none
-        let saver = self.saver_on.then(|| (self.saver_dial().0, self.saver_pick().0));
+        let saver = self.scenes[hub].saver_on.then(|| (self.saver_dial(hub).0, self.saver_pick(hub).0));
         let layer = {
             let s = self.lock();
-            let own = s.active_profile().and_then(|p| s.shown_effects(p));
+            let own = s.on_hub(hub).and_then(|p| s.shown_effects(p));
             match &saver {
                 Some((dial, _)) if dial == "off" => None,
                 Some((dial, effect)) if dial == "clock" => {
                     // the switch in Look counts for the screensaver, too
                     let kept_off = own.is_some_and(|fx| fx.dial == Some(false));
-                    s.saver_effects(effect).filter(|_| !kept_off).as_ref().and_then(dialscene::layer_of)
+                    s.saver_effects(hub, effect).filter(|_| !kept_off).as_ref().and_then(dialscene::layer_of)
                 }
                 _ => own.and_then(dialscene::layer_of),
             }
         };
-        let dials = self.deck.snapshot().modules.iter().any(|m| m.kind == "dial");
-        match layer.filter(|_| dials && !self.blanked && self.arcade.is_none()) {
+        let dials = self.deck.snapshot().modules.iter().any(|m| m.kind == "dial" && self.hub_of(m) == hub);
+        let layer = layer.filter(|_| dials && !self.blanked && self.arcade.is_none());
+        let scene = &mut self.scenes[hub];
+        match layer {
             Some(layer) => {
-                if self.dial_scene.as_ref().is_none_or(|d| !d.is_for(&layer)) {
-                    self.dial_scene = dialscene::DialScene::new(layer);
+                if scene.dial_scene.as_ref().is_none_or(|d| !d.is_for(&layer)) {
+                    scene.dial_scene = dialscene::DialScene::new(layer);
                 }
-                if self.dial_scene.is_some() && self.dial_scene_next.is_none_or(|at| now >= at) {
-                    self.dial_dirty = true;
-                    self.dial_scene_next = Some(self.dial_scene_next.map_or(now, |at| on_beat(at - dialscene::EVERY, dialscene::EVERY, now)) + dialscene::EVERY);
+                let every = scene.dial_every();
+                if scene.dial_scene.is_some() && !scene.stands() && scene.dial_scene_next.is_none_or(|at| now >= at) {
+                    scene.dial_due = true;
+                    scene.dial_scene_next = Some(scene.dial_scene_next.map_or(now, |at| on_beat(at - every, every, now)) + every);
                 }
             }
-            None if self.dial_scene.is_some() => {
-                self.dial_scene = None;
-                self.dial_dirty = true;
+            None if scene.dial_scene.is_some() => {
+                scene.dial_scene = None;
+                scene.dial_due = true;
             }
             None => {}
         }
-        if self.dial_scene.is_none() {
-            self.dial_scene_next = None;
+        if scene.dial_scene.is_none() || scene.stands() {
+            scene.dial_scene_next = None;
         }
         // the lights' answer to a press: a few steps, then as they were
-        if let Some(at) = self.answered {
+        if let Some(at) = scene.answered {
             if now.duration_since(at) > leds::ANSWER {
-                self.answered = None;
+                scene.answered = None;
             }
             self.update_leds();
         }
@@ -5228,14 +5875,15 @@ impl Worker {
     /// Whether the living deck has a picture to draw now: while its canvas moves, or to make the canvas. One that
     /// could not be made (no graphics card here, every layer left out) is tried again now and then, not at every
     /// wake: on such a PC a preset took 2-4 % of a core instead of 0.3 for keys that stood still (2026-12-17).
-    fn canvas_due(&self, now: Instant) -> bool {
+    fn canvas_due(&self, hub: usize, now: Instant) -> bool {
         const AGAIN: Duration = Duration::from_secs(10);
-        if self.sheet.is_some() || self.hush.on() {
+        if self.sheet.is_some() && self.sheet_hub == hub || self.hush.on() {
             return false; // it covers the scene
         }
-        match &self.canvas {
-            Some(c) => c.busy(),
-            None => self.no_canvas.is_none_or(|at| now.saturating_duration_since(at) >= AGAIN),
+        let scene = &self.scenes[hub];
+        match &scene.canvas {
+            Some(c) => c.busy() && !scene.stands(),
+            None => scene.no_canvas.is_none_or(|at| now.saturating_duration_since(at) >= AGAIN),
         }
     }
 
@@ -5247,16 +5895,18 @@ impl Worker {
             return;
         }
         let dark = self.blanked || self.arcade.is_some() || self.keys_on_deck() == 0;
-        let saver = self.saver_on.then(|| self.saver_pick().0);
+        // (of several hubs the first one's: the report counts hours, not hubs)
+        let saver_on = self.scenes[0].saver_on;
+        let saver = saver_on.then(|| self.saver_pick(0).0);
         let s = self.lock();
-        let profile = s.active_profile();
+        let profile = s.on_hub(0);
         let look = profile.and_then(|p| p.effects.as_ref()).filter(|e| e.active()).map(|e| e.theme.clone().unwrap_or_default());
         insights::note_shown(if dark { None } else { profile.map(|p| (p.id.as_str(), look.as_deref(), saver.as_deref())) });
         // how long each action stands on the page that shows and on the dial
         if insights::stood_due() {
-            let of = |id: &str| profile.and_then(|p| p.controls.get(id)).map(|b| b.action.as_str());
-            let seen = !self.blanked && self.arcade.is_none() && !self.saver_on;
-            let keys: Vec<&str> = (0..self.keys_on_deck()).filter(|_| seen).filter_map(|i| of(&control_id(s.page.as_deref(), &format!("keys.{i}")))).collect();
+            let of = |id: &str| s.binding(id).map(|b| b.action.as_str());
+            let seen = !self.blanked && self.arcade.is_none() && !saver_on;
+            let keys: Vec<&str> = (0..self.keys_on_deck()).filter(|_| seen).filter_map(|i| of(&s.id_of(&format!("keys.{i}")))).collect();
             let dials = self.dial_ids();
             let dial: Vec<&str> = dials.iter().filter(|_| seen).filter_map(|id| of(id)).collect();
             insights::note_stood(&keys, &dial);
@@ -5264,7 +5914,9 @@ impl Worker {
     }
 
     fn animate(&mut self, now: Instant) {
-        self.pace_dial_scene(now);
+        for hub in 0..self.scenes.len() {
+            self.pace_dial_scene(hub, now);
+        }
         self.note_shown();
         self.update_highlight(now);
         // a look tried and not renewed (the window closed mid-try): the deck and the lights go back
@@ -5295,16 +5947,15 @@ impl Worker {
             self.dial_dirty = true;
         }
         let running_timer = self.timers.values().any(|t| t.running()) || self.pomodoros.values().any(|p| p.timer.running());
-        // the screensaver's own picture is the one that plays while it runs
-        let saver_picture = if self.saver_on && self.arcade.is_none() { saver::picture(&self.saver_pick().0).map(str::to_string) } else { None };
         // a change of page or a cover on the way: on a page where nothing else moves, too (2026-12-22: the cards stood
         // still half turned on a profile without a clock, a scene or a moving picture)
-        let across = self.motion.moving(now) || self.motion.lit(now) || self.motion_was != (false, false) || self.motion.singing();
-        let (profile, page) = {
+        let across = self.scenes.iter_mut().any(|s| s.motion.moving(now) || s.motion.lit(now) || s.motion_was != (false, false) || s.motion.singing());
+        // each hub with its profile and page
+        let worn: Vec<(usize, Arc<Profile>, Option<String>)> = {
             let mut s = self.lock();
             // nothing that moves (pictures, clocks, timers): no copy of the profile every tick
-            let moving = s.active_profile().is_some_and(|p| {
-                self.saver_on
+            let moving = (0..self.scenes.len()).filter_map(|h| Some((h, s.on_hub(h)?))).any(|(h, p)| {
+                self.scenes[h].saver_on
                     || p.panel.is_some()
                     || s.shown_effects(p).is_some_and(|e| e.active())
                     || p.controls.values().any(|b| {
@@ -5316,108 +5967,140 @@ impl Worker {
                             || b.action == actions::CLOCK
                             || b.action == actions::TIMER
                             || b.action == actions::POMODORO
+                            || b.action == counter::ACTION
+                            || b.action == savedclip::ACTION
                             || b.action == gallery::ACTION
                             || b.action == pet::ACTION
                             || (b.action == live::ACTION && actions::param_str(&b.params, "dial") == "scene")
                     })
             });
-            if !moving && !running_timer && !across {
+            // (with several hubs a change may wait for its hub's next picture)
+            let waits = self.several() && self.scenes.iter().any(|s| s.keys_waiting);
+            if !moving && !running_timer && !across && !waits {
                 return;
             }
-            (s.profile_now(), s.page.clone())
+            (0..self.scenes.len()).filter(|h| !self.several() || self.seats.any_on(*h)).filter_map(|h| Some((h, s.profile_now(h)?, s.of(h).page.clone()))).collect()
         };
-        let Some(profile) = profile else { return };
+        if worn.is_empty() {
+            return;
+        }
         // the pictures on screen now: the panel picture, or the keys of this page, and the dial
-        let mut names: Vec<String> = match &profile.panel {
-            _ if saver_picture.is_some() => saver_picture.into_iter().collect(),
-            Some(profile::PanelContent::Picture { image }) => vec![image.clone()],
-            Some(profile::PanelContent::Clock | profile::PanelContent::Graph { .. }) => Vec::new(),
-            None => (0..self.keys_on_deck()).filter_map(|i| profile.controls.get(&control_id(page.as_deref(), &format!("keys.{i}")))?.look.image.clone()).collect(),
-        };
-        // every dial's own picture: a second one's stood still (Discord, 2026-12-25)
-        let dial_images = pictures_of(&profile, &self.dial_ids());
-        names.extend(dial_images.iter().filter(|n| !names.contains(n)).cloned().collect::<Vec<_>>());
-        self.frames.retain(|n, _| names.contains(n));
-        let (mut keys_due, mut dial_due) = (false, false);
-        for name in names {
-            let Some(delays) = images::animation(&name) else { continue };
+        let dials = self.dial_ids();
+        let shown: Vec<(Vec<String>, Vec<String>)> = worn
+            .iter()
+            .map(|(hub, profile, page)| {
+                // the screensaver's own picture is the one that plays while it runs
+                let saver_picture = if self.scenes[*hub].saver_on && self.arcade.is_none() { saver::picture(&self.saver_pick(*hub).0).map(str::to_string) } else { None };
+                let mut names: Vec<String> = match &profile.panel {
+                    _ if saver_picture.is_some() => saver_picture.into_iter().collect(),
+                    Some(profile::PanelContent::Picture { image }) => vec![image.clone()],
+                    Some(profile::PanelContent::Clock | profile::PanelContent::Graph { .. }) => Vec::new(),
+                    None => self.keys_of(*hub).filter_map(|i| profile.controls.get(&self.face_id(profile, page.as_deref(), i))?.look.image.clone()).collect(),
+                };
+                // every dial's own picture: a second one's stood still (Discord, 2026-12-25)
+                let dial_images = pictures_of(profile, &dials);
+                names.extend(dial_images.iter().filter(|n| !names.contains(n)).cloned().collect::<Vec<_>>());
+                (names, dial_images)
+            })
+            .collect();
+        self.frames.retain(|n, _| shown.iter().any(|(names, _)| names.contains(n)));
+        let mut dial_due = false;
+        let mut turned: Vec<String> = Vec::new();
+        for name in shown.iter().flat_map(|(names, _)| names) {
+            if turned.contains(name) {
+                continue;
+            }
+            let Some(delays) = images::animation(name) else { continue };
             let entry = self.frames.entry(name.clone()).or_insert((0, now + delays[0]));
             if now >= entry.1 {
                 *entry = next_frame(&delays, *entry, now);
-                if dial_images.contains(&name) {
-                    dial_due = true;
+                dial_due |= shown.iter().any(|(_, dial_images)| dial_images.contains(name));
+                turned.push(name.clone());
+            }
+        }
+        let mut due: Vec<usize> = Vec::new();
+        for ((hub, profile, page), (names, _)) in worn.iter().zip(&shown) {
+            let hub = *hub;
+            let mut keys_due = turned.iter().any(|n| names.contains(n));
+            // keys with built-in motion on this page: a new picture at the moving keys' pace
+            if profile.panel.is_none()
+                && self
+                    .keys_of(hub)
+                    .any(|i| profile.controls.get(&self.face_id(profile, page.as_deref(), i)).is_some_and(|b| b.look.motion.is_some() || b.look_on.as_ref().is_some_and(|l| l.motion.is_some())))
+            {
+                keys_due = true;
+            }
+            if matches!(profile.panel, Some(profile::PanelContent::Clock)) && self.clock_shown != clock_now() {
+                keys_due = true;
+            }
+            // the living deck's canvas: a new picture while it moves (at rest, a ripple that died out,
+            // nothing is drawn)
+            if profile.panel.is_none() && self.lock().shown_effects(profile).is_some_and(|e| e.active()) && self.canvas_due(hub, now) {
+                keys_due = true;
+            }
+            // the screensaver's scene moves as the living deck does, the dial's clock with the minute
+            if self.scenes[hub].saver_on && self.arcade.is_none() {
+                let effect = self.saver_pick(hub).0;
+                if self.lock().saver_effects(hub, &effect).is_some() && self.canvas_due(hub, now) {
+                    keys_due = true;
                 }
+                // the dial's clock with its colon, twice a second
+                if self.clock_beat != Self::blink_on() && self.saver_dial(hub).0 == "clock" {
+                    self.clock_beat = !self.clock_beat;
+                    self.dial_dirty = true;
+                }
+            }
+            // a change of page, a new song's cover: pictures while they move, one more for what stands after them
+            if self.scenes[hub].motion.singing() && self.cover_kept_off(hub).quiet() {
+                self.scenes[hub].motion.hide_song();
+            }
+            let scene = &mut self.scenes[hub];
+            let moves = (scene.motion.moving(now), scene.motion.lit(now));
+            let was = std::mem::replace(&mut scene.motion_was, moves);
+            if moves.0 || was.0 {
                 keys_due = true;
             }
-        }
-        // keys with built-in motion on this page: a new picture at the moving keys' pace
-        if profile.panel.is_none()
-            && (0..self.keys_on_deck())
-                .any(|i| profile.controls.get(&control_id(page.as_deref(), &format!("keys.{i}"))).is_some_and(|b| b.look.motion.is_some() || b.look_on.as_ref().is_some_and(|l| l.motion.is_some())))
-        {
-            keys_due = true;
-        }
-        if matches!(profile.panel, Some(profile::PanelContent::Clock)) && self.clock_shown != clock_now() {
-            keys_due = true;
-        }
-        // the living deck's canvas: a new picture while it moves (at rest, a ripple that died out,
-        // nothing is drawn)
-        if profile.panel.is_none() && self.lock().shown_effects(&profile).is_some_and(|e| e.active()) && self.canvas_due(now) {
-            keys_due = true;
-        }
-        // the screensaver's scene moves as the living deck does, the dial's clock with the minute
-        if self.saver_on && self.arcade.is_none() {
-            let effect = self.saver_pick().0;
-            if self.lock().saver_effects(&effect).is_some() && self.canvas_due(now) {
-                keys_due = true;
+            if (moves.1 || was.1) && (!moves.1 || now.duration_since(scene.motion_lights) >= MOTION_LIGHTS_EVERY) {
+                scene.motion_lights = now;
+                scene.dial_due = true;
+                self.update_leds();
             }
-            // the dial's clock with its colon, twice a second
-            if self.clock_beat != Self::blink_on() && self.saver_dial().0 == "clock" {
-                self.clock_beat = !self.clock_beat;
-                self.dial_dirty = true;
+            if keys_due {
+                due.push(hub);
             }
         }
-        // a change of page, a new song's cover: pictures while they move, one more for what stands after them
-        if self.motion.singing() && self.cover_kept_off().quiet() {
-            self.motion.hide_song();
-        }
-        let moves = (self.motion.moving(now), self.motion.lit(now));
-        if moves.0 || self.motion_was.0 {
-            keys_due = true;
-        }
-        if (moves.1 || self.motion_was.1) && (!moves.1 || now.duration_since(self.motion_lights) >= MOTION_LIGHTS_EVERY) {
-            self.motion_lights = now;
-            self.update_leds();
-            dial_due = true;
-        }
-        self.motion_was = moves;
-        // dark screens (the computer locked, the night): nothing moves behind them; 25 black pictures a second
-        // were put together and thrown away (2026-12-17)
-        if self.blanked {
-            keys_due = false;
-            self.keys_waiting = false;
-        }
-        // moving keys: at most KEYS_MOVING_EVERY apart (the living deck's CANVAS_EVERY), the next
-        // drawn while the last goes out but never while another waits (2026-10-14: 31.8 drawn a
-        // second, 21 sent, a third of the drawing thrown away; 2026-10-26: drawing only after the
-        // send held a 38 ms send and a 6.5 ms drawing to 16.5 a second)
-        if keys_due || self.keys_waiting {
-            if pictures_waiting(Screen::Keys) || now.duration_since(self.keys_moved) < self.keys_every() {
-                keys_due = false;
-                self.keys_waiting = true;
-            } else {
-                keys_due = true;
-                self.keys_waiting = false;
-                // on the pace's own beat, not from the moment this woke: a few ms late each time
-                // added up to 20.6-21.5 a second against the living deck's 24 (2026-10-30 on the
-                // Mac); after a longer stop (a still deck, a slow send) the beat starts again here
-                let beat = self.keys_moved + self.keys_every();
-                self.keys_moved = if now < beat + self.keys_every() { beat } else { now };
+        // a hub whose keys wait for their turn; one has it while another hub's scene was just drawn, so that what is pressed
+        // meanwhile runs in between
+        let mut drawn: Vec<usize> = Vec::new();
+        for hub in 0..self.scenes.len() {
+            // dark screens (the computer locked, the night): nothing moves behind them; 25 black pictures a second
+            // were put together and thrown away (2026-12-17)
+            // nor on a hub without keys
+            if self.blanked || self.several() && self.keys_of(hub).next().is_none() {
+                self.scenes[hub].keys_waiting = false;
+                continue;
+            }
+            // moving keys: at most KEYS_MOVING_EVERY apart (the living deck's CANVAS_EVERY), the next
+            // drawn while the last goes out but never while another waits (2026-10-14: 31.8 drawn a
+            // second, 21 sent, a third of the drawing thrown away; 2026-10-26: drawing only after the
+            // send held a 38 ms send and a 6.5 ms drawing to 16.5 a second)
+            if due.contains(&hub) || self.scenes[hub].keys_waiting {
+                let every = self.keys_every(hub);
+                let waits = !drawn.is_empty() || self.keys_wait(hub) || now.duration_since(self.scenes[hub].keys_moved) < every;
+                self.scenes[hub].keys_waiting = waits;
+                if !waits {
+                    // on the pace's own beat, not from the moment this woke: a few ms late each time
+                    // added up to 20.6-21.5 a second against the living deck's 24 (2026-10-30 on the
+                    // Mac); after a longer stop (a still deck, a slow send) the beat starts again here
+                    let beat = self.scenes[hub].keys_moved + every;
+                    self.scenes[hub].keys_moved = if now < beat + every { beat } else { now };
+                    drawn.push(hub);
+                }
             }
         }
         // Mochi: a dial frame every tick, ~25 a second (owner, 2026-10-14: 12 was too few, without
         // doubling the CPU): the moments and the dance are drawn live, the resting loop once (`pet_jpegs`)
-        if !self.blanked && profile.controls.get("dial").is_some_and(|b| b.action == pet::ACTION) {
+        if !self.blanked && self.on_a_dial(|b| b.action == pet::ACTION) {
             let moving = self.mochi.live() || self.pet.acting(now).is_some();
             // resting: each step of the loop's grid once, woken for it (on the 40 ms tick a few ms
             // late each time held it to 23.4 a second, 2026-10-30)
@@ -5432,9 +6115,7 @@ impl Worker {
         // clocks and timers on keys and the dial: redraw when a shown text changes; looked at four
         // times a second (their texts change once a second), not on every engine tick
         if !self.live_dirty && now < self.live_next {
-            if keys_due {
-                self.redraw_keys();
-            }
+            self.draw_moving(&drawn);
             if dial_due {
                 self.dial_dirty = true;
             }
@@ -5444,14 +6125,21 @@ impl Worker {
         self.live_next = now + LIVE_EVERY;
         // the dial gallery may be on a live look (time, load, track): look again
         // so may a weather scene (its sky moves)
-        if profile.controls.get("dial").is_some_and(|b| b.action == gallery::ACTION || b.action == pet::ACTION || (b.action == live::ACTION && actions::param_str(&b.params, "dial") == "scene")) {
+        if self.on_a_dial(|b| b.action == gallery::ACTION || b.action == pet::ACTION || (b.action == live::ACTION && actions::param_str(&b.params, "dial") == "scene")) {
             dial_due = true;
         }
         let mut sig = String::new();
         let mut dial_live = false;
         let mut finished: Vec<(String, String)> = Vec::new();
         let ruled = self.rules_now();
-        for (i, control) in (0..self.keys_on_deck()).map(|i| (Some(i), control_id(page.as_deref(), &format!("keys.{i}")))).chain(self.dial_ids().into_iter().map(|d| (None, d))) {
+        let shown: Vec<(Option<usize>, String, &Arc<Profile>)> = worn
+            .iter()
+            .flat_map(|(hub, profile, page)| {
+                let keys = self.keys_of(*hub).map(|i| (Some(i), self.face_id(profile, page.as_deref(), i), profile)).collect::<Vec<_>>();
+                keys.into_iter().chain(dials.iter().filter(|d| self.seats.at(d) == *hub).map(move |d| (None, d.clone(), profile)))
+            })
+            .collect();
+        for (i, control, profile) in shown {
             let Some(b) = profile.controls.get(&control) else { continue };
             if i.is_some() && (!b.look.rules.is_empty() || b.look.label.as_deref().is_some_and(|l| l.contains('{'))) {
                 let (sample, track, mic_muted, foreground) = &ruled;
@@ -5467,6 +6155,9 @@ impl Worker {
                 sig.push('~');
                 sig.push_str(&rules::apply(b.look.clone(), &at).1);
                 sig.push(';');
+            }
+            if b.action == savedclip::ACTION {
+                sig.push_str(savedclip::sign(&b.params));
             }
             if b.action == "vjoy.axis"
                 && let Some(l) = self.level_at_rest(b)
@@ -5487,7 +6178,7 @@ impl Worker {
                     self.clock_beat = !self.clock_beat;
                     dial_due = true;
                 }
-                let key = (profile.id.clone(), control.clone());
+                let key = self.lock().place(&control);
                 if b.action == actions::TIMER && self.timers.get(&key).is_some_and(|t| t.finished(now) && t.running() && !t.rang) {
                     finished.push(key);
                 }
@@ -5506,7 +6197,7 @@ impl Worker {
                 p.advance();
             }
             self.live_sig.clear();
-            if profile.controls.get(&control).is_none_or(|b| actions::param_str(&b.params, "sound") != "off") {
+            if self.lock().binding(&control).is_none_or(|b| actions::param_str(&b.params, "sound") != "off") {
                 timer::ring();
             }
         }
@@ -5528,15 +6219,32 @@ impl Worker {
         self.publish_ringing(now);
         if sig != self.live_sig {
             self.live_sig = sig;
-            keys_due = true;
-            dial_due |= dial_live;
-        }
-        if keys_due {
             self.redraw_keys();
+            dial_due |= dial_live;
+        } else {
+            self.draw_moving(&drawn);
         }
         if dial_due {
             self.dial_dirty = true;
         }
+    }
+
+    /// The keys of these hubs drawn, as [`Worker::redraw_keys`] draws all.
+    fn draw_moving(&mut self, hubs: &[usize]) {
+        if hubs.is_empty() {
+            return;
+        }
+        self.publish_looks();
+        self.publish_saver();
+        for hub in hubs {
+            self.draw_keys(*hub);
+        }
+    }
+
+    /// Whether the dial's binding is such a one: the first dial's, or with several hubs any dial's.
+    fn on_a_dial(&self, is: impl Fn(&Binding) -> bool) -> bool {
+        let s = self.lock();
+        if self.several() { self.dial_ids().iter().any(|d| s.binding(d).is_some_and(&is)) } else { s.binding("dial").is_some_and(is) }
     }
 
     /// The timers that ran out, for the window (which one rings, with Stop): written to the shared
@@ -5615,23 +6323,7 @@ impl Worker {
         // the values the local API reads (`GET /api/controls`)
         self.lock().levels = self.levels.clone();
         let snapshot = self.deck.snapshot();
-        // with a look being tried (Deck look), the lights take its colours as the keys take its
-        // picture (owner, 2026-11-01: the base kept the saved preset's colour while he went through
-        // the presets)
-        let (profile, light_cfg) = {
-            let s = self.lock();
-            let profile = s.active_profile().map(|p| {
-                let mut p = p.clone();
-                p.effects = s.shown_effects(&p).cloned();
-                p
-            });
-            (profile, s.store.settings.lights.clone())
-        };
         let caught: Vec<(String, Binding)> = self.catch.controls().filter_map(|(c, _)| Some((c.clone(), self.caught(c)?))).collect();
-        let profile = profile.map(|mut p| {
-            p.controls.extend(caught);
-            p
-        });
         let on = |k: &str| self.integration.get(k).copied().unwrap_or(false);
         let live = leds::Live {
             mic_muted: self.states.get("mic").copied().unwrap_or(false),
@@ -5640,25 +6332,28 @@ impl Worker {
             // the edge only for a timer that ran out where it cannot be seen (another page or
             // profile): one on the deck blinks itself (owner's pick 1a, 2026-10-16)
             timer_done: {
-                let (active, page) = {
+                let done: Vec<&(String, String)> = self.timers.iter().filter(|(_, t)| t.running() && t.finished(Instant::now())).map(|(k, _)| k).collect();
+                !done.is_empty() && {
+                    let keys_n = self.keys_on_deck();
                     let s = self.lock();
-                    (s.active.clone().unwrap_or_default(), s.page.clone())
-                };
-                let keys_n = self.keys_on_deck();
-                let seen = |(p, c): &(String, String)| *p == active && (c == "dial" || c.starts_with("dial.") || (0..keys_n).any(|i| control_id(page.as_deref(), &format!("keys.{i}")) == *c));
-                self.timers.iter().any(|(k, t)| t.running() && t.finished(Instant::now()) && !seen(k))
+                    let seen = |place: &(String, String)| {
+                        s.shown_profiles().contains(&place.0.as_str()) && (place.1 == "dial" || place.1.starts_with("dial.") || (0..keys_n).any(|i| s.place(&s.id_of(&format!("keys.{i}"))) == *place))
+                    };
+                    done.into_iter().any(|k| !seen(k))
+                }
             },
             in_call: self.in_call.is_some(),
         };
         let game = self.arcade.as_ref().map(|a| a.screen(Instant::now()));
         // a break: every light is out, as with the screens off
         let blanked = self.blanked || self.hush.on();
-        // the screensaver's lights: breathing in its colour, or dark
-        let saver_lights = self.saver_on.then(|| self.saver_dial()).and_then(|(_, lights, color)| match lights.as_str() {
-            "scene" => Some(leds::Led::new(leds::scale(leds::parse_hex(&color).unwrap_or([255, 255, 255]), f32::from(light_cfg.brightness.min(100)) / 100.0), LedMode::Breathing)),
-            "off" => Some(leds::Led::solid([0, 0, 0])),
-            _ => None,
-        });
+        // what each hub's lights are worked out from
+        struct Lit {
+            profile: Option<Profile>,
+            cfg: profile::LightSettings,
+            saver: Option<leds::Led>,
+            song: Option<[[f32; 3]; 3]>,
+        }
         let mut shown = Vec::new();
         let mut out = Vec::new();
         let mut rainbow_now = false;
@@ -5668,8 +6363,36 @@ impl Worker {
         let playing = self.now_playing.as_ref().is_some_and(|(_, _, playing)| *playing) || beat::testing(Instant::now());
         let now_glow = Instant::now();
         let says = live.mic_muted || live.on_air || live.agent_waiting || live.timer_done || live.in_call;
-        let song_colours = images::cover_small().map(|(_, c)| c).filter(|_| !says && self.motion.colours(playing));
+        let cover = images::cover_small().map(|(_, c)| c).filter(|_| !says);
+        let hubs: Vec<Lit> = (0..self.scenes.len())
+            .map(|hub| {
+                // with a look being tried (Deck look), the lights take its colours as the keys take its
+                // picture (owner, 2026-11-01: the base kept the saved preset's colour while he went through
+                // the presets)
+                let (profile, cfg) = {
+                    let s = self.lock();
+                    let profile = s.on_hub(hub).map(|p| {
+                        let mut p = p.clone();
+                        p.effects = s.shown_effects(&p).cloned();
+                        p.controls.extend(caught.iter().filter(|(c, _)| s.seats.at(c) == hub).cloned());
+                        p
+                    });
+                    (profile, s.store.settings.lights_on(hub).clone())
+                };
+                // the screensaver's lights: breathing in its colour, or dark
+                let saver = self.scenes[hub].saver_on.then(|| self.saver_dial(hub)).and_then(|(_, lights, color)| match lights.as_str() {
+                    "scene" => Some(leds::Led::new(leds::scale(leds::parse_hex(&color).unwrap_or([255, 255, 255]), f32::from(cfg.brightness.min(100)) / 100.0), LedMode::Breathing)),
+                    "off" => Some(leds::Led::solid([0, 0, 0])),
+                    _ => None,
+                });
+                Lit { profile, cfg, saver, song: cover.filter(|_| self.scenes[hub].motion.colours(playing)) }
+            })
+            .collect();
         for m in &snapshot.modules {
+            let hub = self.hub_of(m);
+            let Lit { profile, cfg: light_cfg, saver: saver_lights, song: song_colours } = &hubs[hub];
+            let (saver_lights, song_colours) = (*saver_lights, *song_colours);
+            let kind = (hub, m.kind);
             let count = match m.kind {
                 "knobs" => 3,
                 "faders" => 5,
@@ -5681,13 +6404,13 @@ impl Worker {
                 (_, None) if saver_lights.is_some() => Some(leds::Lights { leds: vec![saver_lights.expect("checked"); count], speed: None }),
                 ("knobs", Some(g)) => g.knob_leds.clone().map(leds::Lights::solid),
                 ("faders", Some(g)) => g.fader_leds.clone().map(leds::Lights::solid),
-                (kind, None) if self.lighting.contains_key(kind) => self.lighting.get(kind).map(|o| o.lights(count)),
+                (_, None) if self.lighting.contains_key(&kind) => self.lighting.get(&kind).map(|o| o.lights(count)),
                 // a second module of the kind: its own controls, numbered on from the first's
-                ("knobs", None) => leds::lights(profile.as_ref(), "knobs", usize::from(m.first), 3, &self.levels, &light_cfg, &live),
-                ("faders", None) => leds::lights(profile.as_ref(), "faders", usize::from(m.first), 5, &self.levels, &light_cfg, &live),
+                ("knobs", None) => leds::lights(profile.as_ref(), "knobs", usize::from(m.first), 3, &self.levels, light_cfg, &live),
+                ("faders", None) => leds::lights(profile.as_ref(), "faders", usize::from(m.first), 5, &self.levels, light_cfg, &live),
                 // the metronome test: the edge follows it whatever it shows otherwise
                 ("base", _) if beat::testing(Instant::now()) => Some(leds::Lights { leds: vec![leds::Led::music(profile.as_ref().map(leds::profile_color).unwrap_or([255, 255, 255]))], speed: None }),
-                ("base", _) => leds::edge_lights(profile.as_ref(), &light_cfg, &live),
+                ("base", _) => leds::edge_lights(profile.as_ref(), light_cfg, &live),
                 _ => continue,
             };
             // LEDs set by plugins or the API go on top (not in games or while the screens are off)
@@ -5729,20 +6452,28 @@ impl Worker {
                 && game.is_none()
                 && !blanked
                 && saver_lights.is_none()
-                && !self.lighting.contains_key(m.kind)
+                && !self.lighting.contains_key(&kind)
             {
-                motion::wear(m.kind, &mut wanted, count, colours, light_cfg.brightness);
+                // a knob with a colour of its own keeps it, as it does under a preset's lights
+                let own = |i: usize| m.kind != "base" && leds::has_own(profile.as_ref(), &format!("{}.{}", m.kind, usize::from(m.first) + i));
+                motion::wear(m.kind, &mut wanted, count, colours, light_cfg.brightness, own);
             }
             // what matters now lights the edge, unless a program was given it or the screens are off
             if m.kind == "base"
                 && game.is_none()
                 && !blanked
-                && !self.lighting.contains_key("base")
+                && !self.lighting.contains_key(&kind)
                 && !self.plugin_leds.contains_key("base")
-                && let Some(edge) = self
-                    .grip_edge(light_cfg.brightness)
-                    .or_else(|| self.crank_edge(light_cfg.brightness))
-                    .or_else(|| self.look_edge(light_cfg.brightness))
+                // what his hand does is on the hub it is at, what matters by itself on all of them
+                && let Some(edge) = Some(hub)
+                    .filter(|h| !self.several() || *h == self.touched)
+                    .and_then(|_| {
+                        self.grip_edge(light_cfg.brightness)
+                            .or_else(|| self.keep_edge(light_cfg.brightness))
+                            .or_else(|| self.opening_edge(light_cfg.brightness))
+                            .or_else(|| self.crank_edge(light_cfg.brightness))
+                            .or_else(|| self.look_edge(light_cfg.brightness))
+                    })
                     .or_else(|| self.moment_edge(light_cfg.brightness))
             {
                 wanted = Some(edge);
@@ -5775,7 +6506,7 @@ impl Worker {
             };
             let mut wanted = wanted;
             if joins
-                && self.music_edge
+                && self.scenes[hub].music_edge
                 && let Some(lights) = wanted.as_mut()
             {
                 for led in lights.leds.iter_mut().filter(|l| l.rgb != [0, 0, 0] && l.mode == LedMode::Static) {
@@ -5783,10 +6514,10 @@ impl Worker {
                 }
             }
             if m.kind == "base" {
-                self.music_edge = wanted.as_ref().is_some_and(|l| l.leds.iter().any(|led| led.pulse));
+                self.scenes[hub].music_edge = wanted.as_ref().is_some_and(|l| l.leds.iter().any(|led| led.pulse));
             }
             // a press on the clockwork: the preset's lights flash warm and settle
-            if let (Some(at), Some(lights)) = (self.answered, wanted.as_mut())
+            if let (Some(at), Some(lights)) = (self.scenes[hub].answered, wanted.as_mut())
                 && !blanked
                 && game.is_none()
                 && profile.as_ref().is_some_and(|p| leds::wears_preset(p, m.kind))
@@ -5798,7 +6529,7 @@ impl Worker {
                 && !blanked
                 && game.is_none()
             {
-                self.motion.on_lamps(m.kind, lights, now_glow);
+                self.scenes[hub].motion.on_lamps(m.kind, lights, now_glow);
             }
             // lights that follow the music: their color at the brightness of this moment; the
             // window is told the color as it is, with the effect's name
@@ -5822,10 +6553,11 @@ impl Worker {
                     let color = format!("#{:02x}{:02x}{:02x}", base.rgb[0], base.rgb[1], base.rgb[2]);
                     // only with the dial's ring on: a redraw that shows nothing new cost 16 dial
                     // pictures a second (20 % of a core, 2026-10-19)
-                    if light_cfg.music_dial && self.music_glow.as_ref().is_none_or(|(c, l)| *c != color || ((l * 10.0).round() - (ring * 10.0).round()).abs() >= 1.0) {
-                        self.dial_dirty = true;
+                    let scene = &mut self.scenes[hub];
+                    if light_cfg.music_dial && scene.music_glow.as_ref().is_none_or(|(c, l)| *c != color || ((l * 10.0).round() - (ring * 10.0).round()).abs() >= 1.0) {
+                        scene.dial_due = true;
                     }
-                    self.music_glow = Some((color, ring));
+                    scene.music_glow = Some((color, ring));
                 }
                 // in twelfths: the eye sees no steps, and a fading flash need not go out every step
                 let glow = glow.map(|g| beat::Glow { level: (g.level * 12.0).round() / 12.0, white: (g.white * 4.0).round() / 4.0 });
@@ -5913,22 +6645,24 @@ impl Worker {
         log::info!("call {}", if let Some(app) = &now { format!("on in {app}") } else { "over".to_string() });
         self.in_call = now.clone();
         tips::call(now.is_some());
-        let target = match (&now, started) {
+        // each hub that has a profile for it shows it
+        let targets: Vec<(usize, String)> = match (&now, started) {
             (Some(app), true) => {
                 let s = self.lock();
                 // "the deck stays on this profile" is said of a pinned one, and a draft is being looked at
-                (s.store.settings.call_switch && !s.store.settings.pinned && s.trying.is_none()).then(|| profile_for_app(&s.store, app, "")).flatten()
+                let may = s.store.settings.call_switch && !s.store.settings.pinned && s.trying.is_none();
+                (0..s.hubs()).filter(|h| may && s.wearer(*h) == *h).filter_map(|h| Some((h, profile_for_app(&s.store, h, app, "")?))).collect()
             }
-            _ => None,
+            _ => Vec::new(),
         };
         // a new call with a profile holds it; the same call goes on holding; no call, no hold
-        let hold = target.is_some() || (now.is_some() && self.lock().call_hold);
+        let hold = !targets.is_empty() || (now.is_some() && self.lock().call_hold);
         self.lock().call_hold = hold;
-        if let Some(id) = target {
-            let before = self.lock().active.clone();
+        for (hub, id) in targets {
+            let before = self.lock().of(hub).active.clone();
             if before.as_deref() != Some(id.as_str()) {
-                self.before_call = before.map(|b| (b, id.clone()));
-                self.activate(&id);
+                self.before_call.extend(before.map(|b| (hub, b, id.clone())));
+                self.activate(hub, &id);
             }
         }
         if now.is_none() {
@@ -5937,13 +6671,13 @@ impl Worker {
             self.lock().foreground.clear();
             self.on_foreground(exe, String::new());
             // with apps not switching the deck nothing asks: back to the profile from before the call
-            if let Some((before, call)) = self.before_call.take() {
+            for (hub, before, call) in std::mem::take(&mut self.before_call) {
                 let stays = {
                     let s = self.lock();
-                    (!s.store.settings.auto_switch || s.store.settings.pinned) && s.active.as_deref() == Some(call.as_str())
+                    (!s.store.settings.auto_switch || s.store.settings.pinned) && hub < s.hubs() && s.of(hub).active.as_deref() == Some(call.as_str())
                 };
                 if stays {
-                    self.activate(&before);
+                    self.activate(hub, &before);
                 }
             }
         }
@@ -5976,7 +6710,7 @@ impl Worker {
         if touched.iter().any(|c| c.starts_with("knobs.") || c.starts_with("faders.")) {
             self.update_leds();
         }
-        if touched.iter().any(|c| c == "dial") {
+        if touched.iter().any(|c| c.starts_with("dial")) {
             self.dial_dirty = true;
         }
     }
@@ -5992,7 +6726,7 @@ impl Worker {
         }
         if self.notify_until.is_some_and(|t| now >= t) {
             self.notify_until = None;
-            self.set_lighting(exec::Lighting { target: "base".into(), effect: None });
+            self.set_lighting(None, exec::Lighting { target: "base".into(), effect: None });
         }
         let changed = {
             let mut s = self.lock();
@@ -6017,17 +6751,16 @@ impl Worker {
     }
 
     /// The "Lighting effect" action: an effect on a module kind (or all) until the profile changes;
-    /// `None` = back to the profile's own lights.
-    fn set_lighting(&mut self, cmd: exec::Lighting) {
-        let kinds: Vec<&str> = match cmd.target.as_str() {
-            "all" => vec!["knobs", "faders", "base"],
-            k => vec![k],
-        };
-        for k in kinds {
-            match &cmd.effect {
-                Some(o) => self.lighting.insert(k.to_string(), o.clone()),
-                None => self.lighting.remove(k),
-            };
+    /// `None` = back to the profile's own lights. On one hub, or on every one.
+    fn set_lighting(&mut self, hub: Option<usize>, cmd: exec::Lighting) {
+        let kinds = ["knobs", "faders", "base"].into_iter().filter(|k| cmd.target == "all" || cmd.target == *k);
+        for hub in hub.map_or(0..self.scenes.len(), |h| h..h + 1) {
+            for k in kinds.clone() {
+                match &cmd.effect {
+                    Some(o) => self.lighting.insert((hub, k), o.clone()),
+                    None => self.lighting.remove(&(hub, k)),
+                };
+            }
         }
         self.update_leds();
     }
@@ -6037,10 +6770,13 @@ impl Worker {
     /// Fun page).
     fn toggle_pet_dial(&mut self, from: &str) {
         const GESTURES: [&str; 3] = ["dial", "dial:double", "dial:hold"];
+        // Mochi is one: of several hubs it is on the one with the first dial
+        let hub = self.seats.at(&self.main_dial());
         let profile = {
             let s = self.lock();
-            s.active.clone().and_then(|id| s.store.profiles.get(&id).cloned())
+            s.of(hub).active.as_ref().and_then(|id| s.store.profiles.get(id).cloned())
         };
+        let from = self.seats.owner(from).1;
         let Some(mut p) = profile else { return };
         if p.controls.get("dial").is_some_and(|b| b.action == pet::ACTION) {
             // its name and body set on the dial come back with it
@@ -6133,19 +6869,21 @@ impl Worker {
     /// (owner, 2026-10-15).
     /// The screensaver now: a preview's, the active profile's own (owner's "1a", 2026-10-26) or
     /// the one all profiles share, and after how many idle minutes; an empty effect = none.
-    fn saver_pick(&self) -> (String, u32) {
+    fn saver_pick(&self, hub: usize) -> (String, u32) {
+        let previews = self.previews(hub);
         let s = self.lock();
-        if let Some((effect, _)) = s.saver_preview.as_ref().filter(|(_, until)| *until > Instant::now()) {
-            return (saver::current(effect), s.store.settings.saver_after_minutes);
+        let of_hub = s.store.settings.saver_on(hub);
+        if let Some((effect, _)) = s.saver_preview.as_ref().filter(|_| previews) {
+            return (saver::current(effect), of_hub.after_minutes);
         }
         // a saved one that was taken out runs as the scene that replaced it
-        let shared = (Some(saver::current(&s.store.settings.saver)).filter(|e| saver::known(e)).unwrap_or_default(), s.store.settings.saver_after_minutes);
-        let (effect, minutes) = match s.active_profile().and_then(|p| p.saver.as_ref()) {
+        let shared = (Some(saver::current(&of_hub.effect)).filter(|e| saver::known(e)).unwrap_or_default(), of_hub.after_minutes);
+        let (effect, minutes) = match s.on_hub(hub).and_then(|p| p.saver.as_ref()) {
             Some(own) => (Some(saver::current(&own.effect)).filter(|e| saver::known(e)).unwrap_or_default(), own.after_minutes.unwrap_or(shared.1)),
             None => shared,
         };
         // "the same scene" on a profile without one is no screensaver: the keys stay, and the first press is a press
-        if effect == saver::FROM_LOOK && s.saver_effects(&effect).is_none() {
+        if effect == saver::FROM_LOOK && s.saver_effects(hub, &effect).is_none() {
             return (String::new(), minutes);
         }
         (effect, minutes)
@@ -6153,22 +6891,32 @@ impl Worker {
 
     /// What the dial and the lights do while the screensaver runs (`clock`/`same`/`off`,
     /// `scene`/`same`/`off`), and its colour for them.
-    fn saver_dial(&self) -> (String, String, String) {
-        let effect = self.saver_pick().0;
+    fn saver_dial(&self, hub: usize) -> (String, String, String) {
+        let effect = self.saver_pick(hub).0;
         let s = self.lock();
         // a preset's own colour, as the scenes have theirs: every scene is a preset now (2026-12-23)
-        let color = saver::color(&effect).map(str::to_string).or_else(|| s.saver_effects(&effect).as_ref().and_then(saver::tint_of)).unwrap_or_else(|| s.store.settings.lights.color.clone());
-        (s.store.settings.saver_dial.clone().unwrap_or_else(|| "clock".into()), s.store.settings.saver_lights.clone().unwrap_or_else(|| "scene".into()), color)
+        let color =
+            saver::color(&effect).map(str::to_string).or_else(|| s.saver_effects(hub, &effect).as_ref().and_then(saver::tint_of)).unwrap_or_else(|| s.store.settings.lights_on(hub).color.clone());
+        let of_hub = s.store.settings.saver_on(hub);
+        (of_hub.dial.unwrap_or_else(|| "clock".into()), of_hub.lights.unwrap_or_else(|| "scene".into()), color)
+    }
+
+    /// Whether a screensaver is shown for a moment on hub `hub`: on the one that asked, or the one the window shows.
+    fn previews(&self, hub: usize) -> bool {
+        let s = self.lock();
+        let on = s.saver_preview_on.unwrap_or(s.window);
+        s.saver_preview.as_ref().is_some_and(|(_, until)| *until > Instant::now()) && (!self.several() || on == hub)
     }
 
     /// Tells the window when the screensaver starts, changes or ends, so it draws it itself.
     fn publish_saver(&mut self) {
         // a preview (its panel, a key) shows in the window too; one that started by itself does not
         // (owner's pick 1a, 2026-10-18; 2026-10-27)
-        let shown = (self.saver_on && !self.blanked).then(|| {
-            let effect = self.saver_pick().0;
-            let preview = self.lock().saver_preview.as_ref().is_some_and(|(_, until)| *until > Instant::now());
-            (effect, self.lock().store.settings.lights.color.clone(), preview)
+        let hub = if self.several() { self.lock().window.min(self.scenes.len() - 1) } else { 0 };
+        let shown = (self.scenes[hub].saver_on && !self.blanked).then(|| {
+            let effect = self.saver_pick(hub).0;
+            let preview = self.previews(hub);
+            (effect, self.lock().store.settings.lights_on(hub).color.clone(), preview)
         });
         if shown != self.saver_published {
             let value = shown.as_ref().map(|(effect, color, preview)| serde_json::json!({"effect": effect, "color": color, "preview": preview}));
@@ -6230,28 +6978,35 @@ impl Worker {
         ids
     }
 
-    fn redraw_dial(&mut self) {
+    /// Hub `hub`'s dials.
+    fn redraw_dial(&mut self, hub: usize) {
         let snapshot = self.deck.snapshot();
         let user = self.app.state::<Placements>().all();
-        let profile = self.lock().profile_now();
+        let profile = self.lock().profile_now(hub);
         // a dial's Now playing names its music app: its song shows and its player is steered (with two dials
         // the one that names one, whichever is drawn last)
-        let player = self
-            .dial_ids()
-            .iter()
-            .filter_map(|d| profile.as_ref()?.controls.get(d))
-            .filter(|b| b.action == actions::NOW_PLAYING)
-            .map(|b| actions::param_str(&b.params, "player").to_string())
-            .find(|p| !p.is_empty());
+        let player = {
+            let dials = self.dial_ids();
+            let s = self.lock();
+            let playing = dials.iter().filter_map(|d| s.binding(d)).filter(|b| b.action == actions::NOW_PLAYING);
+            playing.map(|b| actions::param_str(&b.params, "player").to_string()).find(|p| !p.is_empty())
+        };
         media::prefer(player.as_deref().unwrap_or(""));
-        for m in snapshot.modules.iter().filter(|m| m.kind == "dial") {
+        self.draw_with(hub);
+        let saver_on = self.scenes[hub].saver_on;
+        let (main_dial, hand_dial, sheet_dial) = (self.main_dial(), self.dial_by(self.touched), self.dial_by(self.sheet_hub));
+        let seats = self.seats.clone();
+        for m in snapshot.modules.iter().filter(|m| m.kind == "dial" && seats.hub_of(&m.id) == hub) {
             // a second dial shows its own control, `dial.1` (owner, 2026-11-02); the first stays `dial`
             let dial_ctl = crate::deck::dial_id(u8::try_from(m.first).unwrap_or(0));
+            // with several hubs one dial says what the hand does, one what matters, and one has the sheet
+            let several = self.several();
+            let (main, by_hand, sheet_here) = (dial_ctl == main_dial, dial_ctl == hand_dial, !several || dial_ctl == sheet_dial);
             let module = self.deck.module(&m.id);
             if module.is_none() && !mirror_only() {
                 continue;
             }
-            let rotation = self.content_rotation(m.kind, m.slot.as_deref(), snapshot.turn, &user);
+            let rotation = content_rotation(m, &user, &self.slot_table);
             let stored = profile.as_ref().and_then(|p| p.controls.get(dial_ctl.as_str()));
             // the dial gallery draws the look it is on, as that look's own setting would
             let shown = stored.filter(|b| b.action == gallery::ACTION).map(|_| gallery::at(self.gallery));
@@ -6283,10 +7038,10 @@ impl Worker {
             if look.label.is_none() && look.icon.is_none() {
                 look.label = profile.as_ref().map(|p| p.name.clone());
             }
-            let said = self.feedback.as_ref().map(|(f, _)| (f.value, f.caption.clone()));
+            let said = self.feedback.as_ref().filter(|_| !several || by_hand).map(|(f, _)| (f.value, f.caption.clone()));
             let value = said.as_ref().map(|(v, caption)| (*v, caption.as_str()));
             let calibration = self.lock().calibration.clone();
-            let game = self.arcade.as_ref().map(|a| a.screen(Instant::now()).dial);
+            let game = self.arcade.as_ref().filter(|_| !several || main).map(|a| a.screen(Instant::now()).dial);
             let mut mochi: Option<(mochi::Plan, String)> = None;
             let svg = match (calibration, game) {
                 (None, Some(body)) => render::dial_body_svg(&body, rotation),
@@ -6316,7 +7071,8 @@ impl Worker {
                     let beside = beside.and_then(|m| self.samples.back().and_then(|s| s.get(m)));
                     let history: Vec<f32> = self.samples.iter().filter_map(|s| s.get(metric)).collect();
                     let polish = self.lock().store.settings.language.starts_with("pl");
-                    render::monitor_dial_svg(&Look { label: None, ..look }, metric, v, beside, &history, polish, rotation)
+                    let ways = self.samples.back().and_then(|s| s.ways(metric));
+                    render::monitor_dial_ways_svg(&Look { label: None, ..look }, metric, v, beside, ways.as_deref(), &history, polish, rotation)
                 }
                 (None, None) if value.is_none() && binding.is_some_and(|b| b.action == pet::ACTION) => {
                     let now = Instant::now();
@@ -6362,7 +7118,7 @@ impl Worker {
                     let polish = self.lock().store.settings.language.starts_with("pl");
                     render::pomodoro_dial_svg(&look, pomo, Instant::now(), pomo.phase(polish), rotation)
                 }
-                (None, None) if value.is_none() && binding.is_some_and(|b| b.action == actions::CLOCK || b.action == actions::TIMER) => {
+                (None, None) if value.is_none() && binding.is_some_and(|b| [actions::CLOCK, actions::TIMER, counter::ACTION].contains(&b.action.as_str())) => {
                     let b = binding.expect("checked");
                     let face = self.live_face(&dial_ctl, b, Instant::now()).unwrap_or_default();
                     let look = if face.done { b.look_for(Some(true)) } else { look };
@@ -6403,6 +7159,9 @@ impl Worker {
                 }
                 (None, None) if value.is_none() && binding.is_some_and(|b| b.action == live::ACTION) => {
                     let b = binding.expect("checked");
+                    // what they show says its own name; without it the dial would say the profile's
+                    let own = ["obs", "battery"].contains(&actions::param_str(&b.params, "source")) && b.look.label.is_none();
+                    let look = if own { Look { label: None, ..look } } else { look };
                     let f = live::face(&b.params, &look, live::value_key(&b.params).and_then(|k| self.values.get(&k)).map(String::as_str));
                     render::time_dial_svg(&Look { bg: f.bg.clone().or(look.bg.clone()), ..look.clone() }, &f.main, f.second.as_deref(), f.ring, rotation)
                 }
@@ -6461,26 +7220,37 @@ impl Worker {
             // a question or a status from an assistant takes the dial
             let ui = {
                 let s = self.lock();
-                let question = s.prompt.as_ref().filter(|p| p.waiting()).map(|p| p.question.clone());
-                (question, s.status.clone())
+                let asks = !several || main;
+                let question = s.prompt.as_ref().filter(|p| asks && p.waiting()).map(|p| p.question.clone());
+                // (drafts are compared on their own hub's dial)
+                let status = s.status.clone().filter(|_| s.trying.as_ref().filter(|_| several && s.draft_compare.is_some()).map_or(asks, |t| t.hub == s.wearer(hub)));
+                (question, status)
             };
             let house_look = Look { bg: Some(house::BG.into()), fg: Some(house::LABEL.into()), ..Look::default() };
             let svg = match ui {
                 (Some(question), _) => render::question_dial_svg(&question, rotation),
                 (None, Some(status)) => render::time_dial_svg(&house_look, &status.main, status.detail.as_deref(), None, rotation),
+                // an empty key he holds, or what became of it
+                _ if by_hand && self.arcade.is_none() && self.keep_svg(0).is_some() => {
+                    mochi = None;
+                    self.keep_svg(rotation).unwrap_or(svg)
+                }
                 // the key he holds has it before anything that came by itself
-                _ if m.first == 0 && self.arcade.is_none() && (self.lent_key().is_some() || self.crank.is_some()) => {
+                _ if by_hand && self.arcade.is_none() && (self.lent_key().is_some() || self.crank.is_some()) => {
                     mochi = None;
                     self.grip_svg(rotation).or_else(|| self.crank_svg(rotation)).unwrap_or(svg)
                 }
                 // a value being turned elsewhere is said first; calibrating and games keep the dial
-                _ if m.first == 0 && value.is_none() && self.arcade.is_none() && self.lock().calibration.is_none() => match self.moment_svg(rotation, Instant::now()) {
-                    Some(moment) => {
-                        mochi = None;
-                        moment
+                _ if (by_hand || main) && value.is_none() && self.arcade.is_none() && self.lock().calibration.is_none() => {
+                    let opens = if by_hand { self.opening_svg(rotation) } else { None };
+                    match opens.or_else(|| if main { self.moment_svg(rotation, Instant::now()) } else { None }) {
+                        Some(moment) => {
+                            mochi = None;
+                            moment
+                        }
+                        None => svg,
                     }
-                    None => svg,
-                },
+                }
                 _ => svg,
             };
             let svg = match &shown {
@@ -6495,7 +7265,7 @@ impl Worker {
             // the tour points at the dial: a white ring around its edge
             let svg = if self.lit_highlight() == Some(dial_ctl.as_str()) { render::with_ring(&svg, HIGHLIGHT) } else { svg };
             // lights to the music: a ring that flashes with the edge
-            let ring = self.music_glow.clone().filter(|_| self.music_running && self.lock().store.settings.lights.music_dial);
+            let ring = self.scenes[hub].music_glow.clone().filter(|_| self.music_running && self.lock().store.settings.lights_on(hub).music_dial);
             let svg = match ring {
                 Some((color, level)) => render::with_music_ring(&svg, &color, level),
                 None => svg,
@@ -6503,8 +7273,8 @@ impl Worker {
             // screens off: the dial shows black (its backlight is never set to 0, see apply_screens)
             // the screensaver: a clock in its colour on black, or the dial dark
             // what matters now is said over it, too (owner, 2026-12-22): the keys go on with their scene
-            let told = m.first == 0 && self.moment_over_saver();
-            let svg = match self.saver_on.then(|| self.saver_dial()).filter(|_| !told) {
+            let told = main && self.moment_over_saver();
+            let svg = match saver_on.then(|| self.saver_dial(hub)).filter(|_| !told) {
                 Some((dial, _, color)) if dial == "clock" => {
                     let now = chrono::Local::now().naive_local();
                     let look = Look { bg: Some("#000000".into()), icon_color: Some(color), ..Look::default() };
@@ -6513,14 +7283,15 @@ impl Worker {
                 Some((dial, _, _)) if dial == "off" => render::dial_body_svg(r##"<rect width="240" height="240" fill="#000"/>"##, 0),
                 _ => svg,
             };
-            let svg = match &self.sheet {
+            let svg = match self.sheet.as_ref().filter(|_| sheet_here) {
                 // what the dial just turned is said over a desk that stays
                 Some(open) if open.stays() && shown.is_some() => svg,
                 Some(open) => open.dial_svg(rotation),
                 None => svg,
             };
-            let svg = self.beside_svg(rotation).or_else(|| self.desk_svg(rotation)).unwrap_or(svg);
-            let svg = self.hush_svg(rotation).filter(|_| m.first == 0).unwrap_or(svg);
+            let beside = if !several || by_hand { self.beside_svg(rotation).or_else(|| self.desk_svg(rotation)) } else { None };
+            let svg = beside.unwrap_or(svg);
+            let svg = self.hush_svg(rotation).filter(|_| main).unwrap_or(svg);
             let svg = if self.blanked { render::dial_body_svg(r##"<rect width="240" height="240" fill="#000"/>"##, 0) } else { svg };
             let dial_started = Instant::now();
             // Mochi, unless something took the dial from it; its own SVG is empty, more in it is laid over it (a ring, a
@@ -6529,22 +7300,21 @@ impl Worker {
             let laid_over = mochi.as_ref().is_some_and(|(_, own)| *own != svg);
             let mochi = mochi.map(|(plan, _)| plan);
             // the preset's scene behind the face, unless something else took the whole dial
-            let saver = self.saver_on.then(|| self.saver_dial().0);
+            let saver = saver_on.then(|| self.saver_dial(hub).0);
             let taken = self.blanked
                 || self.hush.on()
-                || self.sheet.is_some()
-                || self.beside.is_some()
-                || self.desk_svg(0).is_some()
+                || self.sheet.is_some() && sheet_here
+                || (!several || by_hand) && (self.beside.is_some() || self.desk_svg(0).is_some())
                 || saver.as_deref() == Some("off")
                 || self.arcade.is_some()
                 || self.lock().calibration.is_some()
                 || saver.as_deref() != Some("clock") && binding.is_some_and(|b| b.action == live::ACTION && actions::param_str(&b.params, "dial") == "scene");
-            let scene = self.dial_scene.as_mut().filter(|_| !taken).and_then(|d| match &mochi {
+            let scene = self.scenes[hub].dial_scene.as_mut().filter(|_| !taken).and_then(|d| match &mochi {
                 Some(plan) => d.draw_face(plan.rest, rotation, || Some(self.mochi.draw(plan, false, pet::body_picture).clone())),
                 None => d.draw(&self.renderer, &svg, rotation),
             });
             // the light of a page change passes over the dial, too
-            let white = if taken || saver.is_some() { 0.0 } else { self.motion.on_dial(Instant::now()) };
+            let white = if taken || saver.is_some() { 0.0 } else { self.scenes[hub].motion.on_dial(Instant::now()) };
             if scene.is_none() && white == 0.0 && self.sent.get(&m.id) == Some(&svg) {
                 continue;
             }
@@ -6583,6 +7353,7 @@ impl Worker {
             self.perf.dial += 1;
             self.perf.watch.drawn(true, Instant::now());
             self.perf.dial_time += dial_started.elapsed();
+            self.scenes[hub].drew(true, dial_started.elapsed());
             match jpeg {
                 Ok(jpeg) => {
                     if let Some(module) = &module {
@@ -6601,6 +7372,12 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sixteen_modules_of_a_kind_have_sixteen_senders() {
+        let senders: HashSet<usize> = (0..api::DECK_MODULES).map(|g| std::ptr::from_ref(picture_sender(Screen::Dial, g)) as usize).collect();
+        assert_eq!(senders.len(), 16);
+    }
 
     #[test]
     fn a_toggle_follows_the_system_and_else_remembers_its_side() {
@@ -6718,7 +7495,7 @@ mod tests {
             p.apps = apps;
             store.profiles.insert(id.into(), p);
         }
-        let go = |s: &Store, home: &str, active: &str, exe: &str| switch_target(s, Some(home), Some(active), exe, "");
+        let go = |s: &Store, home: &str, active: &str, exe: &str| switch_target(s, 0, &OnHub { home: Some(home.into()), active: Some(active.into()), ..Default::default() }, exe, "");
         // Photoshop in front takes over from the home profile
         assert_eq!(go(&store, "desk", "desk", "Photoshop.exe"), Some(("ps".into(), Some("Photoshop.exe".into()))));
         // another app without a profile gives back to home
@@ -6740,6 +7517,192 @@ mod tests {
         store.settings.pinned = false;
         store.settings.auto_switch = false;
         assert_eq!(go(&store, "desk", "desk", "Photoshop.exe"), None, "auto-switch off");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Two hubs with a keys module and a dial each, `B` with the numbers after `A`'s, and a store with these profiles.
+    fn two_hubs(name: &str, profiles: serde_json::Value) -> (Shared, Vec<crate::deck::ModuleInfo>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("hubdeck-hubs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = Store::load(&dir);
+        for p in profiles.as_array().unwrap() {
+            store.save_profile(serde_json::from_value(p.clone()).unwrap()).unwrap();
+        }
+        store.settings.fallback = Some("desk".into());
+        let modules = [("A", "keys", 0), ("A", "dial", 0), ("B", "keys", 15), ("B", "dial", 1)].map(|(hub, kind, first)| crate::deck::ModuleInfo::on_hub(hub, kind, first, 0)).to_vec();
+        (Shared::new(store), modules, dir)
+    }
+
+    fn records(ids: &[&str]) -> Vec<hubs::HubRecord> {
+        ids.iter().map(|id| hubs::HubRecord { id: id.to_string(), ..Default::default() }).collect()
+    }
+
+    /// Somebody with two hubs since 1.0: one profile for both, the second one's keys counted on.
+    fn desk_of_1_0() -> serde_json::Value {
+        let key = |label: &str| serde_json::json!({"action": "core.text", "look": {"label": label}});
+        serde_json::json!([
+            {"id": "desk", "name": "Desk", "pages": [{"id": "tools", "name": "Tools"}], "controls": {"keys.0": key("one"), "keys.16": key("two"), "tools/keys.17": key("page"), "dial.1": key("dial")}},
+            {"id": "ps", "name": "Photoshop", "apps": ["Photoshop.exe"], "controls": {"keys.1": key("ps"), "keys.18:hold": key("ps two")}},
+            {"id": "obs", "name": "OBS", "apps": ["obs64.exe"], "controls": {"keys.2": key("obs")}}
+        ])
+    }
+
+    fn label(s: &Shared, id: &str) -> Option<String> {
+        s.binding(id).and_then(|b| b.look.label.clone())
+    }
+
+    #[test]
+    fn one_hub_is_told_and_kept_as_before() {
+        let (mut s, _, dir) = two_hubs("one", desk_of_1_0());
+        let state = serde_json::to_string(&s.state()).unwrap();
+        assert!(!state.contains("\"hubs\"") && !state.contains("\"hub\""), "{state}");
+        // its controls are the profile's own, whatever they are called, and the profile is not copied to read it
+        assert_eq!((label(&s, "keys.16").as_deref(), s.id_of("keys.3"), s.place("keys.16:hold")), (Some("two"), "keys.3".to_string(), ("desk".to_string(), "keys.16:hold".to_string())));
+        assert!(std::ptr::eq(s.on_hub(0).unwrap(), &s.store.profiles["desk"]));
+        assert_eq!(s.hubs_met(Vec::new()), None);
+        s.know_hubs();
+        assert_eq!(s.on, vec![OnHub { active: Some("desk".into()), home: Some("desk".into()), ..Default::default() }]);
+        assert_eq!(serde_json::to_value(&s.store.settings).unwrap().get("hubs"), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_second_hub_gets_what_stood_on_it_once_and_the_originals_stay() {
+        let (mut s, modules, dir) = two_hubs("copies", desk_of_1_0());
+        let before = s.store.profiles.clone();
+        let new = s.hubs_met(records(&["A", "B"])).unwrap();
+        assert_eq!(new, [1]);
+        s.welcome(&new, &modules);
+        assert!(before.iter().all(|(id, p)| s.store.profiles[id] == *p), "nothing of the user's is changed");
+        let copies: Vec<&Profile> = s.store.profiles.values().filter(|p| p.hub.as_deref() == Some("B")).collect();
+        assert_eq!(copies.len(), 2, "OBS had nothing on the second hub");
+        let desk = copies.iter().find(|p| p.name == "Desk · Hub 2").unwrap();
+        assert_eq!(desk.controls.keys().collect::<Vec<_>>(), ["dial", "keys.1", "tools/keys.2"]);
+        // the same keys do the same as before, each from its own hub's profile
+        assert_eq!((label(&s, "keys.0"), label(&s, "keys.16"), label(&s, "dial.1"), label(&s, "dial")), (Some("one".into()), Some("two".into()), Some("dial".into()), None));
+        assert_eq!(s.place("tools/keys.17"), (desk.id.clone(), "tools/keys.2".into()));
+        // told again, after a restart, and by a 1.0 that threw the list away: they are found, none is made twice
+        assert_eq!(s.hubs_met(records(&["A", "B"])), None);
+        s.store.settings.hubs.clear();
+        assert_eq!(s.hubs_met(records(&["A", "B"])), Some(Vec::new()));
+        // a third one had nothing: a ready profile
+        s.hubs_met(records(&["A", "B", "C"])).map(|new| s.welcome(&new, &modules)).unwrap();
+        let third = s.store.profiles[s.of(2).active.as_ref().unwrap()].clone();
+        assert!(third.hub.as_deref() == Some("C") && third.name == "Hub 3" && third.controls.len() > 10);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_program_in_front_switches_every_hub_that_has_a_profile_for_it() {
+        let (mut s, modules, dir) = two_hubs("switch", desk_of_1_0());
+        let new = s.hubs_met(records(&["A", "B"])).unwrap();
+        s.welcome(&new, &modules);
+        let to = |s: &Shared, exe: &str| -> Vec<Option<String>> { (0..2).map(|h| switch_target(&s.store, h, s.of(h), exe, "").map(|(id, _)| s.store.profiles[&id].name.clone())).collect() };
+        assert_eq!(to(&s, "Photoshop.exe"), [Some("Photoshop".into()), Some("Photoshop · Hub 2".into())]);
+        assert_eq!(to(&s, "obs64.exe"), [Some("OBS".into()), None], "the hub without one stays");
+        // each goes back to its own home
+        for h in 0..2 {
+            let id = switch_target(&s.store, h, s.of(h), "Photoshop.exe", "").unwrap().0;
+            s.of_mut(h).active = Some(id);
+        }
+        assert_eq!(to(&s, "notepad.exe"), [Some("Desk".into()), Some("Desk · Hub 2".into())]);
+        // a page of one hub is no page of the other's
+        s.of_mut(1).page = Some("tools".into());
+        assert_eq!((s.id_of("keys.17"), s.id_of("keys.2")), ("tools/keys.17".to_string(), "keys.2".to_string()));
+        // a profile of a hub this computer does not know never comes by itself
+        let mut away = s.store.profiles["ps"].clone();
+        (away.id, away.hub) = ("away".into(), Some("Z".into()));
+        away.apps = vec!["blender.exe".into()];
+        s.store.save_profile(away).unwrap();
+        assert_eq!(to(&s, "blender.exe"), to(&s, "notepad.exe"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_the_hubs_wear_is_laid_out_after_a_change_and_not_at_a_reading() {
+        let (mut s, modules, dir) = two_hubs("laid", desk_of_1_0());
+        let new = s.hubs_met(records(&["A", "B"])).unwrap();
+        s.welcome(&new, &modules);
+        let count = || hubs::LAID.with(std::cell::Cell::get);
+        let first = count();
+        for _ in 0..100 {
+            assert!(s.binding("keys.16").is_some() && s.profile_now(1).is_some() && s.worn().count() == 2);
+        }
+        assert_eq!(count() - first, 2, "once for each hub");
+        let id = s.of(1).active.clone().unwrap();
+        let mut p = s.store.profiles[&id].clone();
+        p.controls.remove("keys.1");
+        s.store.save_profile(p).unwrap();
+        assert!(s.binding("keys.16").is_none() && count() - first == 4, "a saved profile shows at once");
+        // what is laid out is never written over the file
+        let worn = s.on_hub(1).unwrap().clone();
+        assert!(s.store.save_profile(worn).is_err() && s.store.profiles[&id].controls.contains_key("tools/keys.2"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_hub_can_wear_the_first_ones_profile_as_in_1_0() {
+        let (mut s, mut modules, dir) = two_hubs("same", desk_of_1_0());
+        let new = s.hubs_met(records(&["A", "B"])).unwrap();
+        s.welcome(&new, &modules);
+        // the device service counts both hubs' modules on
+        modules.iter_mut().for_each(|m| m.own = Some(m.first));
+        let mut hubs = records(&["A", "B"]);
+        hubs[1].same = true;
+        let own = s.of(1).active.clone();
+        assert_eq!(s.hubs_met(hubs), Some(Vec::new()));
+        s.welcome(&[], &modules);
+        assert_eq!((s.of(1).active.as_deref(), label(&s, "keys.16").as_deref(), label(&s, "dial.1").as_deref()), (Some("desk"), Some("two"), Some("dial")));
+        s.of_mut(1).page = Some("tools".into());
+        assert_eq!(s.of(0).page.as_deref(), Some("tools"), "one page for both");
+        assert!(s.hub_worn(own.as_ref().unwrap()).is_err(), "its own waits meanwhile");
+        // and back
+        modules.iter_mut().for_each(|m| m.own = Some(0));
+        s.hubs_met(records(&["A", "B"])).unwrap();
+        s.welcome(&[], &modules);
+        assert_eq!((s.of(1).active.clone(), label(&s, "keys.16").as_deref()), (own, Some("two")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_hub_let_go_of_leaves_its_profiles_and_the_next_one_is_the_first() {
+        let (mut s, modules, dir) = two_hubs("forget", desk_of_1_0());
+        let new = s.hubs_met(records(&["A", "B"])).unwrap();
+        s.welcome(&new, &modules);
+        let (count, second) = (s.store.profiles.len(), s.of(1).active.clone().unwrap());
+        s.store.settings.hubs[1].own.style.lights = Some(profile::LightSettings { style: "color".into(), ..Default::default() });
+        s.hub_gone(records(&["B"]), Some(Some(90)));
+        assert_eq!((s.hubs(), s.store.profiles.len(), s.of(0).active.as_ref(), s.store.fallback_id().as_ref()), (1, count, Some(&second), Some(&second)));
+        assert_eq!((s.store.settings.base_turn, s.store.settings.lights.style.as_str()), (Some(90), "color"));
+        // both hubs' profiles are the first one's now; of two for one program the one made for this hub
+        let (ps, _) = switch_target(&s.store, 0, s.of(0), "Photoshop.exe", "").unwrap();
+        assert_eq!(s.store.profiles[&ps].name, "Photoshop · Hub 2");
+        // the second one let go of instead: its profiles stay, and do not come by themselves
+        let (mut s, modules, other) = two_hubs("forget-second", desk_of_1_0());
+        let new = s.hubs_met(records(&["A", "B"])).unwrap();
+        s.welcome(&new, &modules);
+        s.hub_gone(records(&["A"]), None);
+        assert_eq!((s.hubs(), s.store.profiles.len(), s.of(0).active.as_deref()), (1, count, Some("desk")));
+        assert_eq!(switch_target(&s.store, 0, s.of(0), "Photoshop.exe", "").unwrap().0, "ps");
+        let _ = (std::fs::remove_dir_all(dir), std::fs::remove_dir_all(other));
+    }
+
+    #[test]
+    fn a_draft_tried_on_one_hub_goes_when_another_profile_is_picked_on_the_other() {
+        let (mut s, modules, dir) = two_hubs("try", desk_of_1_0());
+        let new = s.hubs_met(records(&["A", "B"])).unwrap();
+        s.welcome(&new, &modules);
+        s.show_hub(1);
+        let draft = s.for_window(Profile { id: "draft".into(), ..Profile::new("Draft") });
+        assert_eq!((draft.hub.as_deref(), s.hub_id(0)), (Some("B"), None));
+        s.store.save_profile(draft).unwrap();
+        let back = s.of(1).clone();
+        assert_eq!(s.hub_worn("draft"), Ok(1));
+        s.trying = Some(Trying { profile: "draft".into(), hub: 1, back: back.clone() });
+        s.of_mut(1).active = Some("draft".into());
+        assert_eq!(s.of(0).active.as_deref(), Some("desk"), "the other hub goes on with its own");
+        assert!(s.end_try(0));
+        assert_eq!(*s.of(1), back);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -6795,14 +7758,14 @@ mod tests {
         store.profiles.insert(desk.id.clone(), desk);
         store.profiles.insert(obs.id.clone(), obs);
         store.settings.fallback = Some("desk".into());
-        assert_eq!(profile_for_app(&store, "OBS64.EXE", "").as_deref(), Some("obs"));
-        assert_eq!(profile_for_app(&store, "notepad.exe", ""), None, "apps without a profile pick nothing");
+        assert_eq!(profile_for_app(&store, 0, "OBS64.EXE", "").as_deref(), Some("obs"));
+        assert_eq!(profile_for_app(&store, 0, "notepad.exe", ""), None, "apps without a profile pick nothing");
         let mut chat = Profile::new("OBS chat");
         chat.id = "chat".into();
         chat.apps = vec!["obs64.exe: Chat".into()];
         store.profiles.insert(chat.id.clone(), chat);
-        assert_eq!(profile_for_app(&store, "obs64.exe", "Chat window").as_deref(), Some("chat"), "the title rule wins");
-        assert_eq!(profile_for_app(&store, "obs64.exe", "Studio").as_deref(), Some("obs"));
+        assert_eq!(profile_for_app(&store, 0, "obs64.exe", "Chat window").as_deref(), Some("chat"), "the title rule wins");
+        assert_eq!(profile_for_app(&store, 0, "obs64.exe", "Studio").as_deref(), Some("obs"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

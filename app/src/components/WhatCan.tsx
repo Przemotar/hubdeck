@@ -28,7 +28,7 @@ interface Can {
 }
 
 const moment = (k: "shot" | "call" | "download" | "timer" | "claude") => ({ on: (m: Motion) => m.moments.on && m.moments[k], set: (m: Motion, on: boolean): Motion => ({ ...m, moments: { ...m.moments, on: m.moments.on || on, [k]: on } }) });
-const plain = (k: "catch" | "next" | "hold" | "song" | "page") => ({ on: (m: Motion) => m[k], set: (m: Motion, on: boolean): Motion => ({ ...m, [k]: on }) });
+const plain = (k: "catch" | "next" | "hold" | "keep" | "song" | "page") => ({ on: (m: Motion) => m[k], set: (m: Motion, on: boolean): Motion => ({ ...m, [k]: on }) });
 
 const ALL: Can[] = [
   { id: "shot", group: "self", name: "moments.shot", why: "can.shot", icon: "image", since: "1.0", notMac: true, ...moment("shot") },
@@ -38,6 +38,7 @@ const ALL: Can[] = [
   { id: "catch", group: "self", name: "motion.catch", why: "motion.catchLine", icon: "volume-2", since: "1.0", ...plain("catch") },
   { id: "song", group: "self", name: "motion.song", why: "motion.songLine", icon: "music", since: "1.0", ...plain("song") },
   { id: "hold", group: "hands", name: "motion.hold", why: "motion.holdLine", icon: "hand", since: "1.0", ...plain("hold") },
+  { id: "keep", group: "hands", name: "motion.keep", why: "motion.keepLine", icon: "bookmark", since: "1.1", ...plain("keep") },
   { id: "cutout", group: "hands", name: "can.cutout", why: "can.cutoutWhy", icon: "crop", since: "1.0", key: "core.cutout" },
   { id: "windows", group: "work", name: "can.windows", why: "can.windowsWhy", icon: "app-window", since: "1.0", key: "core.windows" },
   { id: "desk", group: "work", name: "can.desk", why: "can.deskWhy", icon: "monitor", since: "1.0", key: "core.desk" },

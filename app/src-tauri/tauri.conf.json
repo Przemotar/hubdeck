@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "HubDeck",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "identifier": "dev.hubdeck.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -62,10 +62,14 @@
     },
     "linux": {
       "deb": {
+        "depends": ["libasound2 | libasound2t64", "libusb-1.0-0", "ca-certificates"],
+        "recommends": ["pulseaudio-utils", "pipewire-bin", "pkexec"],
         "files": { "/usr/lib/udev/rules.d/70-masterhub.rules": "../../packaging/linux/70-masterhub.rules" },
         "postInstallScript": "../../packaging/linux/after-install.sh"
       },
       "rpm": {
+        "depends": ["libasound.so.2()(64bit)", "libusb-1.0.so.0()(64bit)", "ca-certificates"],
+        "recommends": ["pulseaudio-utils", "pipewire-utils", "polkit"],
         "files": { "/usr/lib/udev/rules.d/70-masterhub.rules": "../../packaging/linux/70-masterhub.rules" },
         "postInstallScript": "../../packaging/linux/after-install.sh"
       }

@@ -14,7 +14,7 @@ Page: https://przemotar.github.io/hubdeck/masterhub-software/
 ### What you get
 
 - Profiles that follow your apps. The deck changes when another program comes to the front, and back.
-- Integrations that are built in: OBS, Streamlabs, now playing with cover art, weather and Home Assistant.
+- Integrations that are built in: OBS, Streamlabs, Twitch, Elgato, Hue and Govee lamps, now playing with cover art, weather and Home Assistant.
 - Plugins made for Stream Deck run on the MasterHUB; about 300 install with one click (how that works).
 - The volume of one app on a knob or a fader, and a microphone mute for every app at once.
 - Moving scenes behind your icons that answer a press, if you like that.
@@ -60,18 +60,19 @@ In June 2025 Cooler Master told its backers (https://www.kickstarter.com/project
 
 ## The MasterHUB on Linux
 
-Yes, the Cooler Master MasterHUB runs on Linux with HubDeck, a free, open-source app. Linux support is experimental: you build it from source and install one udev rule. It was checked on a real deck on Fedora 44 with KDE Wayland.
+Yes, the Cooler Master MasterHUB runs on Linux with HubDeck, a free, open-source app. Linux support is experimental: there is a .deb for Ubuntu and Debian and an .rpm for Fedora. It was checked on a real deck on Fedora 44 with KDE Wayland.
 
 Page: https://przemotar.github.io/hubdeck/masterhub-linux/
 
 ### Set it up
 
-- Install the build tools and libraries: WebKitGTK 4.1, GTK 3, libsoup 3, libusb 1.0 and ALSA, with Rust, Node.js and pnpm. The list for your distribution is under Build from source (https://github.com/Przemotar/hubdeck#build-from-source).
-- Let your user open the deck:
-sudo install -m 644 packaging/linux/70-masterhub.rules /etc/udev/rules.d/
-sudo udevadm control --reload && sudo udevadm trigger
-- Build and start HubDeck, then run hubdeck cli doctor. It says what works on your machine.
-On NVIDIA under Wayland, if the window opens empty or black, start HubDeck with WEBKIT_DISABLE_DMABUF_RENDERER=1.
+- Download the .deb (https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-linux-x64.deb) (Ubuntu 22.04, Debian 12 and newer) or the .rpm (https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-linux-x64.rpm) (Fedora 43 and newer), for x86-64.
+- Install it:
+sudo apt install ./HubDeck-linux-x64.deb
+sudo dnf install ./HubDeck-linux-x64.rpm
+The package brings the udev rule that lets your user open the deck.
+- Start HubDeck from the menu. If something is missing, hubdeck cli doctor says what works on your machine.
+On another distribution, build it from source (https://github.com/Przemotar/hubdeck#build-from-source) and install the udev rule yourself (https://github.com/Przemotar/hubdeck#install).
 
 ### What works
 
@@ -106,7 +107,7 @@ Many plugins are written in JavaScript and need Node.js (https://nodejs.org) 20 
 
 ### You may not need a plugin
 
-OBS, Streamlabs, now playing, weather, Home Assistant, web requests and the volume of a single app are built into HubDeck.
+OBS, Streamlabs, Twitch, Elgato, Hue and Govee lamps, now playing, weather, Home Assistant, web requests and the volume of a single app are built into HubDeck.
 
 ## When the MasterHUB does not work
 

@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, type Motion } from "../engine";
 import { IS_MAC, t, useLanguage, type Key } from "../i18n";
+import { HubPart } from "./HubPart";
 import { Icon } from "./Icon";
 import { PanelHead, ScopeTag } from "./Panels";
 
 /** What an option does, moving, so it need not be read (the great review, 2026-12-22): a deck of 5 by 3 keys and its dial,
  * drawn in styles.css (`.mini`). Still for who asked the system for less motion. */
-type MiniKind = "cards" | "wave" | "into" | "song" | "moment" | "hold" | "catch" | "next";
+type MiniKind = "cards" | "wave" | "into" | "song" | "moment" | "hold" | "catch" | "next" | "keep";
 function Mini({ kind, off }: { kind: MiniKind; off?: boolean }) {
   return (
     <svg className={`mini is-${kind}${off ? " is-off" : ""}`} viewBox="0 0 84 52" aria-hidden="true">
@@ -90,6 +91,7 @@ export function MotionPanel() {
   return (
     <aside className="inspector sectioned">
       {head}
+      <HubPart part="motion" />
       <Option id="motion-page" mini={m.kind} title={t("motion.page")} text={t("motion.pageLine")} on={m.page} onChange={(page) => save({ page })}>
         <div id="motion-kind" className="mo-kinds" role="radiogroup" aria-label={t("motion.kind")}>
           {(["cards", "wave", "into"] as const).map((k) => (
@@ -140,6 +142,14 @@ export function MotionPanel() {
           <input id="motion-colours" type="checkbox" checked={m.songColours} onChange={(e) => save({ songColours: e.target.checked })} />
           {t("motion.colours")}
         </label>
+        {/* on a Mac only Spotify and Apple Music are heard at all */}
+        {!IS_MAC && (
+          <label className="check">
+            <input id="motion-any" type="checkbox" checked={m.songAny} onChange={(e) => save({ songAny: e.target.checked })} />
+            {t("motion.songAny")}
+          </label>
+        )}
+        <p className="help">{t(IS_MAC ? "motion.songOwn" : "motion.songAnyHelp")}</p>
       </Option>
       <Option id="motion-moments" mini="moment" title={t("moments.on")} text={t("moments.line")} on={m.moments.on} onChange={(on) => save({ moments: { ...m.moments, on } })} more={<p className="help">{t("moments.help")} {t("moments.claudeHelp")}</p>}>
         <div className="mo-list">
@@ -168,6 +178,7 @@ export function ControlsPanel() {
       {head}
       <Option id="motion-hold" mini="hold" title={t("motion.hold")} text={t("motion.holdLine")} on={m.hold} onChange={(hold) => save({ hold })} more={<p className="help">{t("motion.holdHelp")}</p>} />
       <Option id="motion-catch" mini="catch" title={t("motion.catch")} text={t("motion.catchLine")} on={m.catch} onChange={(on) => save({ catch: on })} more={<p className="help">{t("motion.catchHelp")}</p>} />
+      <Option id="motion-keep" mini="keep" title={t("motion.keep")} text={t("motion.keepLine")} on={m.keep} onChange={(keep) => save({ keep })} more={<p className="help">{t("motion.keepHelp")}</p>} />
       <Option
         id="motion-next"
         mini="next"

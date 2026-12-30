@@ -2,7 +2,8 @@ import { withTemplate } from "./lookTemplates";
 import { useEffect, useRef } from "react";
 import type { ControlRef } from "./deck";
 import { actionName, t } from "./i18n";
-import { actionFits, api, controlId, newBinding, type Binding, type EngineView, type Gesture, type Look, type Profile } from "./engine";
+import { readyAction } from "./words";
+import { actionFits, api, controlId, newBinding, onKey, type Binding, type EngineView, type Gesture, type Look, type Profile } from "./engine";
 
 const GESTURES: Gesture[] = ["tap", "hold", "double"];
 const HISTORY = 50;
@@ -53,10 +54,10 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
   const page = view.state?.page ?? null;
 
   const dropAction = (c: ControlRef, actionId: string) => {
-    const def = view.catalog?.actions.find((a) => a.id === actionId);
+    const def = readyAction(view.catalog?.actions ?? [], actionId);
     if (!def || !view.profile) return;
     if (!actionFits(def, c.kind)) return notify(t("edit.notOn", { action: actionName(def), control: t(`on.${c.kind}`) }));
-    const fresh = newBinding(def);
+    const fresh = onKey(def, newBinding(def), c.kind);
     // a key starts in the profile's own style, when it has one (the full key editor sets it)
     if (c.kind === "keys" && view.profile.keyStyle) fresh.look = withTemplate(fresh.look, view.profile.keyStyle);
     api.setBinding(view.profile.id, controlId(c.kind, c.index, page), fresh).catch((e) => notify(String(e)));
@@ -111,7 +112,7 @@ export function useEditing(view: EngineView, selected: ControlRef | null, notify
         if (b) skipped++;
         continue;
       }
-      changes[ids[g]] = structuredClone(b);
+      changes[ids[g]] = structuredClone(g === "tap" ? onKey(def, b, c.kind) : b);
     }
     api.setBindings(profile.id, changes).then(() => notify(skipped ? t("edit.pastedPartly") : t("edit.pasted")), (err) => notify(String(err)));
   };

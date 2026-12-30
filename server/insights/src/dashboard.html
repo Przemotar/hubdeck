@@ -139,7 +139,10 @@ function draw(d) {
   table("Actions", "On a control, used in the week of the report, and how it went. Hours it was to be seen: from installations of 0.3.0 and newer that said yes to it", ["Action", "Set by", "Used by", "Uses", "Hours on keys", "Hours on the dial", "Failed"], d.actions.map((a) => [
     a.name, `${Math.round((a.installs / n) * 100)}%`, `${Math.round((a.usedBy / n) * 100)}%`, num(a.used), hours(a.minutes), hours(a.dialMinutes), a.failed > a.used * 0.1 && a.failed > 4 ? el("td", "n bad", `${num(a.failed)} (!)`) : num(a.failed)]));
   table("Places of the window", "How often it was opened, by a click", ["Place", "Opened by", "Times"], d.places.map((p) => [p.name, `${Math.round((p.installs / n) * 100)}%`, num(p.times)]));
+  table("What comes up, and what is done with it", "Windows, cards and what the dial offers: seen, pressed, put away", ["Step", "Installations", "Times"], d.steps.map((s) => [s.name, num(s.installs), num(s.times)]));
+  table("How far the first start went", "The last place of its guide; only of who said yes later", ["Place", "Installations"], d.firstStarts.map((s) => [s.name, num(s.installs)]));
   table("Errors and warnings", "The place in HubDeck's code that wrote them to the log; the line belongs to that version", ["Place", "Version", "Installations", "Times"], d.errors.map((e) => [e.name, e.version, num(e.installs), num(e.times)]));
+  table("What failed, and how", "A module's kind and the system's error number, why a plugin did not start, how HubDeck ended (its exit code; .start: within a minute). Since 1.1.0", ["Fault", "Version", "Installations", "Times", "Most in one"], (d.faults ?? []).map((e) => [e.name, e.version, num(e.installs), num(e.times), num(e.most)]));
   table("Crash reports", "Sent by hand from the window after a crash, newest first", ["Place", "Version", "Times", "Last"], d.crashes.map((c) => {
     const td = el("td"), more = el("details"); more.append(el("summary", "", c.name), el("pre", "", c.sample)); td.append(more);
     return [td, c.version, num(c.times), c.last];

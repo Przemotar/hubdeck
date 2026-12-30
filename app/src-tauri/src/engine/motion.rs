@@ -37,19 +37,37 @@ pub struct Settings {
     pub song_seconds: u8,
     /// Knobs and edge keep the cover's colours until the song ends.
     pub song_colours: bool,
+    /// What plays in a browser or any other program counts, too, not in a music program alone.
+    pub song_any: bool,
     /// A key held down lends the dial its one thing (`grip.rs`).
     pub hold: bool,
     /// A knob without a job takes the volume of a program that plays (`catch.rs`).
     pub catch: bool,
     /// The key that is mostly pressed next lights up (`next.rs`).
     pub next: bool,
+    /// An empty key held down keeps the place the user is at (`keep.rs`).
+    pub keep: bool,
     /// What takes the dial while it matters.
     pub moments: super::moments::Settings,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { page: true, kind: "cards".into(), speed: 100, around: true, song: true, song_seconds: 3, song_colours: true, hold: true, catch: true, next: true, moments: Default::default() }
+        Self {
+            page: true,
+            kind: "cards".into(),
+            speed: 100,
+            around: true,
+            song: true,
+            song_seconds: 3,
+            song_colours: true,
+            song_any: false,
+            hold: true,
+            catch: true,
+            next: true,
+            keep: true,
+            moments: Default::default(),
+        }
     }
 }
 
@@ -306,15 +324,15 @@ impl Stage {
 }
 
 /// Knobs and edge in the cover's three colours, at the lights' own brightness (percent). Lamps the user keeps dark
-/// stay dark; those that follow the music go on doing it.
-pub fn wear(kind: &str, lights: &mut Option<Lights>, count: usize, colours: [[f32; 3]; 3], brightness: u8) {
+/// stay dark, those with a colour of their `own` keep it; those that follow the music go on doing it.
+pub fn wear(kind: &str, lights: &mut Option<Lights>, count: usize, colours: [[f32; 3]; 3], brightness: u8, own: impl Fn(usize) -> bool) {
     if !["knobs", "base"].contains(&kind) {
         return;
     }
     let bright = f32::from(brightness.min(100)) / 100.0;
     let of = |i: usize| -> Rgb { colours[i % 3].map(|c| (c.clamp(0.0, 1.0) * bright * 255.0).round() as u8) };
     let lamps = lights.get_or_insert_with(|| Lights { leds: vec![Led::solid([255, 255, 255]); count], speed: None });
-    for (i, led) in lamps.leds.iter_mut().enumerate().filter(|(_, l)| l.mode != LedMode::Static || l.rgb != [0, 0, 0]) {
+    for (i, led) in lamps.leds.iter_mut().enumerate().filter(|(i, l)| !own(*i) && (l.mode != LedMode::Static || l.rgb != [0, 0, 0])) {
         *led = Led { pulse: led.pulse, ..Led::solid(of(i)) };
     }
 }
@@ -614,14 +632,19 @@ mod tests {
 
         let c = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let mut knobs = Some(Lights { leds: vec![Led::solid([9, 9, 9]), Led::solid([0, 0, 0]), Led::music([9, 9, 9])], speed: None });
-        wear("knobs", &mut knobs, 3, c, 50);
+        wear("knobs", &mut knobs, 3, c, 50, |_| false);
         let l = knobs.unwrap().leds;
         assert_eq!((l[0].rgb, l[1].rgb, l[2].rgb, l[2].pulse), ([128, 0, 0], [0, 0, 0], [0, 0, 128], true));
         let mut edge = Some(Lights { leds: vec![Led::new([0, 0, 0], LedMode::Rainbow)], speed: None });
-        wear("base", &mut edge, 1, c, 100);
+        wear("base", &mut edge, 1, c, 100, |_| false);
         assert_eq!(edge.unwrap().leds, vec![Led::solid([255, 0, 0])], "a rainbow gives way");
         let mut faders = None;
-        wear("faders", &mut faders, 5, c, 100);
+        wear("faders", &mut faders, 5, c, 100, |_| false);
+        // the middle knob has a colour of its own
+        let mut mixed = Some(Lights { leds: vec![Led::solid([10, 20, 30]); 3], speed: None });
+        wear("knobs", &mut mixed, 3, c, 100, |i| i == 1);
+        let is: Vec<bool> = mixed.expect("lights").leds.iter().map(|l| l.rgb == [10, 20, 30]).collect();
+        assert_eq!(is, [false, true, false]);
         assert_eq!(faders, None, "they show their levels");
     }
 

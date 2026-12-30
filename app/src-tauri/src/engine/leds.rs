@@ -337,6 +337,11 @@ fn dim(lights: &mut Lights, brightness: u8) {
     }
 }
 
+/// Whether this knob or fader has a colour or an effect of its own.
+pub fn has_own(profile: Option<&Profile>, control: &str) -> bool {
+    profile.and_then(|p| p.controls.get(control)).is_some_and(|b| b.look.led.as_deref().and_then(parse_hex).is_some() || b.look.led_effect.as_deref().is_some_and(|e| e != "static"))
+}
+
 /// The LEDs of a knobs or faders module: the style, levels and the muted-mic reaction, with the
 /// colors and effects set on single controls winning; its controls numbered from `first`. None = the
 /// module's own rainbow.
@@ -346,7 +351,7 @@ pub fn lights(profile: Option<&Profile>, kind: &str, first: usize, count: usize,
     let binding = |i: usize| profile.and_then(|p| p.controls.get(&format!("{kind}.{}", first + i)));
     // a control's own colour wins over the preset's (the more particular setting; owner's "2 a",
     // 2026-10-30): the window lists such controls in Deck look with "back to the preset"
-    let own = |i: usize| binding(i).is_some_and(|b| b.look.led.as_deref().and_then(parse_hex).is_some() || b.look.led_effect.as_deref().is_some_and(|e| e != "static"));
+    let own = |i: usize| has_own(profile, &format!("{kind}.{}", first + i));
     let mic_red = |i: usize| cfg.react.mic.on && live.mic_muted && binding(i).is_some_and(is_mic);
     let mut any = false;
     let mut out = Lights { leds: Vec::with_capacity(count), speed: advanced.as_ref().and_then(|a| a.speed) };

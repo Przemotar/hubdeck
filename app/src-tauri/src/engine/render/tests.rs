@@ -1,5 +1,18 @@
 use super::super::house;
 
+/// What goes over the network on the dial: the number with its unit, both ways, and no alarm at the most of the last minutes.
+#[test]
+fn a_rate_on_the_dial() {
+    use super::super::monitor::Metric;
+    let dial = |v: f32| monitor_dial_ways_svg(&Look::default(), Metric::Net, Some(v), None, Some("↓ 80  ↑ 4.2"), &[1.0, 40.0, v], false, 0);
+    let svg = dial(84.2);
+    assert!([">84<", ">Mb/s<", "↓ 80", "↑ 4.2"].iter().all(|w| svg.contains(w)), "{svg}");
+    assert!(dial(2400.0).contains(">2.4<") && dial(2400.0).contains(">Gb/s<"));
+    // a processor at 95 % turns red, a network at its most does not
+    let red = faces::hsl(8.0, 90.0, 80.0);
+    assert!(monitor_dial_svg(&Look::default(), Metric::Cpu, Some(95.0), None, &[95.0], false, 0).contains(&red) && !svg.contains(&red));
+}
+
 /// Everything HubDeck draws on the deck, as SVG files, for a look at all of it at once:
 /// Every weather sky on the dial in one picture: `HUBDECK_OUT=<png> cargo test -p hubdeck weather_skies -- --ignored`.
 #[test]
@@ -180,6 +193,22 @@ fn dump_layouts() {
     set_icon_material("line");
 }
 
+/// The deck's own icons as pictures with alpha, for sketches of a new face: `HUBDECK_MARKS="volume-2=#79d9ec,sun=#ecc079"
+/// HUBDECK_SHEET=<dir> cargo test -p hubdeck dump_marks -- --ignored`.
+#[test]
+#[ignore]
+fn dump_marks() {
+    set_icon_material(&std::env::var("HUBDECK_MATERIAL").unwrap_or_else(|_| "enamel".into()));
+    let dir = std::path::PathBuf::from(std::env::var("HUBDECK_SHEET").expect("HUBDECK_SHEET"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let r = Renderer::default();
+    for (icon, tone) in std::env::var("HUBDECK_MARKS").expect("HUBDECK_MARKS").split(',').filter_map(|m| m.split_once('=')) {
+        let mark = dial_mark(&Look { icon: Some(icon.into()), icon_color: Some(tone.into()), ..Look::default() });
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="336" height="336" viewBox="0 0 168 168">{mark}</svg>"#);
+        r.pixmap(&svg).unwrap().save_png(dir.join(format!("{icon}.png"))).unwrap();
+    }
+}
+
 /// `HUBDECK_SHEET=<dir> cargo test -p hubdeck dump_render_sheet -- --ignored`.
 #[test]
 #[ignore]
@@ -219,6 +248,10 @@ fn dump_render_sheet() {
     put("dial-now-playing-nothing", now_playing_dial_svg(&np, None, None, 0));
     put("dial-status", time_dial_svg(&Look { bg: Some(house::BG.into()), fg: Some(house::LABEL.into()), ..Look::default() }, "2/3", Some("Discord · v2"), None, 0));
     put("dial-question", question_dial_svg("Keep this deck?", 0));
+    put("dial-call", super::super::faces::moment("mic", "Mic is on", "Discord", Some("press to mute"), None, 1.0, (0, 1), "#79ecc2", 0));
+    put("dial-download", super::super::faces::moment("download", "Download done", "holiday-photos.zip", Some("press to open"), None, 0.7, (0, 2), "#79b6ec", 0));
+    put("dial-trouble", super::super::faces::trouble("circle-alert", "Did not open", "The program is not on this computer", 0.7, "#ec7993", 0));
+    put("dial-profile", dial_svg(&house_look("core.profile", "Photoshop", "layers"), None, 0));
     put("dial-tour-highlight", with_ring(&dial_svg(&vol, None, 0), "#ffffff"));
     put("dial-gallery-caption", with_caption(&time_dial_svg(&clock, "23:58", Some("Tue 13 Oct"), None, 0), "Clock", 0));
     // keys
@@ -1105,4 +1138,23 @@ fn a_black_icon_on_a_light_key_is_the_black_line() {
     let on = |bg: &str, color: &str| key_material(&Look { bg: Some(bg.into()), icon_color: Some(color.into()), ..Look::default() });
     assert!(on("#ffffff", "#000000") == Material::Line);
     assert!(on("#1b1a20", "#000000") == Material::Enamel && on("#ffffff", "#e0457b") == Material::Enamel);
+}
+
+#[test]
+fn a_hub_with_a_look_of_its_own_is_drawn_in_it_and_the_next_one_is_not() {
+    use super::super::hubs::TextStyle;
+    let key = Look { icon: Some("heart".into()), label: Some("Like".into()), ..Look::default() };
+    let plain = key_svg(&key, 0);
+    let own = TextStyle { app_icons: "fill".into(), icon_material: "enamel".into(), dial_face: "plain".into(), deck_font: Some("no such font here".into()) };
+    own_text(Some(&own));
+    let worn = key_svg(&key, 0);
+    // another thread (the window's samples) has nothing of it
+    let beside = std::thread::spawn({
+        let key = key.clone();
+        move || key_svg(&key, 0)
+    });
+    assert_eq!(beside.join().unwrap(), plain);
+    own_text(None);
+    assert!(worn != plain && worn.contains("<image") && worn.contains(FONT_FAMILY), "its icons, and a font that is not there is HubDeck's own");
+    assert_eq!(key_svg(&key, 0), plain);
 }

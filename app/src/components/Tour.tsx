@@ -54,6 +54,11 @@ export function Tour({
   const [phase, setPhase] = useState<"desk" | "making" | "hello" | "steps" | "end">(deskCheck ? "desk" : "making");
   const [tour, setTour] = useState<TourView | null>(null);
   const [at, setAt] = useState(0);
+  // how far somebody new came: opened again from Help it is not a first start
+  const first = useRef(!view.state?.onboarded);
+  useEffect(() => {
+    if (first.current) api.insightsFirstStart(phase === "steps" ? `step${Math.min(5, at + 1)}` : phase);
+  }, [phase, at]);
   // do: to be touched; felt: it was, keep it? ; no: something else in its place
   const [state, setState] = useState<"do" | "felt" | "no">("do");
   const [kept, setKept] = useState<Key[]>([]);

@@ -274,11 +274,12 @@ impl Worker {
 
     /// The profile, the keys to be seen and the one that mutes the microphone; none while nothing is to be learnt.
     fn next_view(&self) -> Option<(String, Vec<Place>, Option<String>)> {
-        let keys = self.keys_on_deck();
+        // on the hub he is at
+        let keys: Vec<usize> = self.keys_of(self.touched).collect();
         let s = self.lock();
         // a draft that is tried and the tour are not the user's days
-        let p = s.active_profile().filter(|_| s.store.settings.motion.next && s.trying.is_none() && !s.tour_dry_run)?;
-        let shown: Vec<Place> = (0..keys).map(|i| control_id(s.page.as_deref(), &format!("keys.{i}"))).filter_map(|c| p.controls.get(&c).map(|b| (c, mark(b)))).collect();
+        let p = s.on_hub(self.touched).filter(|_| s.store.settings.motion.next && s.trying.is_none() && !s.tour_dry_run)?;
+        let shown: Vec<Place> = keys.into_iter().map(|i| s.id_of(&format!("keys.{i}"))).filter_map(|c| p.controls.get(&c).map(|b| (c, mark(b)))).collect();
         let mic = shown.iter().find(|(c, _)| p.controls.get(c).is_some_and(|b| b.action == "core.mic")).map(|(c, _)| c.clone());
         Some((p.id.clone(), shown, mic))
     }
@@ -294,7 +295,7 @@ impl Worker {
     pub(super) fn next_pressed(&mut self, id: &str) {
         let (profile, mark) = {
             let s = self.lock();
-            (s.active.clone().unwrap_or_default(), s.active_profile().and_then(|p| p.controls.get(id)).map(mark))
+            (s.place(id).0, s.binding(id).map(mark))
         };
         self.next.pressed(id, mark.as_deref(), &profile, Instant::now());
         self.next_after(&Event::Pressed(id.into()));
@@ -310,8 +311,8 @@ impl Worker {
             }
         }
         let shown: Vec<String> = if self.next.lit.is_some() {
-            let page = self.lock().page.clone();
-            (0..self.keys_on_deck()).map(|i| control_id(page.as_deref(), &format!("keys.{i}"))).collect()
+            let s = self.lock();
+            (0..self.keys_on_deck()).map(|i| s.id_of(&format!("keys.{i}"))).collect()
         } else {
             Vec::new()
         };

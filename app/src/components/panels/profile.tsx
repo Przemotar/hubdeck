@@ -5,6 +5,7 @@ import { AppLinks, controlLabel, movedNote, useApps, useProfileDraft } from "./p
 import { PanelHead } from "./parts";
 import { pickImage } from "../Inspector";
 import { Icon } from "../Icon";
+import { useOtherHubs } from "../HubStrip";
 import { confirmed, open, save } from "../../confirm";
 import { keepImported } from "./banner";
 
@@ -173,6 +174,8 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
             <Icon name="layout-grid" />
             {t("profile.adapt")}
           </button>
+          {/* another hub gets a copy of its own: a profile is for one */}
+          {view.state?.hubs && <CopyToHub view={view} id={profile.id} onError={setMessage} />}
           <button
             className="tool danger"
             disabled={state.profiles.length <= 1}
@@ -188,6 +191,15 @@ export function ProfilePanel({ view, onClose }: { view: EngineView; onClose: () 
       </section>
     </aside>
   );
+}
+
+function CopyToHub({ view, id, onError }: { view: EngineView; id: string; onError: (message: string) => void }) {
+  return useOtherHubs(view).map((h) => (
+    <button key={h.id} className="tool" data-copy-to={h.id} onClick={() => api.copyProfile(id, h.id).catch((e) => onError(String(e)))}>
+      <Icon name="copy" />
+      {t("hubs.copyTo", { name: h.name })}
+    </button>
+  ));
 }
 
 /** Settings of the whole app: language, look, screens, profiles folder, backups, connections, updates, help, about. */

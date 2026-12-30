@@ -3,6 +3,8 @@
 
 const ID = /^[a-z0-9][a-zA-Z0-9._-]{0,47}$/;
 const PLACE = /^[a-z0-9_]+(\/[a-z0-9_]+){0,4}\.rs:\d{1,6}$/;
+// what failed and how (since 1.1.0): a module's kind and the system's error number, why a plugin did not start, how HubDeck ended
+const FAULT = /^((base|keys|dial|knobs|faders|rollers)\.(picture|leds)\.[a-z0-9]{1,16}|plugin\.[a-z]{2,12}|end\.([0-9a-f]{8}|unknown)(\.start)?)$/;
 const VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,3}(-[a-z0-9.]{1,16})?$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const OS_VERSION = /^[0-9][0-9.]{0,15}$/;
@@ -12,6 +14,9 @@ const MINUTES = 366 * 24 * 60;
 const MODULES = ["base", "keys", "dial", "knobs", "faders", "rollers"];
 
 // the places of the window (since 0.3.0, as the time an action stands on the deck)
+/** What comes up by itself: the first word of a step is one of these, the rest small letters of HubDeck's own code. */
+const STEP = /^(card|news|update|search|twitch|dial|tip|start|help|hub)(\.[a-z]{2,12}){1,2}$/;
+const FIRST_START = /^(desk|making|hello|step[1-5]|end)$/;
 const PLACES = ["deck", "look", "games", "assistant", "services", "settings"];
 
 // the programs a report may name (since 0.3.0): the same list as `PROGRAMS` in `insights.rs`, any other counts as "other"
@@ -66,10 +71,13 @@ export function cleanReport(v) {
         .map(([k, a]) => [k, { set: count(a?.set, 10_000), used: count(a?.used), failed: count(a?.failed), ...(a && "minutes" in Object(a) ? { minutes: count(a.minutes, MINUTES), dialMinutes: count(a.dialMinutes, MINUTES) } : {}) }]),
     ),
     ...(v.places ? { places: Object.fromEntries(entries(v.places).filter(([k]) => PLACES.includes(k)).map(([k, n]) => [k, count(n, 100_000)])) } : {}),
+    ...(v.steps ? { steps: Object.fromEntries(entries(v.steps).filter(([k]) => STEP.test(k)).slice(0, 80).map(([k, n]) => [k, count(n, 100_000)])) } : {}),
+    ...(FIRST_START.test(v.firstStart) ? { firstStart: v.firstStart } : {}),
     ...(v.programs ? { programs: Object.fromEntries(entries(v.programs).filter(([k]) => k === "other" || PROGRAMS.includes(k)).map(([k, n]) => [k, count(n, 1000)])) } : {}),
     ...(STARTS.includes(v.start) ? { start: v.start } : {}),
     ...(v.daily === true ? { daily: true, reports: 1 } : {}),
     errors: Object.fromEntries(entries(v.errors).filter(([k]) => PLACE.test(k)).slice(0, 60).map(([k, n]) => [k, count(n)])),
+    ...(v.faults ? { faults: Object.fromEntries(entries(v.faults).filter(([k]) => FAULT.test(k)).slice(0, 60).map(([k, n]) => [k, count(n)])) } : {}),
     crashes: count(v.crashes, 1000),
   };
   return { install: v.install, body };
@@ -90,7 +98,9 @@ export function addDay(week, body) {
     saverMinutes: maps(week.saverMinutes, body.saverMinutes, null, 60),
     actions: maps(week.actions, body.actions, ["used", "failed", "minutes", "dialMinutes"], 200, { set: 0 }),
     ...(week.places || body.places ? { places: maps(week.places, body.places, null, 20) } : {}),
+    ...(week.steps || body.steps ? { steps: maps(week.steps, body.steps, null, 80) } : {}),
     errors: maps(week.errors, body.errors, null, 60),
+    ...(week.faults || body.faults ? { faults: maps(week.faults, body.faults, null, 60) } : {}),
     crashes: add(week.crashes, body.crashes, 1000),
   };
 }

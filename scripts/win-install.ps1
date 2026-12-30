@@ -61,6 +61,12 @@ if ($running) {
     if (Get-Process -Id $running.Id -ErrorAction SilentlyContinue) { Write-Error "HubDeck did not quit within 15 s" }
 }
 
+# The app itself, not a step of a Claude Code session (`--claude-hook`), which is the same program for a moment: one met here was
+# taken for the app, nothing was started, and a good build was put back as failed (2026-12-28, 10:55)
+function Test-AppRuns {
+    [bool](Get-CimInstance Win32_Process -Filter "Name = 'hubdeck.exe'" | Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -and $_.CommandLine -notmatch '--(claude-hook|guard|gpu-reader|mcp)' })
+}
+
 function Install-And-Start($file) {
     # each step of a connected Claude Code session starts hubdeck.exe for a moment (`--claude-hook`), and an installer that
     # meets one gives up with 2 (2026-12-22, 07:24: the deck stood without HubDeck): again, up to eight times
@@ -74,7 +80,7 @@ function Install-And-Start($file) {
     $failed = $p.ExitCode
     # a silent NSIS install may start the app itself; start it in the tray only if it did not
     Start-Sleep -Seconds 2
-    if (-not (Get-Process -Name hubdeck -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })) {
+    if (-not (Test-AppRuns)) {
         # started through WMI, not as a child of this shell: a Claude Code session that ends takes its
         # child processes with it, and the app and its guard died with the session at 14:02 on
         # 2026-10-16 without handing the deck back (docs/KNOWLEDGE.md)

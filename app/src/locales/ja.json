@@ -177,6 +177,7 @@
 "can.servicesWhy": "一度つなげばキーが使えます。Stream Deckのプラグインも。",
 "can.fit.catch": "まだ何もしていないノブがあります。",
 "can.fit.hold": "アプリのキーごとに音量を持たせられます。",
+"can.fit.keep": "空のキーがあります。長押しすると今の場所を覚えます。",
 "can.fit.windows": "タスクバーでウィンドウを探さなくて済みます。",
 "can.fit.windows.mac": "Dock でアプリを探さなくて済みます。",
 "can.fit.shot": "ダイヤルはたいてい空いています。",
@@ -352,12 +353,36 @@
 "connections.streamlabsUrl": "Streamlabs Desktop のアドレス",
 "connections.streamlabsToken": "Streamlabs API トークン",
 "connections.streamlabsHelp": "Streamlabs Desktop で: 設定 > リモートコントロール > 詳細を表示。API トークンをコピーします。トークンはシステムの資格情報ストアに保存されます。",
+"connections.idAddress": "これはアドレスです。ここには ID だけを入れます({example})。",
+"connections.idWrong": "ID が完全ではありません({example})。あのページからもう一度コピーしてください。",
+"services.signIn": "サインインが必要",
+"twitch.why": "Twitch では、HubDeck のようなプログラムは、Twitch のサイトで作る自分用の無料アプリを通して使います。一度だけ、3分ほどで終わります。",
+"twitch.step1": "Twitch でアプリを作れるのは、2要素認証を使うアカウントだけです。まだなら Twitch の「設定 > セキュリティとプライバシー」でオンにします。",
+"twitch.openSecurity": "Twitch のセキュリティ設定を開く",
+"twitch.step2": "Twitch のページ「Register Your Application」を開き、サインインします。",
+"twitch.openForm": "ページを開く",
+"twitch.step3": "Name にこれを貼り付けます。HubDeck の後ろは何でもかまいません。Twitch では同じ名前のアプリを作れません。",
+"twitch.step4": "OAuth Redirect URLs にこれを貼り付け、Add をクリックします。",
+"twitch.step5": "Category で Application Integration を選びます。",
+"twitch.step6": "Client Type で Public をクリックします。",
+"twitch.step6Look": "先へ進む前にもう一度確かめてください。Public を実際にクリックするまで Confidential が選ばれたままです。",
+"twitch.step7": "「I'm not a robot」にチェックを入れ、Create をクリックします。",
+"twitch.step7Agreement": "途中で Twitch の開発者契約が表示されます。同意するのはあなた自身で、相手は Twitch です。",
+"twitch.step8": "新しいアプリの横の Manage をクリックし、Client ID をコピーしてここに貼り付けます。サインインは自動で始まります。",
+"twitch.idPlaceholder": "Client ID: 小文字と数字 30 文字",
+"twitch.signIn": "サインイン",
+"twitch.ownId": "自分のアプリを使う",
+"twitch.code": "ブラウザーの Twitch のページで HubDeck を承認してください。表示されるコード: {code}",
+"twitch.as": "{name} として接続しました。Twitch のキーが使えます。",
+"twitch.wrongType": "Twitch 上のアプリの種類が Confidential なので、サインインは数時間で切れてしまいます。Client Type で Public をクリックして別のアプリを作り、その Client ID をここに貼り付けてください。",
+"twitch.unknownId": "Twitch はこの ID を知りません。Client Secret も見た目が同じです。アプリのページで、秘密の値ではなく Client ID の行をコピーしてください。",
+"twitch.expired": "承認の時間が切れました。「サインイン」をクリックし、開いたページで HubDeck を承認してください。",
+"twitch.denied": "HubDeck は承認されなかったと Twitch が伝えています。「サインイン」をクリックし、ページで許可してください。",
+"twitch.offline": "Twitch から応答がありません。インターネット接続を確認して「サインイン」をクリックしてください。",
 "connections.twitch": "Twitch",
-"connections.twitchConnect": "Twitch に接続",
 "connections.twitchWaiting": "ブラウザーの Twitch のページで HubDeck を承認してください…",
 "connections.twitchConnected": "接続しました。Twitch のキーが使えます。",
 "connections.twitchHelp": "ブラウザーで Twitch を開いて HubDeck を承認します。パスワードは保存されず、サインイン情報だけがシステムの資格情報ストアに残ります。",
-"connections.twitchNotSetUp": "このビルドでは Twitch のサインインが設定されていません。",
 "connections.haUrl": "Home Assistant のアドレス",
 "connections.haToken": "Home Assistant のアクセストークン",
 "connections.tokenNone": "トークンなし",
@@ -436,6 +461,14 @@
 "gesture.double": "ダブル押し",
 "gesture.holdHelp": "コントロールを 0.5 秒押し続けると実行されます。",
 "gesture.doubleHelp": "素早く 2 回押すと実行されます。そのため 1 回押しは、ダブル押しでないことを確かめるために 0.3 秒待ちます。",
+"shows.title": "キーの表示",
+"shows.held": "押している間",
+"shows.stays": "そのまま",
+"shows.no": "変えない",
+"shows.heldHelp": "押している間だけキーに表示し、離すと元の表示に戻ります。",
+"shows.staysHold": "もう一度長押しするまでキーに表示します。",
+"shows.staysDouble": "もう一度ダブル押しするまでキーに表示します。",
+"shows.noHelp": "キーの表示は変わりません。このアクションを押したときの動作だけを実行します。",
 "inspector.action": "アクション",
 "inspector.nothing": "なし",
 "inspector.accel": "速く回すと加速",
@@ -1009,18 +1042,19 @@
 "insights.actionsValue": "{n} 種類、使用回数 {used}",
 "insights.actionsWider": "種類：{n}、数えた使用回数：{used}、各アクションがキーとダイヤルに表示されていた時間",
 "insights.row.window": "ウィンドウ",
-"insights.windowValue": "ウィンドウのどの場所（デッキ、外観、設定など）を何回開いたか",
+"insights.windowValue": "ウィンドウのどの場所を開いたか、この画面とダイヤルにどのウィンドウやカードが表示され（今後のバージョンのものも含む）、そこで何を押したか、検索で何も見つからなかったこと（入力した言葉は含みません）、最初の案内がどこまで進んだか",
 "insights.row.programs": "プログラム",
 "insights.otherPrograms": "その他: {n}",
 "insights.row.start": "レイアウト",
 "insights.start.starter": "最初に作られたまま",
 "insights.start.assistant": "アシスタントで作成",
 "insights.start.hand": "手動で設定",
-"insights.askMore": "レポートを 1 日 1 回にし、デッキに表示されている時間、キーがある既知のプログラム、レイアウトの作り方も伝えられるようになりました。よろしいですか？",
+"insights.askMore": "毎日のレポートの内容を増やしてもよいですか？HubDeck のどのウィンドウやカードが表示され、そこで何が押されたかが加わります。役立つものを残し、邪魔なものをなくすために使います。",
 "insights.moreNo": "今までどおりにする",
 "insights.moreYes": "はい、かまいません",
 "insights.letMore": "レポートでもう少し詳しく伝える…",
 "insights.errorsValue": "警告 {n} 件、クラッシュ {crashes} 件(コード内の位置のみ)",
+"insights.errorsWider": "警告 {n} 件、クラッシュ {crashes} 件。コード内の位置、モジュールの種類、システムのエラー番号",
 "insights.none": "なし",
 "insights.never": "送信しないもの: 入力したテキストやラベル、プロファイル名、リストにないプログラムの名前、アドレス、ファイル、シリアル番号。レポートには個人情報ではなくランダムな番号が付きます。IP アドレスは保存しません。",
 "insights.exact": "レポートの全文",
@@ -1125,7 +1159,7 @@
 "new.window": "ウィンドウを一新",
 "new.window.why": "見た目は一か所に。検索も一つ。明るい表示と暗い表示。",
 "new.scenes": "シーンを一新",
-"new.scenes.why": "19のシーン。ほとんどが描き下ろしで、押すと応えます。",
+"new.scenes.why": "20のシーン。ほとんどが描き下ろしで、押すと応えます。",
 "new.icons": "新しいアイコン",
 "new.icons.why": "エナメル、ガラス、粘土、線だけ。すべてのキーに一度に。",
 "new.change": "変え方も新しく",
@@ -1183,6 +1217,31 @@
 "shelf.remove": "{kind} を手持ちのモジュールから外す",
 "shelf.pick": "どのモジュールを持っていますか？",
 "shelf.add": "持っているモジュールを追加",
+"hubs.title": "ハブ",
+"hubs.name": "ハブ {n}",
+"hubs.nameLabel": "ハブの名前",
+"hubs.rename": "ダブルクリックで名前を変更",
+"hubs.off": "未接続",
+"hubs.refused": "未使用",
+"hubs.refusedHelp": "未使用：HubDeck で使えるハブは 8 台までです",
+"hubs.leftOut": "このハブで未使用のモジュール：{count} 個。同じ種類は 16 個まで使えます",
+"hubs.menu": "このハブの操作",
+"hubs.same": "{name} と同じプロファイル",
+"hubs.sameHelp": "HubDeck 1.0 と同じく、このハブのキーはそのプロファイルのキー 16 から続きます。オフにするまで、このハブ自身のプロファイルは待機します。",
+"hubs.forget": "このハブを忘れる",
+"hubs.forgetAsk": "{name} を忘れますか？",
+"hubs.forgetBody": "名前、向き、このハブだけのライトと見た目は消えます。プロファイルは一覧に残ります。もう一度つなぐと新しいハブになります。",
+"hubs.forgetOk": "忘れる",
+"hubs.part": "このハブでは",
+"hubs.asFirst": "{name} と同じ",
+"hubs.own": "このハブだけ",
+"hubs.forAll": "すべてのハブで共通です。",
+"hubs.copyTo": "{name} にコピー",
+"hubs.rate": "{rate}/秒",
+"hubs.waits": "待機中",
+"hubs.slowed": "複数のシーンが同時に動いています。このコンピューターでは、使っていないハブを少し遅く描きます。ここでは毎秒 {rate} 枚です。このハブのキーを押すと元の速さに戻ります。",
+"hubs.waitsHelp": "動くシーンがこのコンピューターには多すぎるため、このハブのシーンは待機しています。キー、値、ライトはそのまま動きます。このハブのキーを押すとまた動きます。",
+"backups.beforeHub": "2 台目のハブのプロファイルを作る前",
 "welcome.ownedTitle": "ほかにもモジュールを持っていますか？",
 "welcome.owned": "持っているけれど取り付けていないものにチェックを入れてください。そのコントロールを今のうちに設定できます。",
 "welcome.attached": "接続済み",
@@ -1899,6 +1958,8 @@
 "motion.holdLine": "アプリのキーを押しながら回すと、その音量。照明のキーなら明るさ。",
 "motion.catchLine": "再生中のアプリが空いているノブを使います。回すと音量、押すとミュート。",
 "motion.nextLine": "キーの縁が光ります。押し方をこのパソコンの中だけで学びます。",
+"motion.keepLine": "空のキーを長押しすると、いま開いているページ、フォルダー、アプリを覚えます。",
+"motion.keepLine.mac": "空のキーを長押しすると、いま使っているアプリを覚えます。",
 "lights.styleRainbow": "レインボー",
 "lights.styleColor": "単色",
 "lights.styleProfile": "プロファイルの色",
@@ -1942,6 +2003,9 @@
 "motion.next": "次によく押すキーを光らせる",
 "motion.nextHelp": "通話の開始、プログラムの前面化、リンクのコピー、離席からの復帰のあとにいつも同じキーを押しているなら、そのキーの縁が光ります。キーは動かず、役割も変わりません。このコンピューター上で回数を数えて覚えるだけで、保存するのはプログラム名とキーの位置だけです。",
 "motion.nextForget": "覚えたことを忘れる",
+"motion.keep": "空のキーを長押しして場所を保存する",
+"motion.keepHelp": "ページ、フォルダー、プログラムを開き、何も割り当てていないキーを光が一周するまで長押しします。キーにアイコンと名前が付きます。押すとその場所に戻ります。開いたままのタブやフォルダーは手前に出て、閉じたものは開き直します。ページは Firefox、Chrome、Edge とその仲間、フォルダーはエクスプローラーから読み取り、それ以外はプログラムとして保存します。HubDeck が見るのはキーを押している間だけで、アドレスはこのコンピューターのプロファイルに残ります。",
+"motion.keepHelp.mac": "プログラムを開き、何も割り当てていないキーを光が一周するまで長押しします。キーにそのプログラムのアイコンと名前が付き、押すと戻れます。",
 "dial.moments": "通話、タイマーの終了、新しい曲が、しばらくこの画面に表示されることがあります。",
 "dial.momentsGo": "表示するものを選ぶ",
 "moments.on": "今大事なことをダイヤルに表示",
@@ -1954,6 +2018,9 @@
 "moments.song": "新しい曲",
 "moments.claudeHelp": "Claude Code は「サービス」で接続しておく必要があります。ダウンロードしたプログラムはフォルダーに表示するだけで、起動しません。",
 "motion.colours": "曲が終わるまで色を残す",
+"motion.songAny": "ブラウザーなど他のアプリも対象にする (YouTube、Twitch)",
+"motion.songAnyHelp": "オフのときは Spotify、Apple Music、Tidal などの音楽アプリだけが対象です。独自の色を設定したノブは、その色のままです。",
+"motion.songOwn": "独自の色を設定したノブは、その色のままです。",
 "music.title": "音楽に合わせるライト",
 "music.on": "ライトを音楽に合わせる",
 "music.onHelp": "すべてのプロファイルに適用されます。エッジに独自の効果があるプロファイルはそれを保ちます。再生中の音はコンピューターから読み取り、録音はしません。",
@@ -2018,6 +2085,9 @@
 "effects.kind.summernight": "夏の夜",
 "effects.theme.calm-summer-night": "静けさ: 夏の夜",
 "effects.theme.calm-summer-night.help": "日が暮れたばかりの森のはずれの草原: 草の上のホタル、池、樫の木のフクロウ。押すと草原に風が渡り、草がなびき、ホタルが光って戻り、タンポポの綿毛が舞い上がります。キーのスタイルはそのまま。",
+"effects.kind.teardown": "分解",
+"effects.theme.teardown": "分解",
+"effects.theme.teardown.help": "カバーを外したデッキ。キーの下には大きな部品が並びます。銅のコイル、リレー、光る真空管、金のワイヤが見えるチップ。ランプの光が基板の上で揺れ、蛾が一匹住んでいます。押すと、部品がそれぞれの動きで応えます。",
 "effects.kind.clockwork": "時計仕掛け",
 "effects.theme.clockwork": "時計仕掛け",
 "effects.theme.clockwork.help": "動き続ける古い高級時計の内部。金めっきの歯車、15 個のルビー、昇る月。押すと歯車が 1 歯進み、全体が続いて動きます。15 秒ごとに自分でぜんまいを巻きます。ダイヤルモジュールがあれば、表示の後ろでテンプが揺れます。",
@@ -2121,6 +2191,18 @@
 "find.profile": "プロファイル",
 "find.scene": "シーン",
 "find.service": "接続 ログイン アカウント",
+"param.lookAgain": "もう一度探す",
+"param.looking": "探しています…",
+"step.press": "押すと",
+"step.mutes": "ミュート",
+"step.switches": "オン・オフを切り替え",
+"step.sends": "下の値を送る",
+"step.own": "カメラに任せる",
+"step.up": "1段上げる",
+"step.down": "1段下げる",
+"step.size": "1段の量 {unit}",
+"find.plugin": "ここで動くプラグイン",
+"find.lookPlugins": "プラグインから「{query}」を探す",
 "find.switchingTitle": "アプリに合わせた切り替え",
 "find.screens": "暗く 明るく 明るさ 画面",
 "find.leds": "LED 暗く 明るく 明るさ ライト",
@@ -2137,6 +2219,7 @@
 "find.pageMotion": "アニメーション 切り替え カード 波 速さ",
 "find.catchSound": "空き ノブ 再生中 音量 ミキサー 自動",
 "find.nextKey": "次 キー 提案 光る 学習 習慣",
+"find.keepPlace": "場所 保存 覚える ページ タブ フォルダー 長押し 空のキー",
 "find.holdTurn": "長押し 回す 音量 プログラム 照明 明るさ いいね 前の曲",
 "find.moments": "通話 マイク スクリーンショット 貼り付け claude ダウンロード タイマー ダイヤル 通知",
 "find.songMotion": "カバー アルバム 曲 音楽 色",
@@ -2170,6 +2253,157 @@
 "find.news": "変更 バージョン"
 },
 "actions": {
+"core.lamp": {
+"name": "ランプ",
+"description": "Elgato Key Light、Philips Hue のランプや部屋、Govee のランプを Home Assistant なしで。回すと明るさ、押しながら回すと色温度か色、押すとオン・オフ。通信は家のネットワークの中だけです。",
+"params": {
+"lamp": {
+"label": "ランプまたは部屋",
+"help": "この一覧を開くとネットワーク内のランプを探します。Philips Hue: ブリッジの丸いボタンを押してから、もう一度探してください。Govee: アプリで LAN Control をオンにします。"
+},
+"lamp2": {
+"label": "一緒に"
+},
+"lamp3": {
+"label": "さらに"
+},
+"held": {
+"label": "押しながら回すと",
+"options": {
+"warmth": "色温度を変える",
+"colour": "色を変える"
+}
+},
+"step": {
+"label": "1目盛りの量 (%)"
+}
+}
+},
+"core.camera": {
+"name": "カメラ",
+"description": "ウェブカメラのズーム、明るさ、ピント、色温度を通話中でも変えられます。ノブとダイヤルは回して、フェーダーは位置で設定し、押すとカメラ任せに戻ります。使える項目はカメラによります。",
+"params": {
+"what": {
+"label": "変えるもの",
+"options": {
+"zoom": "ズーム",
+"brightness": "明るさ",
+"focus": "ピント",
+"warmth": "色温度"
+}
+},
+"camera": {
+"label": "カメラ",
+"help": "空欄: 最初に見つかったもの。"
+},
+"step": {
+"label": "1目盛りの量 (%)"
+}
+}
+},
+"core.clip": {
+"name": "クリップを保存",
+"description": "お使いの録画ソフトでゲームの直前の場面を保存し、ファイルが本当にできたときだけ「保存した」と表示します。録画が止まっていたら、ゲームのあとではなくその場で分かります。",
+"params": {
+"with": {
+"label": "録画ソフト",
+"options": {
+"nvidia": "NVIDIA(インスタントリプレイ)",
+"medal": "Medal",
+"gamebar": "Xbox Game Bar",
+"obs": "OBS(リプレイバッファ)",
+"other": "別の録画ソフト"
+}
+},
+"keys": {
+"label": "そのショートカット",
+"help": "空欄: 通常のもの(NVIDIA Alt+F10、Medal F8、Game Bar Win+Alt+G)。ソフト側で変えた場合はここで設定します。"
+},
+"folder": {
+"label": "クリップのフォルダー",
+"help": "ファイルの保存先。空欄: 通常の場所(NVIDIA: ビデオ、Medal: C:\\Medal、Game Bar: ビデオ\\Captures)。"
+}
+}
+},
+"core.counter": {
+"name": "カウンター",
+"description": "デス数、テイク、回数を数えます。押すか回すと数え、長押しで最初に戻ります。数字はキーやダイヤルに出て、OBS 用のテキストファイルにも書けます。",
+"params": {
+"name": {
+"label": "数えるもの",
+"help": "同じ名前のコントロールは一緒に数えます(増やすキーと減らすキーなど)。空欄: このコントロールだけで数えます。"
+},
+"press": {
+"label": "押すと",
+"options": {
+"up": "増やす",
+"down": "減らす",
+"reset": "最初に戻す"
+}
+},
+"hold": {
+"label": "長押し",
+"options": {
+"reset": "最初に戻す",
+"none": "何もしない"
+}
+},
+"step": {
+"label": "増減の量"
+},
+"start": {
+"label": "最初の数"
+},
+"file": {
+"label": "OBS 用テキストファイル",
+"help": "例: C:\\Users\\me\\deaths.txt。OBS でテキストソースを追加し「ファイルから読み取り」をオンにします。HubDeck は数字だけを書き、ほかの文字があるファイルは上書きしません。"
+}
+}
+},
+"core.windowTo": {
+"name": "ウィンドウを決まった場所へ",
+"description": "ひと押しでウィンドウをいつも同じ場所に置きます。半分、3分の1、隅、または自分で決めた範囲。今の画面でも別の画面でも。手前のウィンドウか、選んだプログラムのもの。",
+"params": {
+"where": {
+"label": "場所",
+"options": {
+"left": "左半分",
+"right": "右半分",
+"top": "上半分",
+"bottom": "下半分",
+"leftThird": "左1/3",
+"middleThird": "中央1/3",
+"rightThird": "右1/3",
+"leftWide": "左2/3",
+"rightWide": "右2/3",
+"topLeft": "左上",
+"topRight": "右上",
+"bottomLeft": "左下",
+"bottomRight": "右下",
+"whole": "全画面",
+"own": "自分で決めた範囲"
+}
+},
+"part": {
+"label": "画面の範囲",
+"help": "左、上、幅、高さを画面に対する % で。例: 10, 0, 60, 100"
+},
+"screen": {
+"label": "画面",
+"options": {
+"": "今ある画面",
+"next": "次の画面",
+"1": "画面 1",
+"2": "画面 2",
+"3": "画面 3"
+}
+},
+"app": {
+"label": "プログラム",
+"help": "空欄: 手前のウィンドウ。"
+}
+}
+},
 "claude.session": {
 "name": "セッション",
 "description": "Claude Code のセッションをキーごとに 1 つ、開始順に。作業中は青、許可が必要なときはオレンジの点滅、あなたの番になると緑。押すと、どのセッションで何を待っているかをダイヤルに表示します。先に設定で Claude Code を接続してください。",
@@ -2605,6 +2839,14 @@
 "target": {
 "label": "開くもの",
 "help": "C:\\Tools\\app.exe のようなパス、フォルダー、または https://example.com のような URL"
+},
+"back": {
+"label": "すでに開いているとき",
+"help": "開いているタブ、フォルダー、プログラムが手前に出ます。",
+"options": {
+"": "もう一度開く",
+"go": "そこへ移動"
+}
 }
 }
 },
@@ -2649,6 +2891,10 @@
 "name": "ライブ値",
 "description": "キーやダイヤルに自動で更新される値を表示します。取得元はウェブアドレス（JSON またはテキスト）、Home Assistant のセンサー、コマンド、天気、次のカレンダー予定。しきい値で色が付き、最大値があればダイヤルにリングを描きます。押すとページを開くか、更新します。",
 "params": {
+"device": {
+"label": "機器",
+"help": "今つながっていて残量を伝えるもの: Bluetooth のバッテリーサービスを持つマウス、キーボード、イヤホン、ワイヤレスコントローラー。空欄: いちばん少ないもの。20 % 未満で赤くなり、ダイヤルが一度知らせます。"
+},
 "alert": {
 "label": "警告（赤）",
 "help": "この値からキーが赤になります。空なら赤くなりません。"
@@ -2718,6 +2964,8 @@
 "label": "取得元",
 "options": {
 "calendar": "次のカレンダー予定",
+"battery": "バッテリー(マウス、コントローラーなど)",
+"obs": "OBSのコマ落ち",
 "command": "コマンド",
 "ha": "Home Assistant",
 "url": "ウェブアドレス",
@@ -2797,7 +3045,9 @@
 "gpu": "GPU 負荷",
 "gpuTemp": "GPU 温度",
 "ram": "メモリ使用量",
-"vram": "GPU メモリ使用量"
+"vram": "GPU メモリ使用量",
+"net": "ネットワークの通信量",
+"disk": "ディスクの読み書き"
 }
 },
 "press": {
@@ -3665,6 +3915,7 @@
 }
 },
 "groups": {
+"Lamps": "ランプ",
 "Audio": "オーディオ",
 "Claude Code": "Claude Code",
 "Home Assistant": "Home Assistant",
@@ -3715,6 +3966,10 @@
 },
 "illustrator": {
 "description": "キーでツール、グループ化、前面 / 背面へペースト。ダイヤルでズーム、ノブでヒストリーと重ね順。"
+},
+"powerpoint": {
+"name": "PowerPoint",
+"description": "スライドショーをキーで。開始、次と前のスライド、黒い画面、レーザーとペン。残り時間はダイヤルに、スライド送りはノブに。"
 },
 "lightroom": {
 "description": "キーでフラグ、除外、星。ノブで現像のスライダー、ローラーで写真の切り替え。"

@@ -49,7 +49,8 @@ chrono = "0.4.40"
 # the clock's other time zones (#25): the IANA database, so summer time is right everywhere
 chrono-tz = { version = "0.10", default-features = false }
 iana-time-zone = "0.1.65"
-sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
+# "disk": how much goes over the disks now, on every system (engine/traffic.rs); no further crate
+sysinfo = { version = "0.38.4", default-features = false, features = ["system", "disk"] }
 nvml-wrapper = "0.13.0"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 sha2 = "0.11.0"
@@ -67,6 +68,8 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(not(windows))'.dependencies]
 active-win-pos-rs = "0.11"
+# the network's counters (engine/traffic.rs); Windows' own are read there
+sysinfo = { version = "0.38.4", default-features = false, features = ["network"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # integration secrets (engine/secrets.rs) in the Secret Service (KWallet, GNOME Keyring); without a
@@ -74,13 +77,15 @@ active-win-pos-rs = "0.11"
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # the virtual keyboard (engine/uinput.rs): a /dev/uinput device, so keystrokes reach Wayland wins
 libc = "0.2"
+# the program's name for the desktop, before GTK starts (lib.rs `desktop_name`); the version GTK itself uses
+glib = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 # the #[interface] macro (IPolicyConfig for the default audio device) refers to windows_core
 windows-core = "0.62"
 # vJoyInterface.dll, loaded at the first joystick action (engine/vjoy.rs)
 libloading = "0.8"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_Power", "Win32_UI_Shell", "Media_Control", "Storage_Streams", "Foundation", "Foundation_Collections", "Win32_Devices_Display", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_WinRT", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture", "Win32_System_DataExchange", "Win32_System_StationsAndDesktops", "Win32_System_Memory", "Win32_System_Ole", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_System_RemoteDesktop", "Win32_System_Diagnostics_Debug", "Win32_System_Wmi", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Console", "Win32_System_Shutdown", "Win32_System_Registry", "Management_Deployment", "ApplicationModel", "Storage_Search"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Media_DirectShow", "Devices_Bluetooth", "Devices_Bluetooth_GenericAttributeProfile", "Devices_Enumeration", "Devices_Power", "Gaming_Input", "System_Power", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_Storage_Packaging_Appx", "Media_Control", "Storage_Streams", "Foundation", "Foundation_Collections", "Win32_Devices_Display", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_WinRT", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture", "Win32_System_DataExchange", "Win32_System_StationsAndDesktops", "Win32_System_Memory", "Win32_System_Ole", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_System_RemoteDesktop", "Win32_System_Diagnostics_Debug", "Win32_System_Wmi", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Console", "Win32_System_Shutdown", "Win32_System_Registry", "Management_Deployment", "ApplicationModel", "Storage_Search"] }
 
 
 

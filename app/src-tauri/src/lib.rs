@@ -4,6 +4,8 @@ mod automation;
 mod deck;
 mod engine;
 mod guard;
+#[cfg(any(target_os = "linux", test))]
+mod linux_package;
 mod module_check;
 mod output;
 mod placements;
@@ -26,7 +28,7 @@ const HIDDEN_ARG: &str = "--hidden";
 /// Current modules and orientation; the window calls this once, then follows `deck://event`.
 #[tauri::command]
 fn deck_snapshot(deck: State<'_, Deck>) -> DeckSnapshot {
-    deck.snapshot()
+    (*deck.snapshot()).clone()
 }
 
 /// Hand keys and dial back to their firmware (`true`) or take them again.
@@ -36,9 +38,13 @@ fn deck_pause(app: tauri::AppHandle, deck: State<'_, Deck>, paused: bool) {
     tray::refresh(&app);
 }
 
-/// Set how the base is turned (0, 90, 180, 270 degrees clockwise), or `None` to follow the sensor.
+/// Set how a hub (without `hub`, the first one) is turned (0, 90, 180, 270 degrees clockwise), or
+/// `None` to follow its sensor.
 #[tauri::command]
-fn base_turn_set(deck: State<'_, Deck>, engine: State<'_, Engine>, turn: Option<i32>) -> Result<(), String> {
+fn base_turn_set(deck: State<'_, Deck>, engine: State<'_, Engine>, turn: Option<i32>, hub: Option<String>) -> Result<(), String> {
+    if let Some(hub) = hub.filter(|h| !deck.is_first_hub(h)) {
+        return deck.change_hub(&hub, |r| r.turn = turn);
+    }
     {
         let mut s = engine.lock();
         s.store.settings.base_turn = turn;
@@ -46,6 +52,44 @@ fn base_turn_set(deck: State<'_, Deck>, engine: State<'_, Engine>, turn: Option<
     }
     deck.set_turn_override(turn);
     Ok(())
+}
+
+/// Name one of several hubs; an empty name is its place again ("Hub 2").
+#[tauri::command]
+fn hub_rename(deck: State<'_, Deck>, hub: String, name: String) -> Result<(), String> {
+    let name: String = name.trim().chars().take(40).collect();
+    deck.change_hub(&hub, |r| r.name = Some(name).filter(|n| !n.is_empty()))
+}
+
+/// A further hub wears the first one's profile, its keys counted on from the first one's (as in 1.0), or its own.
+#[tauri::command]
+fn hub_same(deck: State<'_, Deck>, engine: State<'_, Engine>, hub: String, same: bool) -> Result<(), String> {
+    if deck.is_first_hub(&hub) {
+        return Err("the first hub has its own".into());
+    }
+    // what is tried on it would go back to the other profile
+    engine.try_profile(None)?;
+    engine::insights::note_step(if same { "hub.same" } else { "hub.apart" });
+    deck.change_hub(&hub, |r| r.same = same)
+}
+
+/// Let go of a hub that is not attached: its settings go, its profiles stay.
+#[tauri::command]
+fn hub_forget(engine: State<'_, Engine>, hub: String) -> Result<(), String> {
+    engine.forget_hub(&hub)?;
+    engine::insights::note_step("hub.forgotten");
+    Ok(())
+}
+
+/// The window shows this hub: the live picture of the keys is its now, and what is made or changed there is for it.
+#[tauri::command]
+fn hub_shown(engine: State<'_, Engine>, hub: String) {
+    {
+        let mut s = engine.lock();
+        let at = s.hub_named(Some(&hub));
+        s.show_hub(at);
+    }
+    let _ = engine.sender().send(engine::Msg::HubShown(hub));
 }
 
 /// Restart a module that stopped responding (Windows asks for administrator rights).
@@ -268,7 +312,24 @@ pub fn cli(args: &[String]) -> i32 {
     engine::cli::run(args)
 }
 
+/// The window of a WebKitGTK program comes up empty with NVIDIA's own driver under Wayland; without this way of handing pictures
+/// over it does not (confirmed by a user on Nobara, 2026-11). Someone's own value of the variable stays.
+#[cfg(target_os = "linux")]
+fn nvidia_window() {
+    const WAY: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    if std::env::var_os(WAY).is_none() && std::env::var_os("WAYLAND_DISPLAY").is_some() && std::path::Path::new("/proc/driver/nvidia/version").exists() {
+        // SAFETY: called at the start of `run`, before the app starts any thread
+        unsafe { std::env::set_var(WAY, "1") };
+    }
+}
+
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    {
+        nvidia_window();
+        // the window's app id is the name of our .desktop file (HubDeck.desktop): KDE on Wayland finds the icon by it, and showed Wayland's own
+        glib::set_prgname(Some("HubDeck"));
+    }
     let testing = automation::get();
     if let Some(a) = testing {
         automation::prepare_webview(a);
@@ -318,11 +379,13 @@ pub fn run() {
             deck.set_numbers_file(data_dir.join("module-numbers.json"));
             let engine = Engine::start(app.handle().clone(), deck.clone(), &data_dir);
             deck.set_engine(engine.sender());
-            let (turn, offer_autostart) = {
+            let (turn, hubs, offer_autostart) = {
                 let s = engine.lock();
-                (s.store.settings.base_turn, !s.store.settings.autostart_offered)
+                (s.store.settings.base_turn, s.store.settings.hubs.clone(), !s.store.settings.autostart_offered)
             };
             deck.set_turn_override(turn);
+            let keep = engine.clone();
+            deck.set_hubs(hubs, move |hubs| keep.hubs_known(hubs));
             // an installed build starts with the system once by default; the tray turns it off
             if offer_autostart && !cfg!(debug_assertions) && testing.is_none() {
                 if let Err(e) = app.autolaunch().enable() {
@@ -415,6 +478,12 @@ pub fn run() {
             deck_snapshot,
             deck_pause,
             base_turn_set,
+            hub_rename,
+            hub_shown,
+            hub_same,
+            hub_forget,
+            engine::commands::hub_style,
+            engine::commands::profile_copy,
             module_restart,
             placements_get,
             placement_set,
@@ -614,6 +683,8 @@ pub fn run() {
             engine::insights::insights_report,
             engine::insights::insights_wider,
             engine::insights::insights_place,
+            engine::insights::insights_step,
+            engine::insights::insights_first_start,
             engine::insights::insights_set,
             engine::insights::insights_crash,
             engine::letter::letter_due,

@@ -19,6 +19,8 @@ pub struct Track {
     pub cover: Option<(String, Vec<u8>)>,
     /// Where in the song: (seconds played, seconds long), when the player says.
     pub position: Option<(f32, f32)>,
+    /// From a music program, not a film in a browser: a new song's cover and colours are for these ([`is_music`]).
+    pub music: bool,
 }
 
 const POLL: Duration = Duration::from_millis(1000);
@@ -46,9 +48,49 @@ fn preferred() -> String {
     PREFER.lock().map(|p| p.clone()).unwrap_or_default()
 }
 
-/// Music players by a piece of their app id (Windows), so they come before a browser or a video.
-#[cfg_attr(not(windows), allow(dead_code))]
-const MUSIC_APPS: [&str; 9] = ["spotify", "zunemusic", "applemusic", "tidal", "deezer", "musicbee", "foobar2000", "itunes", "amazon music"];
+/// Music players by a piece of the name the system has for them (Windows: the app id, Linux: the name on the bus), so they come
+/// before a browser or a video. "music" stands for Apple Music, YouTube Music's own app, MusicBee and the like. What is not here
+/// is no music: Firefox gives a number for a name (308046B0AF4A39CB), so browsers cannot be listed instead (2026-12-28).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+const MUSIC_APPS: [&str; 30] = [
+    "music",
+    "spotify",
+    "tidal",
+    "deezer",
+    "foobar2000",
+    "itunes",
+    "winamp",
+    "aimp",
+    "qobuz",
+    "plexamp",
+    "cider",
+    "mediamonkey",
+    "dopamine",
+    "roon",
+    "soundcloud",
+    "bandcamp",
+    "audirvana",
+    "ytmdesktop",
+    "feishin",
+    "rhythmbox",
+    "strawberry",
+    "clementine",
+    "amarok",
+    "elisa",
+    "lollypop",
+    "audacious",
+    "quodlibet",
+    "deadbeef",
+    "ncspot",
+    "cmus",
+];
+
+/// Whether this player, by the system's name for it, is one for music: a known one, or the one picked on the dial.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn is_music(app: &str, preferred: &str) -> bool {
+    let app = app.to_lowercase();
+    MUSIC_APPS.iter().any(|m| app.contains(m)) || !preferred.is_empty() && app.contains(preferred)
+}
 
 /// Between two songs a browser's player stops or is gone for a second or two, and another app's paused song would be
 /// shown for that long (owner's log, 2026-12-22: a paused Spotify song between every two songs of another player).
@@ -178,7 +220,7 @@ mod platform {
     fn pick() -> Option<Session> {
         let manager = manager()?;
         let all = sessions(&manager);
-        let music = |s: &Session| super::MUSIC_APPS.iter().any(|m| app_id(s).contains(m));
+        let music = |s: &Session| super::is_music(&app_id(s), "");
         let prefer = super::preferred();
         if !prefer.is_empty() {
             if let Some(s) = all.iter().find(|s| app_id(s).contains(&prefer)) {
@@ -205,7 +247,8 @@ mod platform {
             let end = t.EndTime().ok()?.Duration as f32 / 10_000_000.0;
             (end > 0.0).then_some((at, end))
         });
-        Some(Track { title, artist, playing, cover, position })
+        let music = super::is_music(&app_id(&session), &super::preferred());
+        Some(Track { title, artist, playing, cover, position, music })
     }
 
     pub fn seek(seconds: f64) -> Result<(), String> {
@@ -423,7 +466,7 @@ mod platform {
                 continue;
             }
             let cover = if same == Some((title, artist)) || !art.starts_with("https://") { None } else { download(art) };
-            return Some(Track { title: title.to_string(), artist: artist.to_string(), playing: state == "1", cover, position });
+            return Some(Track { title: title.to_string(), artist: artist.to_string(), playing: state == "1", cover, position, music: true });
         }
         None
     }
@@ -604,7 +647,7 @@ mod platform {
         let length = meta(&metadata, "mpris:length").and_then(|v| v.parse::<i64>().ok()).map(|us| us as f32 / 1_000_000.0);
         let position = get(&player, "Position").ok().and_then(|s| int_property(&s)).map(|us| us as f32 / 1_000_000.0);
         let cover = meta(&metadata, "mpris:artUrl").and_then(|url| cover(&url));
-        Some(Track { title, artist, playing, cover, position: position.zip(length) })
+        Some(Track { title, artist, playing, cover, position: position.zip(length), music: super::is_music(&player, &super::preferred()) })
     }
 
     /// The art a player points at: a local file or an http(s) URL.
@@ -726,6 +769,16 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_film_in_a_browser_is_no_music() {
+        // as Windows named them on the owner's PC, 2026-12-28 (the number is Firefox)
+        assert!(is_music("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "") && is_music("org.mpris.MediaPlayer2.rhythmbox", ""));
+        for film in ["308046B0AF4A39CB", "Chrome", "MSEdge", "org.mpris.MediaPlayer2.firefox.instance_1_84", "vlc.exe", ""] {
+            assert!(!is_music(film, ""), "{film}");
+        }
+        assert!(is_music("vlc.exe", "vlc") && !is_music("Chrome", "vlc"), "the one picked on the dial counts");
+    }
 
     #[test]
     fn another_paused_song_is_not_shown_between_two_songs() {

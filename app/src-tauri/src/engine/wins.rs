@@ -170,6 +170,24 @@ fn own(w: &Win) -> bool {
     std::env::current_exe().is_ok_and(|e| e.to_string_lossy().eq_ignore_ascii_case(&w.path))
 }
 
+/// The window in front, out of `all` ([`everything`]).
+pub fn in_front(all: &[Win]) -> Option<Win> {
+    #[cfg(windows)]
+    {
+        let front = platform::front();
+        all.iter().find(|w| w.id == front).cloned()
+    }
+    #[cfg(not(windows))]
+    {
+        let win = active_win_pos_rs::get_active_window().ok()?;
+        let path = win.process_path.to_string_lossy().to_string();
+        let exe = path.rsplit('/').next().unwrap_or(&path).to_string();
+        // the list says which program it is, this which window
+        let known = all.iter().any(|w| path.starts_with(&w.path) && !w.path.is_empty());
+        (known || !path.is_empty()).then_some(Win { id: 0, exe, path, title: win.title, minimised: false })
+    }
+}
+
 /// What the live pictures need, made ready beside the engine.
 pub fn warm() {
     platform::warm();
@@ -508,6 +526,11 @@ mod platform {
                 }
             })
             .collect()
+    }
+
+    pub fn front() -> isize {
+        // SAFETY: a plain query.
+        unsafe { GetForegroundWindow() }.0 as isize
     }
 
     pub fn alive(id: isize) -> bool {

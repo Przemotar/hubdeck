@@ -48,21 +48,25 @@ fn source(b: &Binding, front: &str) -> Option<Source> {
         "core.brightness" => Source::Monitor(brightness::Which::from_param(param_str(p, "monitor"))),
         "core.monitorVolume" => Source::MonitorVolume(brightness::Which::from_param(param_str(p, "monitor"))),
         "ha.brightness" => Source::Light(Some(param_str(p, "entity").trim()).filter(|e| !e.is_empty())?.to_string()),
-        "obs.volume" | "streamlabs.volume" | "midi.cc" | "vjoy.axis" => Source::Kept,
+        "obs.volume" | "streamlabs.volume" | "midi.cc" | "vjoy.axis" | "core.camera" | "core.lamp" => Source::Kept,
         _ => return None,
     })
 }
 
 /// Whether a control turns something that has a level, known or not.
 pub(super) fn has_level(b: &Binding) -> bool {
-    matches!(b.action.as_str(), "core.volume" | "core.brightness" | "core.monitorVolume" | "ha.brightness" | "obs.volume" | "streamlabs.volume" | "midi.cc")
+    matches!(b.action.as_str(), "core.volume" | "core.brightness" | "core.monitorVolume" | "ha.brightness" | "obs.volume" | "streamlabs.volume" | "midi.cc" | "core.camera" | "core.lamp")
 }
 
 /// The same thing turned from another control has the same level.
 fn key(b: &Binding, front: &str) -> String {
     match source(b, front) {
         Some(Source::Kept) | None => {
-            format!("{} {}", b.action, ["input", "port", "channel", "cc", "device", "axis", "target"].map(|k| b.params.get(k).map(ToString::to_string).unwrap_or_default()).join(" "))
+            format!(
+                "{} {}",
+                b.action,
+                ["input", "port", "channel", "cc", "device", "axis", "target", "what", "camera", "lamp"].map(|k| b.params.get(k).map(ToString::to_string).unwrap_or_default()).join(" ")
+            )
         }
         Some(s) => format!("{s:?}"),
     }
@@ -72,11 +76,11 @@ type Known = Arc<Mutex<HashMap<String, Level>>>;
 
 #[derive(Default)]
 pub struct Rest {
-    tx: Option<Sender<Option<(String, Source)>>>,
-    wants: Option<(String, Source)>,
+    tx: Option<Sender<Vec<(String, Source)>>>,
+    wants: Vec<(String, Source)>,
     known: Known,
-    /// What the dial was last drawn with.
-    drawn: Option<Level>,
+    /// What the dials were last drawn with.
+    drawn: Vec<Option<Level>>,
 }
 
 fn read(s: &Source) -> Option<Level> {
@@ -89,25 +93,27 @@ fn read(s: &Source) -> Option<Level> {
     }
 }
 
-fn watch(rx: &std::sync::mpsc::Receiver<Option<(String, Source)>>, known: &Known) {
+fn watch(rx: &std::sync::mpsc::Receiver<Vec<(String, Source)>>, known: &Known) {
     volume::init_thread();
-    let mut wants: Option<(String, Source)> = None;
+    let mut wants: Vec<(String, Source)> = Vec::new();
     loop {
         // a monitor answers slowly and is believed after: asked once
-        let again = wants.as_ref().is_some_and(|(_, s)| matches!(s, Source::Volume(_)));
+        let again = wants.iter().any(|(_, s)| matches!(s, Source::Volume(_)));
+        let mut fresh = false;
         match if again { rx.recv_timeout(EVERY) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } {
-            Ok(next) => wants = next,
+            Ok(next) => (wants, fresh) = (next, true),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        let Some((key, source)) = &wants else { continue };
-        let now = read(source);
-        let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
-        match now {
-            Some(l) => drop(known.insert(key.clone(), l)),
-            // a program that fell silent has no level any more
-            None if again => drop(known.remove(key)),
-            None => {}
+        for (key, source) in wants.iter().filter(|(_, s)| fresh || matches!(s, Source::Volume(_))) {
+            let now = read(source);
+            let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
+            match now {
+                Some(l) => drop(known.insert(key.clone(), l)),
+                // a program that fell silent has no level any more
+                None if again => drop(known.remove(key)),
+                None => {}
+            }
         }
     }
 }
@@ -122,13 +128,13 @@ fn sample(b: &Binding) -> Option<Level> {
 }
 
 impl Rest {
-    fn look(&mut self, wants: Option<(String, Source)>) {
+    fn look(&mut self, wants: Vec<(String, Source)>) {
         if self.wants == wants {
             return;
         }
         self.wants.clone_from(&wants);
-        let asks = wants.filter(|(_, s)| !matches!(s, Source::Kept | Source::Light(_)));
-        if asks.is_none() && self.tx.is_none() {
+        let asks: Vec<_> = wants.into_iter().filter(|(_, s)| !matches!(s, Source::Kept | Source::Light(_))).collect();
+        if asks.is_empty() && self.tx.is_none() {
             return;
         }
         let known = self.known.clone();
@@ -181,23 +187,27 @@ impl Worker {
         self.dial_dirty = true;
     }
 
-    /// Looks at what the dial of this page turns, while it is to be seen.
+    /// Looks at what the dial of this page turns, while it is to be seen; with several hubs at what every dial turns.
     pub(super) fn pace_rest(&mut self) {
-        let binding = {
+        let bindings: Vec<Binding> = {
+            let dials = if self.several() { self.dial_ids() } else { vec!["dial".into()] };
             let s = self.lock();
-            s.active_profile().and_then(|p| p.controls.get("dial")).cloned()
+            dials.iter().filter_map(|d| s.binding(d).cloned()).collect()
         };
-        let seen = !(self.blanked || self.saver_on || self.locked || self.arcade.is_some() || self.hush.on());
+        let seen = !(self.blanked || self.saving() || self.locked || self.arcade.is_some() || self.hush.on());
         // a test copy never asks for the user's own sound, monitors and lights
-        let wants = binding.as_ref().filter(|b| seen && !exec::test_copy_holds(&b.action)).and_then(|b| Some((key(b, &self.executor.foreground), source(b, &self.executor.foreground)?)));
-        if let Some((_, Source::Light(entity))) = wants.as_ref().filter(|w| self.rest.wants.as_ref() != Some(w)) {
-            homeassistant::level(entity);
+        let front = &self.executor.foreground;
+        let wants: Vec<(String, Source)> = bindings.iter().filter(|b| seen && !exec::test_copy_holds(&b.action)).filter_map(|b| Some((key(b, front), source(b, front)?))).collect();
+        for w in wants.iter().filter(|w| !self.rest.wants.contains(w)) {
+            if let Source::Light(entity) = &w.1 {
+                homeassistant::level(entity);
+            }
         }
         self.rest.look(wants);
-        let now = binding.as_ref().and_then(|b| self.level_at_rest(b));
+        let now: Vec<Option<Level>> = bindings.iter().map(|b| self.level_at_rest(b)).collect();
         // a hundredth is what the number shows
-        let step = |l: Option<Level>| l.map(|l| ((l.value * 100.0).round() as i32, l.muted));
-        if step(now) != step(self.rest.drawn) {
+        let step = |l: &Vec<Option<Level>>| l.iter().map(|l| l.map(|l| ((l.value * 100.0).round() as i32, l.muted))).collect::<Vec<_>>();
+        if step(&now) != step(&self.rest.drawn) {
             self.rest.drawn = now;
             self.dial_dirty = true;
         }

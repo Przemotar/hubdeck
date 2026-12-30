@@ -5,7 +5,7 @@ import argparse, json, re, statistics, struct, time
 from pathlib import Path
 import numpy as np, wgpu
 ROOT = Path(__file__).resolve().parents[1]; ENGINE = ROOT / "app/src-tauri/src/engine"; W, H = 480, 272
-SCENES = "tokyorain hearth reef lavalamp summernight koi fuji frostpane firststar auroraspruce matrix circuit nebula spectrum synthwave gingerbread midnightriver clockwork hollowhill lanternhollow mushrooms leaves".split()
+SCENES = "tokyorain hearth reef lavalamp summernight koi fuji frostpane firststar auroraspruce matrix circuit nebula spectrum synthwave gingerbread midnightriver teardown clockwork hollowhill lanternhollow mushrooms leaves".split()
 a = argparse.ArgumentParser(); a.add_argument("--shaders", type=Path, default=ENGINE / "shaders"); a.add_argument("--only"); a.add_argument("--json", type=Path); a.add_argument("--rounds", type=int, default=3); a = a.parse_args()
 prelude = re.search(r'const PRELUDE: &str = r#"(.*?)"#;', (ENGINE / "gpu.rs").read_text(encoding="utf-8"), re.S).group(1)
 names = a.only.split(",") if a.only else [n for s in SCENES for n in (s, s + "dial") if (a.shaders / f"{n}.wgsl").exists()]

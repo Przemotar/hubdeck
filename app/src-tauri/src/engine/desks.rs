@@ -385,12 +385,12 @@ impl Worker {
     /// The binding of a desk's key that has no hold or double press of its own, and its desk.
     fn desk_of(&self, id: &str) -> Option<(Binding, String)> {
         let s = self.lock();
-        let p = s.active_profile()?;
+        let p = s.at(id)?;
         if ["hold", "double"].iter().any(|g| p.controls.contains_key(&format!("{id}:{g}"))) {
             return None;
         }
         let b = p.controls.get(id).filter(|b| b.action == ACTION)?;
-        Some((b.clone(), name(b, &p.id, id)))
+        Some((b.clone(), name(b, &p.id, &s.place(id).1)))
     }
 
     /// A desk's key: a press is known when it comes up, for held it is a look.
@@ -444,17 +444,19 @@ impl Worker {
     pub(super) fn desk_fire(&mut self, id: &str, binding: &Binding) {
         let (to, first) = {
             let s = self.lock();
-            let Some(p) = s.active_profile() else { return };
+            let Some(p) = s.at(id) else { return };
             let id = id.split(':').next().unwrap_or(id);
+            // desks are kept by the profile's own names of their keys
+            let named = |b: &Binding, c: &str| name(b, &p.id, &s.place(c).1);
             // before the first press ever he is on the first desk of this deck
             let mut keys: Vec<(usize, String)> = p
                 .controls
                 .iter()
                 .filter(|(c, b)| b.action == ACTION && c.split_once('/').map(|(page, _)| page) == id.split_once('/').map(|(page, _)| page))
-                .map(|(c, b)| (place(c), name(b, &p.id, c.split(':').next().unwrap_or(c))))
+                .map(|(c, b)| (place(c), named(b, c.split(':').next().unwrap_or(c))))
                 .collect();
             keys.sort();
-            let to = name(binding, &p.id, id);
+            let to = named(binding, id);
             let first = keys.into_iter().next().map_or_else(|| to.clone(), |(_, n)| n);
             (to, first)
         };
@@ -487,7 +489,9 @@ impl Worker {
     fn desk_title(&self, name: &str) -> String {
         let words = self.desk_words();
         let s = self.lock();
-        let own = s.active_profile().and_then(|p| titles(p, words).remove(name));
+        // (the profiles as they are kept: a desk's name has the key's own)
+        let shown = s.shown_profiles().into_iter().filter_map(|id| s.store.profiles.get(id));
+        let own = shown.filter_map(|p| titles(p, words).remove(name)).next();
         own.or_else(|| s.store.profiles.values().find_map(|p| titles(p, words).remove(name))).unwrap_or_else(|| words.pick("Desk", "Biurko", "デスク").into())
     }
 
@@ -521,9 +525,8 @@ impl Worker {
         // what the keys show: only while one is to be seen
         let (here, all) = {
             let s = self.lock();
-            let page = s.page.clone();
-            let seen = s.active_profile().is_some_and(|p| p.controls.iter().any(|(id, b)| b.action == ACTION && id.split_once('/').map(|(pg, _)| pg) == page.as_deref()));
-            (seen && !self.saver_on && !self.blanked && !self.locked, names(s.store.profiles.values()))
+            let seen = s.worn().flat_map(|p| p.controls.iter()).any(|(id, b)| b.action == ACTION && id.split_once('/').map(|(pg, _)| pg) == s.of(s.seats.at(id)).page.as_deref());
+            (seen && !self.saving() && !self.blanked && !self.locked, names(s.store.profiles.values()))
         };
         if here && self.desks.looked.is_none_or(|at| now.saturating_duration_since(at) >= LOOK_EVERY) {
             self.desks.looked = Some(now);
@@ -581,7 +584,7 @@ impl Worker {
             || self.feedback.is_some()
             || self.sheet.is_some()
             || self.arcade.is_some()
-            || self.saver_on
+            || self.saving()
             || self.lent_key().is_some()
             || self.crank.is_some()
             || self.moment_svg(rotation, Instant::now()).is_some()
@@ -662,14 +665,14 @@ fn key_svg(title: &str, programs: &[String], here: bool, down: bool, (w, h): (f3
 pub type Key = (usize, String, String, bool);
 
 impl Desks {
-    /// The desks' keys of a page, by the panel's own numbers.
-    pub fn keys(profile: &Profile, page: Option<&str>, first: usize, looks: &[Look], language: &str) -> Vec<Key> {
+    /// The desks' keys of a page, by the panel's own numbers. `own`: its first key in the profile's file, by which a desk is kept.
+    pub fn keys(profile: &Profile, page: Option<&str>, first: usize, own: usize, looks: &[Look], language: &str) -> Vec<Key> {
         let titles = titles(profile, Words::of(language));
         (0..15)
             .filter_map(|i| {
                 let id = super::control_id(page, &format!("keys.{}", first + i));
                 let b = profile.controls.get(&id).filter(|b| b.action == ACTION)?;
-                let name = name(b, &profile.id, &id);
+                let name = name(b, &profile.id, &super::control_id(page, &format!("keys.{}", own + i)));
                 let title = titles.get(&name).cloned().unwrap_or_default();
                 Some((i, name, title, looks.get(i).is_some_and(|l| l.pressed)))
             })

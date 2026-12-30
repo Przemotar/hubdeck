@@ -1,3 +1,25 @@
+## 1.1.0
+
+- **Więcej niż jeden hub** (prosiło o to kilka osób). Do ośmiu, każdy z własną nazwą, światłami, profilami, stronami, tłem i wygaszaczem, obrócony tak, jak stoi. W oknie są nad deckiem: kliknij jeden albo naciśnij na nim klawisz. Gdy program ma profil na dwóch hubach, zmieniają się oba. Przy jednym hubie nic nie wygląda ani nie działa inaczej. Mamy tu tylko jeden, więc napisz, jak działają dwa albo trzy.
+- **Lampy na gałce, bez Home Assistant**: Elgato Key Light, Philips Hue i Govee. Obrót to jasność, wciśnięty obrót to ciepło albo kolor. Wszystko zostaje w Twojej sieci.
+- **Twitch**: czat, klipy, reklamy, tytuł, znaczniki i więcej. Raz robisz na Twitchu własną, darmową aplikację; okno prowadzi przez to w około trzy minuty. Lampy, Twitcha i programy do klipów poniżej sprawdziłem tylko na udawanych, poza OBS: napisz, jeśli u Ciebie coś nie działa.
+- **Klip z potwierdzeniem.** Klawisz uruchamia zapis w NVIDIA, Medal, Game Bar albo OBS i mówi „zapisany” dopiero, gdy plik naprawdę jest.
+- **Kamera na gałkach** (Windows): zoom, jasność, ostrość i ciepło, także gdy używa jej rozmowa albo OBS.
+- **Przytrzymaj pusty klawisz, a zapamięta miejsce, w którym jesteś**: stronę w przeglądarce, folder albo program. Klawisz dostaje ikonę i nazwę. Wciśnij go później i wracasz: otwarta karta wychodzi na wierzch, zamknięta otwiera się od nowa. Strony działają w Firefoxie, Chrome, Edge i ich krewnych w Windows; na Macu i Linuksie zapamiętuje program.
+- **Klawisz mówi, co się dzieje.** Gdy program długo się otwiera, po klawiszu biegnie światło, a drugie wciśnięcie nie otwiera go drugi raz. Gdy coś się nie uda, dial mówi dlaczego.
+- **Jeden klawisz może pokazać dwie rzeczy** (na prośbę heakasr, #46). Daj zegar, czujnik, pogodę albo inną wartość na żywo na przytrzymanie: jest na klawiszu, gdy go trzymasz, a po puszczeniu wraca Twój obraz. Może też zostać, aż przytrzymasz klawisz jeszcze raz. Podwójne naciśnięcie przełącza obraz. Przytrzymanie ustawione wcześniej robi to, co dotąd; zmienisz to w jego ustawieniach, w „Obraz na klawiszu”.
+- **Nowe tło: Teardown.** Deck bez obudowy: miedziana cewka, przekaźnik, żarząca się lampa, otwarty układ ze złotymi drucikami i ćma. Naciśnij klawisz, a jego część odpowie. Na dialu ma własny obraz.
+- **Przewijaj strony gałką i układaj je po swojemu** (kod: redaws00, #44). Daj *Następna strona* gałce, rolce albo dialowi: w jedną stronę idzie do przodu, w drugą do tyłu, a dial mówi, na której stronie jesteś. W oknie przeciągnij kartę strony, żeby ją przestawić.
+- **Prosty dial jest teraz na start dla nowych decków** (tak głosowaliście na Discordzie). Gdy wybierasz głośniki, tryb, profil albo stronę, pokazuje na gładkim talerzu, co jest obok, zamiast samego słowa. Twój deck zostaje przy swoim wyglądzie; stal albo prosty wybierzesz w Wygląd > Ikony i podpisy.
+- **Powiadomienia na dialu wyglądają jak reszta**: rozmowa, pobrany plik, minutnik, pytanie i błąd mają ikonę z bryłą i świecącą obwódkę.
+- **Okładka i kolory nowej piosenki tylko z programów z muzyką** (na prośbę Wesleya z Discorda). Film z YouTube albo transmisja z Twitcha nie zmienia już decku. Chcesz to z powrotem? Wygląd > Ruch > „Nowa piosenka pokazuje okładkę”. Gałka z własnym kolorem zostaje teraz przy swoim.
+- **Wtyczka Voicemod ze Stream Decka pokazuje swoje głosy i dźwięki** w ustawieniach klawisza (zauważył Helium.exe na Discordzie). Listy były puste; inne wtyczki zrobione tak samo też dostają swoje.
+- **Drobne rzeczy na klawisze**: licznik, którego liczbę pokaże OBS, ruch w sieci i na dysku, okno stawiane w swoje miejsce, głośność o krok na zwykłym klawiszu, gotowy deck do PowerPointa, bateria myszy albo bezprzewodowego pada i klatki, które gubi transmisja z OBS.
+- **Szukanie zna więcej słów**: „volume mixer”, „temperatura cpu” albo „zegar światowy” znajdują teraz to, co HubDeck ma.
+- **Klawisze OBS od początku mówią prawdę.** Klawisz źródła albo filtra wie, czy jest włączony, zanim go naciśniesz, i nadąża, gdy zmienisz kolekcję scen. Gdy OBS zamknie się w trakcie nagrywania, klawisz przestaje mówić, że nagrywa. Nie ma też już błędu o źródle bez dźwięku.
+- **Linux: paczki .deb i .rpm** (na prośbę Kengetsu z Discorda). Koniec z budowaniem ze źródeł: paczka sama ustawia dostęp do decka, a aktualizacje instalują się z okna. Dla Ubuntu 22.04, Debiana 12, Fedory 43 i nowszych. Nadal eksperymentalnie.
+- **Prywatność**: przycisk kawy na karcie ode mnie liczy teraz, ile razy dziennie ktoś go nacisnął, i nic o tym, kto. Jeśli wysyłasz raporty użycia, HubDeck raz zapyta, czy mogą też mówić, które okna i karty wyskakują i co w nich naciskasz. Raporty mówią też teraz, co zawiodło i jak (rodzaj modułu, numer błędu z systemu), żeby usterki dało się znaleźć bez wypytywania Ciebie. Wszystko jest w PRIVACY.md.
+
 ## 1.0.1
 
 - **Twój obrazek albo GIF na dialu zostaje tam w czasie rozmowy.** Napis „Mówisz” zasłania go teraz na 8 sekund, żeby dało się wyciszyć mikrofon, a potem obrazek wraca (Pixie, Theros i CaptainBrazuca z Discorda). Dial bez obrazka jest wyciszeniem przez całą rozmowę, jak dotąd.

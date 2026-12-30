@@ -52,13 +52,28 @@ async function allowed(request, env) {
   return a.reduce((d, x, i) => d | (x ^ b[i]), 0) === 0;
 }
 
+const COFFEE = "https://ko-fi.com/przemotar";
+const CLICKS_A_DAY = 5000;
+
+/** The coffee button of HubDeck's card: on to Ko-fi, whatever happens here, and one more for the day. Nothing of the
+ *  request is kept: no address, no browser, no time. A program that calls itself a robot is not counted. */
+async function coffee(request, env, counted) {
+  if (counted && !/bot|crawl|spider|preview|curl|wget|python/i.test(request.headers.get("user-agent") ?? "bot")) {
+    try {
+      await env.INSIGHTS.prepare("INSERT INTO clicks (day, what, n) VALUES (?1, 'coffee', 1) ON CONFLICT (day, what) DO UPDATE SET n = n + 1 WHERE n < ?2").bind(day(), CLICKS_A_DAY).run();
+    } catch (e) {
+      console.error(e?.message);
+    }
+  }
+  return new Response(null, { status: 302, headers: { location: COFFEE, "cache-control": "no-store", "referrer-policy": "no-referrer", "x-robots-tag": "noindex" } });
+}
+
 async function handle(request, env) {
   const { pathname } = new URL(request.url);
   const route = `${request.method} ${pathname}`;
-  if (env.LIMIT) {
-    const { success } = await env.LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "local" });
-    if (!success) return json(429, { error: "too many requests" });
-  }
+  const within = !env.LIMIT || (await env.LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "local" })).success;
+  if (route === "GET /coffee") return coffee(request, env, within);
+  if (!within) return json(429, { error: "too many requests" });
   if (route === "GET /") {
     return new Response(page, {
       headers: {
@@ -124,6 +139,6 @@ export default {
     }
   },
   async scheduled(_event, env) {
-    await env.INSIGHTS.batch([env.INSIGHTS.prepare("DELETE FROM reports WHERE week < ?").bind(day(REPORT_DAYS)), env.INSIGHTS.prepare("DELETE FROM crashes WHERE day < ?").bind(day(CRASH_DAYS)), env.INSIGHTS.prepare("DELETE FROM feedback WHERE day < ?").bind(day(MESSAGE_DAYS))]);
+    await env.INSIGHTS.batch([env.INSIGHTS.prepare("DELETE FROM reports WHERE week < ?").bind(day(REPORT_DAYS)), env.INSIGHTS.prepare("DELETE FROM crashes WHERE day < ?").bind(day(CRASH_DAYS)), env.INSIGHTS.prepare("DELETE FROM clicks WHERE day < ?").bind(day(REPORT_DAYS)), env.INSIGHTS.prepare("DELETE FROM feedback WHERE day < ?").bind(day(MESSAGE_DAYS))]);
   },
 };

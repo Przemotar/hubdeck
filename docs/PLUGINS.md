@@ -113,6 +113,12 @@ An API client also hears every control of the deck, whatever it is bound to:
 `kind` is `down`, `up`, `turn` (value = detents) or `slide` (value 0..100). The control still does
 its own action too.
 
+With several hubs on one computer (since 1.1.0) every control keeps a number of its own among all of them: the
+keys of a second hub are `keys.15` on, in these events and as a plugin's `context`, and the event has the
+hub's id in `hub`. In a profile each hub counts its controls from `keys.0`; `GET /api/modules` has both
+numbers (`hubs[].modules[]`: `first` on the deck, `own` in the profile), and the state has what each hub shows
+in `hubs`.
+
 What the API sets stays until it is changed again or HubDeck restarts.
 
 ### Running an action
@@ -130,7 +136,7 @@ for example from another deck:
 
 `control` (not `context`, which a plugin sends for its own control) runs the binding stored under
 that id (with its page and gesture, as in the profile) in `profile` (id or name; without it, the
-active profile). `action` runs an action as `GET /api/catalog` lists it (`core.*` or
+active profile, with several hubs the first one's). `action` runs an action as `GET /api/catalog` lists it (`core.*` or
 `<plugin id>/<action id>`) with `params` as its settings. `kind` is `press` (the default: down,
 then up), `down`, `up`, `turn` (value = detents) or `slide` (value 0..100), as in the `input` event;
 for push to talk, send `down` and later `up`. A plugin action hears `keyDown`, `keyUp`,

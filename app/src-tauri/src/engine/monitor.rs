@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Sender;
 use serde::{Deserialize, Serialize};
 
-use super::Msg;
+use super::{Msg, traffic};
 
 const SAMPLE_EVERY: Duration = Duration::from_millis(1000);
 /// Samples kept for graphs: two minutes.
@@ -26,11 +26,15 @@ pub enum Metric {
     Gpu,
     GpuTemp,
     Vram,
+    /// Down and up together, megabits a second (`traffic.rs`).
+    Net,
+    /// Read and written together, megabytes a second.
+    Disk,
 }
 
 impl Metric {
     /// What turning a monitor flips through (VRAM only where a GPU tells it).
-    pub const CYCLE: [Metric; 5] = [Metric::Cpu, Metric::Ram, Metric::Gpu, Metric::CpuTemp, Metric::GpuTemp];
+    pub const CYCLE: [Metric; 7] = [Metric::Cpu, Metric::Ram, Metric::Gpu, Metric::CpuTemp, Metric::GpuTemp, Metric::Net, Metric::Disk];
 
     pub fn from_param(s: &str) -> Metric {
         match s {
@@ -39,6 +43,8 @@ impl Metric {
             "gpu" => Metric::Gpu,
             "gpuTemp" => Metric::GpuTemp,
             "vram" => Metric::Vram,
+            "net" => Metric::Net,
+            "disk" => Metric::Disk,
             _ => Metric::Cpu,
         }
     }
@@ -51,11 +57,25 @@ impl Metric {
             Metric::Gpu => "GPU",
             Metric::GpuTemp => "GPU temp",
             Metric::Vram => "VRAM",
+            Metric::Net => super::localize::say("Network"),
+            Metric::Disk => super::localize::say("Disk"),
         }
     }
 
-    /// `54%` or `61°C`.
+    /// The number of a rate and its unit; None for what has a scale of its own.
+    pub fn rate(self, v: f32) -> Option<(String, &'static str)> {
+        match self {
+            Metric::Net => Some(traffic::rate(v, traffic::NET_UNITS)),
+            Metric::Disk => Some(traffic::rate(v, traffic::DISK_UNITS)),
+            _ => None,
+        }
+    }
+
+    /// `54%`, `61°C` or `84 Mb/s`.
     pub fn format(self, v: f32) -> String {
+        if let Some((number, unit)) = self.rate(v) {
+            return format!("{number} {unit}");
+        }
         match self {
             Metric::GpuTemp | Metric::CpuTemp => format!("{}°C", v.round() as i32),
             _ => format!("{}%", v.round() as i32),
@@ -73,10 +93,13 @@ pub struct Sample {
     pub gpu: Option<f32>,
     pub gpu_temp: Option<f32>,
     pub vram: Option<f32>,
+    /// Down and up, read and written; None while no control shows them.
+    pub net: Option<traffic::Both>,
+    pub disk: Option<traffic::Both>,
 }
 
 impl Sample {
-    /// 0..=100 (temperature in °C).
+    /// 0..=100 (temperature in °C), a rate in its first unit.
     pub fn get(&self, m: Metric) -> Option<f32> {
         match m {
             Metric::Cpu => Some(self.cpu),
@@ -85,6 +108,19 @@ impl Sample {
             Metric::Gpu => self.gpu,
             Metric::GpuTemp => self.gpu_temp,
             Metric::Vram => self.vram,
+            Metric::Net => self.net.map(|(down, up)| down + up),
+            Metric::Disk => self.disk.map(|(read, written)| read + written),
+        }
+    }
+
+    /// The two ways of a rate, for the dial's small line.
+    pub fn ways(&self, m: Metric) -> Option<String> {
+        let one = |v: f32| m.rate(v).map(|(n, _)| n);
+        let both = |(a, b): traffic::Both| Some(format!("↓ {}  ↑ {}", one(a)?, one(b)?));
+        match m {
+            Metric::Net => self.net.and_then(both),
+            Metric::Disk => self.disk.and_then(both),
+            _ => None,
         }
     }
 }
@@ -175,6 +211,7 @@ pub fn watch(tx: Sender<Msg>) {
     use sysinfo::System;
     let mut sys = System::new();
     let mut cpu = CpuLoad::new();
+    let mut traffic = traffic::Traffic::default();
     // NVML runs in a process of its own: a fault in the driver after a wake ended HubDeck (#15)
     super::gpureader::start();
     let mut first = true;
@@ -192,7 +229,8 @@ pub fn watch(tx: Sender<Msg>) {
     loop {
         let cpu_load = cpu.sample(&mut sys);
         let ram = ram_used(&mut sys);
-        let mut sample = Sample { cpu: cpu_load, ram, ..Sample::default() };
+        let (net, disk) = traffic.read();
+        let mut sample = Sample { cpu: cpu_load, ram, net, disk, ..Sample::default() };
         if let Some(r) = super::gpureader::latest() {
             sample.gpu = r.load;
             sample.gpu_temp = r.temp;
@@ -330,7 +368,7 @@ mod tests {
 
     #[test]
     fn metrics_read_and_format() {
-        let s = Sample { cpu: 12.4, cpu_temp: None, ram: 50.0, gpu: None, gpu_temp: Some(61.2), vram: None };
+        let s = Sample { cpu: 12.4, cpu_temp: None, ram: 50.0, gpu: None, gpu_temp: Some(61.2), net: Some((80.0, 4.2)), ..Sample::default() };
         assert_eq!(s.get(Metric::CpuTemp), None);
         assert_eq!(Metric::CpuTemp.format(70.4), "70°C");
         assert_eq!(Metric::from_param("cpuTemp"), Metric::CpuTemp);
@@ -338,6 +376,8 @@ mod tests {
         assert_eq!(s.get(Metric::Gpu), None);
         assert_eq!(Metric::GpuTemp.format(61.2), "61°C");
         assert_eq!(Metric::from_param("vram"), Metric::Vram);
+        assert_eq!((s.get(Metric::Net), Metric::Net.format(84.2)), (Some(84.2), "84 Mb/s".into()));
+        assert_eq!((s.ways(Metric::Net).as_deref(), s.ways(Metric::Cpu), s.get(Metric::Disk)), (Some("↓ 80  ↑ 4.2"), None, None));
         assert_eq!(Metric::from_param("nonsense"), Metric::Cpu);
     }
 }

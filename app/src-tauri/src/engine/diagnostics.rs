@@ -121,14 +121,42 @@ fn input_line(heard: &[String], idle: Option<std::time::Duration>) -> String {
     format!("Input reports since attached: {}; computer idle: {idle}", if heard.is_empty() { "none".to_string() } else { heard.join(", ") })
 }
 
+/// Several hubs, one a line; the name is the user's and stays out.
+fn hub_lines(deck: &DeckSnapshot) -> String {
+    // each one's pictures a second in the last ten seconds, and the pace its scene is held to
+    let rates = super::scenes::rates();
+    let line = |(i, h): (usize, &crate::deck::HubInfo)| {
+        let state = if h.refused {
+            "not used"
+        } else if h.attached {
+            "attached"
+        } else {
+            "not attached"
+        };
+        format!(
+            "  hub {} {}: {state}, turn {}, sensor {:?}, {} modules left out{}{}\n",
+            i + 1,
+            h.id,
+            h.turn,
+            h.orientation,
+            h.left_out,
+            if h.same { ", the first hub's profile" } else { "" },
+            rates.get(i).map(|(keys, dial, pace)| format!(", keys {keys:.1}/s, dial {dial:.1}/s, held to {pace}")).unwrap_or_default()
+        )
+    };
+    deck.hubs.iter().enumerate().map(line).collect()
+}
+
 pub fn write(dir: &Path, log_file: &Path, version: &str, deck: &DeckSnapshot, heard: &[String], settings: &serde_json::Value, plugins: &[super::plugins::PluginInfo]) -> std::io::Result<PathBuf> {
     let mut out = String::new();
     let _ = writeln!(out, "HubDeck {version} diagnostics, {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
     let _ = writeln!(out, "System: {} ({}, {})", sysinfo::System::long_os_version().unwrap_or_default(), std::env::consts::OS, std::env::consts::ARCH);
     let _ = writeln!(out, "\nModules (base turn {}, sensor {:?}, paused {}):", deck.turn, deck.orientation, deck.paused);
     for m in &deck.modules {
-        let _ = writeln!(out, "  {:<8} serial {} firmware {} slot {}", m.kind, mask(&m.serial), m.firmware.as_deref().unwrap_or("?"), m.slot.as_deref().unwrap_or("?"));
+        let hub = m.hub.as_ref().map(|h| format!(" on {h}, controls from {}", m.first)).unwrap_or_default();
+        let _ = writeln!(out, "  {:<8} serial {} firmware {} slot {}{hub}", m.kind, mask(&m.serial), m.firmware.as_deref().unwrap_or("?"), m.slot.as_deref().unwrap_or("?"));
     }
+    out.push_str(&hub_lines(deck));
     if !deck.unresponsive.is_empty() {
         let _ = writeln!(out, "  not responding: {}", deck.unresponsive.join(", "));
     }
@@ -221,6 +249,25 @@ mod tests {
             "{b}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_hubs_are_told_without_their_names() {
+        let hub = |id: &str, attached| crate::deck::HubInfo {
+            id: id.into(),
+            name: Some("Anna's".into()),
+            attached,
+            refused: false,
+            left_out: 0,
+            same: false,
+            orientation: Some("vertical"),
+            turn: 180,
+            turn_override: None,
+        };
+        let deck = DeckSnapshot { hubs: vec![hub("h-00000001", true), hub("h-00000002", false)], ..DeckSnapshot::default() };
+        let text = hub_lines(&deck);
+        assert!(text.contains("hub 1 h-00000001: attached, turn 180") && text.contains("hub 2 h-00000002: not attached") && !text.contains("Anna"), "{text}");
+        assert!(hub_lines(&DeckSnapshot::default()).is_empty());
     }
 
     #[test]

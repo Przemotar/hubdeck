@@ -13,7 +13,8 @@ import { LETTER_SCENE, SIGNATURE } from "./letterScene";
 const OPEN = "hubdeck:letter";
 export const openLetter = () => window.dispatchEvent(new Event(OPEN));
 
-const COFFEE = "https://ko-fi.com/przemotar";
+/** Our own address, which leads on to Ko-fi: the server counts how often it is opened a day, nothing about who (`server/insights`). */
+const COFFEE = "https://hubdeck-insights.przemotar.workers.dev/coffee";
 const KINDS = ["missing", "trouble", "like"] as const;
 /** The window is left alone this long before the card may come. */
 const QUIET_MS = 20_000;
@@ -65,6 +66,13 @@ function LetterCard({ form, onClose }: { form: boolean; onClose: () => void }) {
   const [sending, setSending] = useState<"" | "now" | "failed">("");
   const box = useRef<HTMLDivElement>(null);
   const art = useRef<HTMLDivElement>(null);
+  // each page once an opening: Back shows the letter again, and the form opened from Settings is not a step from the card
+  const seen = useRef(new Set<string>(form ? ["form"] : []));
+  useEffect(() => {
+    if (seen.current.has(step)) return;
+    seen.current.add(step);
+    api.insightsStep(step === "letter" ? "card.seen" : step === "form" ? "card.form" : "card.sent");
+  }, [step]);
   const calm = useRef(0);
 
   useEffect(() => {
@@ -114,7 +122,7 @@ function LetterCard({ form, onClose }: { form: boolean; onClose: () => void }) {
     </svg>
   );
   const coffee = (
-    <button className="letter-coffee" onPointerEnter={joy} onFocus={joy} onClick={() => api.openLink(COFFEE).catch(() => {})}>
+    <button className="letter-coffee" onPointerEnter={joy} onFocus={joy} onClick={() => (api.insightsStep("card.coffee"), api.openLink(COFFEE).catch(() => {}))}>
       <Icon name="coffee" />
       {t("letter.coffee")}
     </button>
@@ -137,7 +145,7 @@ function LetterCard({ form, onClose }: { form: boolean; onClose: () => void }) {
             </button>
             {coffee}
             <p className="letter-free">{t("letter.free")}</p>
-            <button className="tool ghost small letter-never" onClick={() => (void api.letterNever().catch(() => {}), onClose())}>
+            <button className="tool ghost small letter-never" onClick={() => (api.insightsStep("card.never"), void api.letterNever().catch(() => {}), onClose())}>
               {t("letter.never")}
             </button>
           </div>

@@ -16,6 +16,29 @@ export interface ModuleInfo {
   /** The number of its first control: a second knobs, faders or rollers module goes on from the
    * first's (`knobs.3`); keys, the dial and the base 0. Missing in old snapshots = 0. */
   first?: number;
+  /** The hub it sits on (`HubInfo.id`), with several. */
+  hub?: string;
+  /** With several hubs, the number of its first control in its own hub's profile: `first` in the window (`ownNumbers`), and `onDeck`
+   * is the engine's, over all hubs. */
+  own?: number;
+  onDeck?: number;
+}
+
+/** One of several hubs: a base with its modules. */
+export interface HubInfo {
+  id: string;
+  /** The user's name for it; null = "Hub 2", by its place in the list. */
+  name: string | null;
+  attached: boolean;
+  /** One more than HubDeck runs: it stays with its own firmware. */
+  refused: boolean;
+  /** Modules on it that stay with theirs, as HubDeck runs 16 of a kind. */
+  leftOut: number;
+  /** It shows the first hub's profile, its controls counted on from the first hub's. */
+  same: boolean;
+  orientation: Orientation | null;
+  turn: number;
+  turnOverride: number | null;
 }
 
 export interface DeckSnapshot {
@@ -32,7 +55,31 @@ export interface DeckSnapshot {
   faders?: Record<string, number>;
   /** While no module is attached yet: ms since the hub began looking (start, resume). */
   lookingMs?: number | null;
+  /** Every hub, the first one first; missing while there is one. */
+  hubs?: HubInfo[];
+  /** Set by `ofHub`: the hub these modules are on, and the kinds of module on the others. */
+  shown?: string;
+  elsewhere?: ModuleKind[];
 }
+
+/** The hubs a person can look at: in use, and there (a hub's modules may be there before its base answers). */
+export const hubsThere = (deck: DeckSnapshot): HubInfo[] => (deck.hubs ?? []).filter((h) => !h.refused && (h.attached || deck.modules.some((m) => m.hub === h.id)));
+
+/** The deck as the window shows one hub (`id`; else the first that is there): its modules, its turn. With one hub the very same
+ * object. */
+export function ofHub(live: LiveState, id: string | null): LiveState {
+  const there = hubsThere(live.deck);
+  const hub = there.find((h) => h.id === id) ?? there[0];
+  if (!hub) return live;
+  if (part?.of !== live.deck || part.deck.shown !== hub.id) {
+    const { orientation, turn, turnOverride } = hub;
+    const elsewhere = live.deck.modules.filter((m) => m.hub !== hub.id).map((m) => m.kind);
+    part = { of: live.deck, deck: { ...live.deck, modules: live.deck.modules.filter((m) => m.hub === hub.id), orientation, turn, turnOverride, shown: hub.id, elsewhere } };
+  }
+  return { ...live, deck: part.deck };
+}
+/** The part `ofHub` cut out last: the same one while a fader moves, so what is worked out from it is not worked out again. */
+let part: { of: DeckSnapshot; deck: DeckSnapshot } | null = null;
 
 /** Mirrors `UiEvent` in src-tauri/src/deck.rs. */
 export type DeckEvent =
@@ -84,11 +131,32 @@ function touched(state: LiveState, module: string, kind: ControlRef["kind"], ind
   return t && t.module === module && t.kind === kind && t.index === index ? t : { module, kind, index };
 }
 
-function reduce(state: LiveState, ev: DeckEvent): LiveState {
+/** A control's number as its hub's profile has it; the engine speaks of the deck's. */
+function ownIndex(deck: DeckSnapshot, module: string, index: number): number {
+  const m = deck.modules.find((x) => x.id === module);
+  return m?.onDeck === undefined ? index : index - m.onDeck + (m.first ?? 0);
+}
+
+/** The deck with every control numbered as its hub's profile has it: what the window draws, edits and names. With one hub the very
+ * same object. */
+function ownNumbers(told: DeckSnapshot): DeckSnapshot {
+  if (!told.hubs) return told;
+  const deck = { ...told, modules: told.modules.map((m) => ({ ...m, first: m.own ?? m.first, onDeck: m.first })) };
+  const own = (key: string) => {
+    const at = key.lastIndexOf("#");
+    return controlKey(key.slice(0, at), ownIndex(deck, key.slice(0, at), Number(key.slice(at + 1))));
+  };
+  return { ...deck, faders: Object.fromEntries(Object.entries(told.faders ?? {}).map(([key, v]) => [own(key), v])) };
+}
+
+function reduce(state: LiveState, told: DeckEvent): LiveState {
+  const ev = told.type !== "snapshot" && state.deck.hubs ? { ...told, index: ownIndex(state.deck, told.module, told.index ?? 0) } : told;
   switch (ev.type) {
-    case "snapshot":
+    case "snapshot": {
+      const deck = ownNumbers(ev.deck);
       // the faders' places as the engine knows them; a newer move wins
-      return { ...state, deck: ev.deck, faders: { ...(ev.deck.faders ?? {}), ...state.faders } };
+      return { ...state, deck, faders: { ...(deck.faders ?? {}), ...state.faders } };
+    }
     case "keyDown":
     case "keyUp": {
       const pressedKeys = { ...state.pressedKeys, [controlKey(ev.module, ev.index)]: ev.type === "keyDown" };
@@ -138,7 +206,7 @@ function reduce(state: LiveState, ev: DeckEvent): LiveState {
 
 /** Snapshot once, then follow `deck://event`. Works in a plain browser too (empty deck). */
 /** Several deck events at once: applied in one go, so the window draws once per screen frame. */
-function reduceAll(state: LiveState, events: DeckEvent[]): LiveState {
+export function reduceAll(state: LiveState, events: DeckEvent[]): LiveState {
   return events.reduce(reduce, state);
 }
 

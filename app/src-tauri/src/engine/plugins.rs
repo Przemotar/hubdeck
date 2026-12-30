@@ -477,8 +477,22 @@ fn launch(p: &Plugin, port: u16) {
         }
         Err(e) => {
             log::warn!("plugin {}: cannot start {:?}: {e}", p.manifest.id, p.manifest.command);
+            super::insights::note_fault("plugin.start");
             entry.1 = format!("cannot start {:?}: {e}", p.manifest.command);
         }
+    }
+}
+
+/// Why a Stream Deck plugin did not start, as the usage report names it (never which plugin).
+fn why_not_started(error: &str) -> &'static str {
+    if error.starts_with("needs Node.js") {
+        "plugin.node"
+    } else if error.starts_with("made for ") {
+        "plugin.system"
+    } else if error.starts_with("cannot start ") {
+        "plugin.start"
+    } else {
+        "plugin.other"
     }
 }
 
@@ -508,6 +522,7 @@ fn launch_sd(p: &Plugin, sd: &super::sdplugins::SdManifest, port: u16) {
         }
         Err(e) => {
             log::warn!("Stream Deck plugin {}: {e}", p.manifest.id);
+            super::insights::note_fault(why_not_started(&e));
             entry.1 = e;
         }
     }

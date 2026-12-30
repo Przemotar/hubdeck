@@ -66,6 +66,8 @@ pub struct Outcome {
     pub timer: Option<super::timer::TimerCmd>,
     /// The control's clock: its stopwatch, view or hours.
     pub clock: Option<super::timer::ClockCmd>,
+    /// What the control itself shows changed (a counter): drawn again now, not at the next look.
+    pub face: bool,
     /// A system monitor shows the next (+) or previous (-) metric.
     pub monitor_step: Option<i32>,
     /// The control's pomodoro.
@@ -128,8 +130,20 @@ pub fn step_profile(ordered: &[String], current: Option<&str>, step: i32) -> Opt
 pub const NEXT_PAGE: &str = ":next";
 pub const PREVIOUS_PAGE: &str = ":previous";
 
-const TEST_COPY_RUNS: [&str; 11] =
-    ["core.page", "core.nextPage", "core.previousPage", "core.profile", "core.clock", "core.timer", "core.lighting", "core.deckBrightness", "core.dialGallery", "core.saver", "core.pet"];
+const TEST_COPY_RUNS: [&str; 12] = [
+    super::counter::ACTION,
+    "core.page",
+    "core.nextPage",
+    "core.previousPage",
+    "core.profile",
+    "core.clock",
+    "core.timer",
+    "core.lighting",
+    "core.deckBrightness",
+    "core.dialGallery",
+    "core.saver",
+    "core.pet",
+];
 
 impl Executor {
     /// What a test copy says of a sound it must not touch, for the dial's pictures: a volume of its own and devices that are not
@@ -141,7 +155,7 @@ impl Executor {
         let p = &binding.params;
         let now = std::time::Instant::now();
         match (binding.action.as_str(), input) {
-            ("core.volume", InputEvent::Turn(_) | InputEvent::Slide(_) | InputEvent::Press(true)) => {
+            ("core.volume" | super::camera::ACTION, InputEvent::Turn(_) | InputEvent::Slide(_) | InputEvent::Press(true)) => {
                 let caption = binding.look.label.as_deref().map(|l| l.replace('\n', " ")).unwrap_or_else(|| "Volume".into());
                 let (level, muted) = (self.volumes.get("made up").map_or(start, |(v, _)| *v), self.volumes.contains_key("made up mute"));
                 let (value, muted) = match input {
@@ -173,9 +187,21 @@ impl Executor {
 
 /// Whether this is a test copy that must not run `action`. Asked by every way an action can run: calls to
 /// the user's own apps went round [`Executor::run`], and a walk's press could have taken a song off his
-/// list (2026-12-17; his app was off).
+/// list (2026-12-17; his app was off). The OBS actions run when the walk says that the OBS it talks to is its own
+/// (`HUBDECK_OWN_OBS`, `scripts/ui/obs-real.mjs`).
 pub fn test_copy_holds(action: &str) -> bool {
-    crate::automation::get().is_some() && !crate::automation::real_deck() && !TEST_COPY_RUNS.contains(&action)
+    let own_obs = action.starts_with("obs.") && std::env::var_os("HUBDECK_OWN_OBS").is_some();
+    crate::automation::get().is_some() && !crate::automation::real_deck() && !TEST_COPY_RUNS.contains(&action) && !own_obs
+}
+
+/// A press that takes its time (a window that moves): what does it, run beside the deck on a thread of its own.
+pub type Slow = fn(&serde_json::Value) -> Result<Option<String>, String>;
+pub fn slow(action: &str) -> Option<Slow> {
+    match action {
+        super::fixed::ACTION => Some(super::fixed::run),
+        super::savedclip::ACTION => Some(super::savedclip::run),
+        _ => None,
+    }
 }
 
 /// The app, to send keys, clicks and text from its main thread: on macOS 26 enigo's keyboard
@@ -222,10 +248,23 @@ fn keyboard<T: Send + 'static>(f: impl FnOnce(&mut Enigo) -> Result<T, String> +
 pub struct Executor {
     /// Executable in front, set by the engine before each run (volume of "the app in front").
     pub foreground: String,
+    /// The control that is run, `<profile>|<control>` (a counter without a name counts for its own).
+    pub place: String,
     /// Apps whose volume other controls of the active profile set (volume of "everything else").
     pub mapped: Vec<String>,
     /// Last volume we set per target; fast turns build on it instead of reading the system back.
     volumes: std::collections::HashMap<String, (f32, std::time::Instant)>,
+}
+
+/// The same for one control: its own are a lamp that stands in on this computer, a clip in its folder, and its windows.
+pub fn held_back(b: &Binding) -> bool {
+    let own = match b.action.as_str() {
+        super::lamps::ACTION => super::lamps::stand_ins(&b.params),
+        super::savedclip::ACTION => super::savedclip::rehearsed(&b.params),
+        super::fixed::ACTION => true,
+        _ => false,
+    };
+    test_copy_holds(&b.action) && !own
 }
 
 /// Within this time after our own change, our remembered value is the truth.
@@ -237,7 +276,7 @@ impl Executor {
         // HubDeck (no media keys, volume, shortcuts, programs, smart home...)
         // The film copy (`automation::real_deck`) drives the real deck for the owner's hands, so its
         // actions run (2026-10-15: his dial turn on the film changed nothing)
-        if test_copy_holds(&binding.action) {
+        if held_back(binding) {
             log::info!("test copy: {} not run (it would act on this computer)", binding.action);
             return Ok(self.made_up(binding, input).unwrap_or_default());
         }
@@ -264,6 +303,8 @@ impl Executor {
             ("obs.mute", InputEvent::Press(down)) if super::actions::push_mute(p, down).is_some() => {
                 obs::request(obs::Request::SetMute { input: param_str(p, "input").trim().to_string(), muted: super::actions::push_mute(p, down).unwrap_or(false) })
             }
+            // held for "press and turn": the release is what switches it
+            (super::lamps::ACTION, input) => super::lamps::run(binding, self.place.split(':').next().unwrap_or(""), input)?,
             // joystick buttons and hats are held with the key, axes take every input
             (a, input) if a.starts_with("vjoy.") => out.feedback = super::vjoy::run(a, p, input)?,
             (_, InputEvent::Press(false)) => {}
@@ -766,6 +807,13 @@ impl Executor {
                 out.feedback = Some(Feedback { value: None, caption: mic_says(muted) });
             }
 
+            (super::counter::ACTION, input) => {
+                out.feedback = super::counter::run(binding, &self.place, input)?;
+                out.face = true;
+            }
+
+            (super::camera::ACTION, input) => super::camera::run(binding, self.place.split(':').next().unwrap_or(""), input),
+
             ("core.page", InputEvent::Press(true)) => out.page = Some(param_str(p, "page").to_string()),
             ("core.nextPage", InputEvent::Press(true)) => out.page = Some(NEXT_PAGE.to_string()),
             ("core.previousPage", InputEvent::Press(true)) => out.page = Some(PREVIOUS_PAGE.to_string()),
@@ -843,25 +891,37 @@ pub fn opens(action: &str) -> bool {
 /// Opens what the key names, on a thread of its own: the system takes 30-160 ms to start a program and 2.5 s
 /// to give up on a network folder that is not there (measured 2026-12-17), and the deck's pictures stood
 /// still that long.
-pub fn open(action: &str, p: &serde_json::Value) -> Result<(), String> {
+///
+/// True: what a key keeps (`place.rs`) was open and came to the front, so there is no new window to wait for.
+pub fn open(action: &str, p: &serde_json::Value) -> Result<bool, String> {
     use crate::system::shell_open_beside;
     if action == "core.game" {
         let target = param_str(p, "game").trim();
-        return if target.is_empty() { Err("pick a game first".into()) } else { shell_open_beside(target) };
+        return if target.is_empty() { Err("pick a game first".into()) } else { shell_open_beside(target).map(|()| false) };
     }
     let target = param_str(p, "target").trim();
     if target.is_empty() {
         return Err("nothing to open: set a target".into());
+    }
+    if param_str(p, "back") == super::place::GO {
+        if super::place::back(p) {
+            return Ok(true);
+        }
+        if super::place::open_in(p) {
+            return Ok(false);
+        }
     }
     // a program that updated itself into a folder of its new version
     let moved = super::apps::moved(target);
     let target = moved.as_deref().unwrap_or(target);
     // a key may name an installed app instead of its program ("Visual Studio Code",
     // as the assistant wrote them, session 6): open that app
-    shell_open_beside(target).or_else(|e| match super::installed::target_named(target).or_else(|| super::apps::seen_named(target)) {
-        Some(t) if t != target => shell_open_beside(&t),
-        _ => Err(e),
-    })
+    shell_open_beside(target)
+        .or_else(|e| match super::installed::target_named(target).or_else(|| super::apps::seen_named(target)) {
+            Some(t) if t != target => shell_open_beside(&t),
+            _ => Err(e),
+        })
+        .map(|()| false)
 }
 
 /// A started program goes its own way. Elsewhere than on Windows one that has ended stays in the system's
@@ -959,6 +1019,18 @@ pub fn http_request(method: &str, url: &str, body: &str, headers: &str) -> Resul
         return Err(format!("{url} answered {code} {}", text.trim().chars().take(80).collect::<String>()));
     }
     Ok((code, text))
+}
+
+/// A shortcut as games and overlays hear it: held for a moment (`hotkey::send_game`).
+pub fn press_held(keys: &str) -> Result<(), String> {
+    let hold = std::time::Duration::from_millis(40);
+    #[cfg(target_os = "linux")]
+    return uinput::press_hold(keys, hold);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let keys = keys.to_string();
+        keyboard(move |e| hotkey::send_game(e, &keys, hold))
+    }
 }
 
 fn send_if_set(enigo: &mut Enigo, combo: &str) -> Result<(), String> {

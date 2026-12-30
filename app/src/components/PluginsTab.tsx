@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, markPluginNew, type CatalogPlugin } from "../engine";
 import { localizeError, t, useLanguage, type Key } from "../i18n";
+import { askedFor, onAsked } from "../words";
 import { Icon } from "./Icon";
 import { askUninstall, PluginLetter } from "./Panels";
 
@@ -29,7 +30,8 @@ export function PluginsTab({ onInstalled, onUse }: { onInstalled: () => void; on
   const [list, setList] = useState<CatalogPlugin[] | "loading" | "offline">("loading");
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [state, setState] = useState<Record<string, "installing" | string>>({});
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => askedFor("plugins"));
+  useEffect(() => onAsked("plugins", setQuery), []);
   const [sources, setSources] = useState<Set<string>>(new Set(SOURCES));
   const [hereOnly, setHereOnly] = useState(true);
   const [dialOnly, setDialOnly] = useState(false);

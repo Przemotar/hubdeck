@@ -28,9 +28,14 @@ export async function stats(db, recent, since, test) {
         coalesce(sum(json_extract(j.value, '$.minutes')), 0) minutes, coalesce(sum(json_extract(j.value, '$.dialMinutes')), 0) dialMinutes
       FROM last, json_each(last.body, '$.actions') j GROUP BY name ORDER BY usedBy DESC, installs DESC`).bind(recent, t),
     places: db.prepare(`${LAST} SELECT j.key name, count(*) installs, sum(j.value) times FROM last, json_each(last.body, '$.places') j GROUP BY name ORDER BY times DESC`).bind(recent, t),
+    steps: db.prepare(`${LAST} SELECT j.key name, count(*) installs, sum(j.value) times FROM last, json_each(last.body, '$.steps') j WHERE j.value > 0 GROUP BY name ORDER BY name`).bind(recent, t),
+    firstStarts: db.prepare(`${LAST} SELECT json_extract(body, '$.firstStart') name, count(*) installs FROM last WHERE json_extract(body, '$.firstStart') IS NOT NULL GROUP BY name ORDER BY name`).bind(recent, t),
     programs: db.prepare(`${LAST} SELECT j.key name, count(*) installs FROM last, json_each(last.body, '$.programs') j GROUP BY name ORDER BY installs DESC`).bind(recent, t),
     starts: db.prepare(`${LAST} SELECT json_extract(body, '$.start') name, count(*) installs FROM last WHERE json_extract(body, '$.start') IS NOT NULL GROUP BY name ORDER BY installs DESC`).bind(recent, t),
     errors: db.prepare(`${LAST} SELECT j.key name, json_extract(last.body, '$.version') version, count(*) installs, sum(j.value) times FROM last, json_each(last.body, '$.errors') j GROUP BY name, version ORDER BY installs DESC, times DESC LIMIT 60`).bind(recent, t),
+    faults: db.prepare(`${LAST} SELECT j.key name, json_extract(last.body, '$.version') version, count(*) installs, sum(j.value) times, max(j.value) most FROM last, json_each(last.body, '$.faults') j WHERE j.value > 0 GROUP BY name, version ORDER BY installs DESC, times DESC LIMIT 80`).bind(recent, t),
+    clicks: db.prepare("SELECT day, what, n FROM clicks ORDER BY day DESC LIMIT 60"),
+    messages: db.prepare("SELECT day, count(*) n FROM feedback GROUP BY day ORDER BY day DESC LIMIT 60"),
     crashes: db.prepare("SELECT place name, version, count(*) times, max(day) last, body sample FROM crashes GROUP BY place, version ORDER BY last DESC, times DESC LIMIT 40"),
   };
   const names = Object.keys(queries);

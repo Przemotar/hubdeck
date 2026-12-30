@@ -252,6 +252,44 @@ pub fn illustrator() -> Profile {
     p
 }
 
+/// "PowerPoint": running the show on the keys, the time left on the dial (press starts it, turning sets it; it rings only
+/// in red, not aloud: people are listening), slides on a knob and a roller. Microsoft's own shortcuts, as in
+/// `shortcuts.json`; Page Down and Page Up go through slides in the editor too, where N and P would be typed.
+pub fn powerpoint() -> Profile {
+    let mac = cfg!(target_os = "macos");
+    let on = |win: &'static str, on_mac: &'static str| if mac { on_mac } else { win };
+    let mut p = Profile::new("PowerPoint");
+    p.apps = vec!["POWERPNT.EXE".into(), "Microsoft PowerPoint.app".into()];
+    put_keys(
+        &mut p,
+        vec![
+            hotkey(on("F5", "Cmd+Shift+Enter"), "From the start", "play", MARK),
+            hotkey(on("Shift+F5", "Cmd+Enter"), "From this slide", "play-circle", MARK),
+            hotkey(on("Alt+F5", "Alt+Enter"), "Presenter view", "monitor", MARK),
+            hotkey("B", "Black screen", "moon", TOOL),
+            hotkey("Escape", "End show", "x", DANGER),
+            hotkey("PageUp", "Previous slide", "arrow-left", MEDIA),
+            hotkey("PageDown", "Next slide", "arrow-right", MEDIA),
+            hotkey(on("Ctrl+L", "Cmd+L"), "Laser pointer", "target", TOOL),
+            hotkey(on("Ctrl+P", "Cmd+P"), "Pen", "pen-line", TOOL),
+            hotkey("E", "Erase ink", "eraser", TOOL),
+            hotkey(on("Ctrl+M", "Cmd+Shift+N"), "New slide", "plus", EDIT),
+            hotkey(on("Ctrl+Shift+D", "Cmd+Shift+D"), "Duplicate slide", "copy", EDIT),
+            hotkey(on("Ctrl+Z", "Cmd+Z"), "Undo", "undo-2", EDIT),
+            hotkey(on("Ctrl+S", "Cmd+S"), "Save", "save", EDIT),
+            bind("core.mic", json!({}), "Mic", "mic", MEET),
+        ],
+    );
+    volume_faders(&mut p, [("system", "", "System"), ("app", "POWERPNT.EXE", "PowerPoint"), ("app", "ms-teams.exe", "Teams"), ("app", "Zoom.exe", "Zoom"), ("app", "chrome.exe", "Chrome")]);
+    p.controls.insert("dial".into(), bind(super::actions::TIMER, json!({"minutes": 20, "seconds": 0, "press": "startPause", "sound": "off"}), "Time left", "timer", "#1f1d26"));
+    p.controls.insert("knobs.0".into(), turn("PageDown", "PageUp", "Slides", "arrow-right"));
+    p.controls.insert("knobs.1".into(), bind("core.volume", json!({"target": "system", "step": 2}), "Volume", "volume-2", "#1f1d26"));
+    p.controls.insert("knobs.2".into(), turn(on("Ctrl+Y", "Cmd+Y"), on("Ctrl+Z", "Cmd+Z"), "History", "refresh-cw"));
+    p.controls.insert("rollers.0".into(), turn("PageDown", "PageUp", "Slides", "arrow-right"));
+    p.controls.insert("rollers.1".into(), bind("core.scroll", json!({"axis": "vertical", "amount": 3}), "Scroll", "arrow-up-down", "#1f1d26"));
+    p
+}
+
 /// "My games": the games installed on this PC (Steam, Epic, GOG), a key each with its cover from
 /// the launcher's cache (stays on this PC), built when the preset is added.
 pub fn my_games() -> Profile {
@@ -1064,6 +1102,13 @@ pub fn catalog() -> Vec<PresetInfo> {
             test: false,
         },
         PresetInfo { id: "meetings", name: "Discord & meetings", description: "Mute, camera, leave and raise hand for Discord, Teams, Zoom and Google Meet.", build: meetings, test: false },
+        PresetInfo {
+            id: "powerpoint",
+            name: "PowerPoint",
+            description: "The show on the keys: start, next and previous slide, black screen, laser and pen; the time left on the dial, slides on a knob.",
+            build: powerpoint,
+            test: false,
+        },
         PresetInfo { id: "photoshop", name: "Photoshop", description: "Tools on the keys, brush size on the dial, zoom and history on the knobs.", build: photoshop, test: false },
         PresetInfo {
             id: "illustrator",
@@ -1223,7 +1268,7 @@ mod tests {
     /// A program in the user's own folders, not one that an installer put there.
     fn own_program(command: &str) -> bool {
         let command = command.to_lowercase().replace('/', "\\");
-        command.contains(r"\users\") && !command.contains(r"\appdata\")
+        command.contains(r"\users\")
     }
 
     /// Writes `app/src/demo/fixture.json`: the real action catalog, icons, presets as profiles and
@@ -1420,6 +1465,20 @@ mod tests {
             }
         }
         assert_eq!(catalog().iter().filter(|p| EDITORS.iter().any(|e| e.id == p.id)).count(), EDITORS.len());
+    }
+
+    #[test]
+    fn powerpoint_has_only_checked_shortcuts_and_the_time_on_the_dial() {
+        let p = powerpoint();
+        if cfg!(windows) {
+            for (id, b) in p.controls.iter().filter(|(_, b)| b.action == "core.hotkey") {
+                for keys in ["keys", "clockwise", "counterClockwise"].iter().filter_map(|k| b.params.get(*k)?.as_str()).filter(|k| !k.is_empty()) {
+                    assert!(super::super::shortcuts::is_checked(keys, &p.apps), "{id}: {keys}");
+                }
+            }
+        }
+        assert_eq!((p.controls["dial"].action.as_str(), &p.controls["dial"].params["sound"]), (actions::TIMER, &json!("off")));
+        assert_eq!(super::super::starter::preset_for("POWERPNT.EXE").map(|p| p.name), Some("PowerPoint".into()));
     }
 
     #[test]

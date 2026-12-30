@@ -158,6 +158,11 @@ impl Words {
         }
     }
 
+    /// The window's language now, where the settings are not at hand.
+    pub(super) fn now() -> Self {
+        Self::of(super::localize::language())
+    }
+
     pub(super) fn pick<'a>(self, en: &'a str, pl: &'a str, ja: &'a str) -> &'a str {
         match self {
             Words::English => en,
@@ -748,7 +753,7 @@ pub fn warm() {
 }
 
 /// The colour an app is known by: the strongest of its icon's.
-fn colour_of(uri: &str) -> Option<String> {
+pub(super) fn colour_of(uri: &str) -> Option<String> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(uri.split_once("base64,")?.1).ok()?;
     let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
     // twelve hues; each pixel counts by how colourful it is

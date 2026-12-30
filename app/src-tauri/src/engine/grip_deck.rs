@@ -84,7 +84,7 @@ impl Worker {
     /// The dial turned or pressed while a key lends it, and that key going down and up. True: it was all of the touch.
     pub(super) fn grip_input(&mut self, control: &str, id: &str, event: InputEvent) -> bool {
         let now = Instant::now();
-        if self.held_key.is_some() && control.starts_with("dial") {
+        if self.held_key.is_some() && self.by_hand(control) {
             match event {
                 InputEvent::Turn(d) => self.grip_turn(d, now),
                 InputEvent::Press(true) => {
@@ -120,7 +120,7 @@ impl Worker {
         }
         let binding = {
             let s = self.lock();
-            let p = s.active_profile().filter(|_| s.store.settings.motion.hold)?;
+            let p = s.at(id).filter(|_| s.store.settings.motion.hold)?;
             if ["hold", "double"].iter().any(|g| p.controls.contains_key(&format!("{id}:{g}"))) {
                 return None;
             }

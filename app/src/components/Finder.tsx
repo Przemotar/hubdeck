@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ControlRef, LiveState } from "../deck";
-import { canRun, controlId, offeredActions, PRESETS_HIDDEN, themeTitle, THEMES, type EngineView } from "../engine";
-import { search, type Found } from "../find";
+import { api, canRun, controlId, offeredActions, PRESETS_HIDDEN, themeTitle, THEMES, type EngineView } from "../engine";
+import { plain, search, type Found } from "../find";
 import { actionName, groupName, localizeAction, t, useLanguage, type Key } from "../i18n";
 import { SERVICE_NAME, useServices, type ServiceId } from "../services";
+import { ALSO_CALLED, askFor, pluginOffers, readyOf } from "../words";
 import { Icon } from "./Icon";
 import { controlName, useDismiss, type SettingsSection } from "./Panels";
 import type { LookPart, ServicesTab } from "./Shell";
@@ -18,7 +19,7 @@ export type Target =
   | { to: "profile"; id: string }
   | { to: "run"; what: "newProfile" | "profileSettings" | "layout" | "tour" | "build" | "assistant" | "news" };
 export type FindGo = (target: Target) => void;
-type Item = Found & { target: Target; state?: string };
+type Item = Found & { target: Target; state?: string; /** The words the place it leads to starts its own search with. */ ask?: [Parameters<typeof askFor>[0], string] };
 
 /** What the settings are called, where they are and what else people call them (`find.<id>` in i18n.ts). */
 const SETTINGS: [id: string, title: Key, icon: string, target: Target][] = [
@@ -42,6 +43,7 @@ const SETTINGS: [id: string, title: Key, icon: string, target: Target][] = [
   ["holdTurn", "motion.hold", "volume-2", { to: "look", part: "controls", show: "#motion-hold" }],
   ["catchSound", "motion.catch", "volume-2", { to: "look", part: "controls", show: "#motion-catch" }],
   ["nextKey", "motion.next", "zap", { to: "look", part: "controls", show: "#motion-next" }],
+  ["keepPlace", "motion.keep", "bookmark", { to: "look", part: "controls", show: "#motion-keep" }],
   ["moments", "moments.on", "bell", { to: "look", part: "motion", show: "#motion-moments" }],
   ["font", "screens.font", "type", { to: "look", part: "text", show: "#deck-font" }],
   ["date", "screens.date", "type", { to: "look", part: "text", show: "#deck-date" }],
@@ -102,12 +104,24 @@ function useItems(live: LiveState, view: EngineView): Item[] {
     for (const p of view.state?.profiles ?? []) if (!p.draft) out.push({ id: `prof:${p.id}`, title: p.name, where: t("find.profile"), words: p.apps.join(" "), icon: "layers", order: 200, target: { to: "profile", id: p.id } });
     for (const a of offeredActions(view.catalog)) {
       const l = localizeAction(a);
-      out.push({ id: `act:${a.id}`, title: l.name, where: `${t("find.action")} · ${l.group}`, words: `${a.name} ${a.group}`, icon: "zap", order: 300, target: { to: "action", action: a.id, group: l.group } });
+      out.push({ id: `act:${a.id}`, title: l.name, where: `${t("find.action")} · ${l.group}`, words: `${a.name} ${a.group} ${ALSO_CALLED[a.id] ?? ""}`, icon: "zap", order: 300, target: { to: "action", action: a.id, group: l.group } });
     }
+    for (const { row, def, words } of readyOf(offeredActions(view.catalog))) out.push({ id: `act:${row}`, title: def.name, where: `${t("find.action")} · ${groupName(def.group)} › ${actionName(def)}`, words, icon: "zap", order: 299, target: { to: "action", action: row, group: groupName(def.group) }, ask: ["actions", def.name] });
     for (const th of THEMES) if (!PRESETS_HIDDEN.has(th.id) && canRun(th, [])) out.push({ id: `scene:${th.id}`, title: themeTitle(th.id), where: t("find.scene"), icon: "sparkles", order: 400, target: { to: "look", part: "scenes", show: `[data-scene="${th.id}"]` } });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lang, services, live.deck.modules, view.profile, view.state?.profiles, view.state?.page, view.catalog]);
+}
+
+/** What HubDeck has nothing of its own for: the plugin that was tried and works, else a way to look among all of them. A key,
+ * a profile or a setting that has the word is no answer to it: with a key named Discord the plugin is still worth a line. */
+function withPlugins(found: Item[], offers: ReturnType<typeof pluginOffers>, query: string): Item[] {
+  if (found.some((x) => /^(act|svc):/.test(x.id))) return found;
+  const target: Target = { to: "services", tab: "plugins" };
+  const known = search(offers, query, 1).map((o): Item => ({ ...o, where: t("find.plugin"), target, ask: ["plugins", o.plugin.name] }));
+  const named = found.filter((x) => plain(x.title).includes(plain(query.trim())));
+  if (known.length || found.length) return [...named, ...known, ...found.filter((x) => !named.includes(x))];
+  return query.trim().length > 2 ? [{ id: "plug:look", title: t("find.lookPlugins", { query: query.trim() }), where: t("topbar.plugins"), icon: "plug", order: 0, target, ask: ["plugins", query.trim()] }] : [];
 }
 
 /** One search over the whole window, in the middle of the bar and under Ctrl+K (an outside look at the window, 2026-12-21:
@@ -134,9 +148,19 @@ export function Finder({ live, view, go }: { live: LiveState; view: EngineView; 
     window.addEventListener("hubdeck:open-search", show);
     return () => (window.removeEventListener("keydown", key), window.removeEventListener("hubdeck:open-search", show));
   }, []);
-  const found = query.trim() ? search(items, query) : FIRST.map((id) => items.find((x) => x.id === `set:${id}`)).filter((x): x is Item => !!x);
+  const offers = useMemo(() => pluginOffers(view.catalog?.actions ?? []), [view.catalog]);
+  const found = query.trim() ? withPlugins(search(items, query), offers, query) : FIRST.map((id) => items.find((x) => x.id === `set:${id}`)).filter((x): x is Item => !!x);
+  // a word that finds nothing, once it stands for a while: only that it was so, never the word
+  const nothing = open && query.trim().length > 2 && !found.some((x) => !x.id.startsWith("plug:"));
+  useEffect(() => {
+    if (!nothing) return;
+    const id = window.setTimeout(() => api.insightsStep("search.none"), 1500);
+    return () => window.clearTimeout(id);
+  }, [nothing]);
   const pick = (x: Item | undefined) => {
     if (!x) return;
+    if (query.trim()) api.insightsStep(x.id.startsWith("plug:") ? "search.plugin" : "search.picked");
+    if (x.ask) askFor(...x.ask);
     close();
     input.current?.blur();
     go(x.target);
@@ -190,7 +214,7 @@ export function Finder({ live, view, go }: { live: LiveState; view: EngineView; 
                 {x.state && <span className="pill">{x.state}</span>}
               </button>
             ))}
-            {!found.length && <p className="help">{t("find.none", { query: query.trim() })}</p>}
+            {(!found.length || found[0].id === "plug:look") && <p className="help">{t("find.none", { query: query.trim() })}</p>}
           </div>
         </div>
       )}

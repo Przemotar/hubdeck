@@ -28,7 +28,7 @@ export function GalleryPanel({ live, saved, onClose }: { live: LiveState; saved:
   };
   useEffect(load, []);
   // the user's modules: attached ones and the ones on the shelf
-  const owned = new Set<string>([...live.deck.modules.map((m) => m.kind), ...detachedKinds(live.deck.modules, saved)]);
+  const owned = new Set<string>([...live.deck.modules.map((m) => m.kind), ...(live.deck.elsewhere ?? []), ...detachedKinds(live.deck.modules, saved)]);
   const add = (e: GalleryEntry) => {
     setState((s) => ({ ...s, [e.id]: "adding" }));
     share.add(e.package).then(
@@ -134,7 +134,7 @@ export function GalleryPanel({ live, saved, onClose }: { live: LiveState; saved:
 
 /** The five kinds of module as tiles: attached ones ticked and fixed, the others toggle "I own one". */
 export function OwnedKinds({ live, saved, onPlace }: { live: LiveState; saved: Record<string, Placement>; onPlace: (key: string, placement: Placement | null) => void }) {
-  const attached = new Set(live.deck.modules.map((m) => m.kind));
+  const attached = new Set([...live.deck.modules.map((m) => m.kind), ...(live.deck.elsewhere ?? [])]);
   return (
     <div className="owned-kinds" role="group" aria-label={t("welcome.ownedTitle")}>
       {MODULE_KINDS.map((kind) => {

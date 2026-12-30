@@ -263,6 +263,8 @@ fn binding_schema() -> Value {
             "ledLevel": {"type": "boolean", "description": "LED brightness follows the value (fader position, volume)."}
         }
     });
+    // beside the rest: one more field in it is past the macro's depth
+    look["properties"]["shows"] = json!({"type": "string", "enum": ["held", "stays", "no"], "description": "Only on a key's :hold or :double, with core.clock, core.monitor, core.live, core.state or core.nowPlaying: the key shows it instead of its own picture, held = while it is held (a double press switches it), stays = until the same gesture again; its press then does nothing. no = it only acts."});
     // set after: one more field in the literal goes past `json!`'s recursion limit
     look["properties"]["iconFlip"] = json!({"type": "boolean", "description": "Keys: the icon mirrored left to right."});
     json!({
@@ -308,6 +310,8 @@ pub fn tools() -> Vec<Value> {
     let mut create = profile_fields.clone();
     create["replace"] = json!({"type": "string", "description": "Id of an existing profile to overwrite completely (a backup is made). Only after the user said yes."});
     create["draft"] = json!({"type": "boolean", "description": "A proposal for the user to try: not in the top bar, never switched to by its app, until the user picks it (Use this) or throws it away. The deck assistant makes its versions as drafts."});
+    create["hub"] =
+        json!({"type": "string", "description": "With several hubs (list_modules > hubs): the id of the one the profile is for. Left out: the first one, for a draft the one the window shows."});
     let mut update = profile_fields;
     if let Some(o) = update.as_object_mut() {
         o.remove("controls");
@@ -326,7 +330,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "list_modules",
             "List modules",
-            "Module kinds the user has attached now and owns (attached or not), and the controls of each kind. Design for the owned kinds; a profile may also fill kinds the user does not own, but they will not be seen.",
+            "Module kinds the user has attached now and owns (attached or not), and the controls of each kind. Design for the owned kinds; a profile may also fill kinds the user does not own, but they will not be seen. With several hubs attached, `hubs` says which modules sit on each and how it is turned; every hub has profiles of its own, whose controls start at keys.0, knobs.0 and dial on each.",
             json!({}),
             &[],
             true,
@@ -616,7 +620,7 @@ const NOT_IN_THE_TALK: [&str; 13] = [
 ];
 
 /// The scenes behind the keys, for the talk (the window draws them; one it does not know changes nothing).
-const SCENES: &str = "winter-aurora (northern lights over spruces), winter-frost-pane (frost on a window), christmas-first-star, christmas-gingerbread, newyear-midnight, japan-tokyo-rain (a neon city in rain), japan-koi-up (a dark koi pond), japan-sakura-up (cherry blossom), calm-aquarium, calm-fireplace, calm-lava-lamp, calm-summer-night (fireflies), space-nebula, matrix-rain (falling code), neon-synthwave, neon-circuit, clockwork, music-spectrum (moves to the music)";
+const SCENES: &str = "winter-aurora (northern lights over spruces), winter-frost-pane (frost on a window), christmas-first-star, christmas-gingerbread, newyear-midnight, japan-tokyo-rain (a neon city in rain), japan-koi-up (a dark koi pond), japan-sakura-up (cherry blossom), calm-aquarium, calm-fireplace, calm-lava-lamp, calm-summer-night (fireflies), space-nebula, matrix-rain (falling code), neon-synthwave, neon-circuit, teardown (the inside of the deck, large parts under a swaying lamp), clockwork, music-spectrum (moves to the music)";
 
 /// The one tool that changes the deck.
 fn change_tool() -> Value {

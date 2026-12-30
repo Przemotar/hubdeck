@@ -1,7 +1,7 @@
 // The dial's steel face on a test copy (virtual modules, off screen): a knob turned slowly, fast and against its end, a mute and back,
 // one of several sound devices, modes and profiles, then still; the plain face by the switch in Look. The sounds and devices are made
 // up (HUBDECK_SAMPLE_LEVEL). Films what the dial is sent, each picture at its time.
-//   node scripts/ui/dial-steel.mjs <hubdeck.exe> <out-dir> [scene id, or none]
+//   node scripts/ui/dial-steel.mjs <hubdeck.exe> <out-dir> [scene id, or none]      DIAL_FACE=plain films the plain face through the same walk
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
@@ -10,8 +10,8 @@ import path from "node:path";
 import { screenClean } from "./screen.mjs";
 const { chromium } = createRequire(new URL("./package.json", import.meta.url))("playwright-core");
 
-const exe = path.resolve(process.argv[2]), out = path.resolve(process.argv[3]), scene = process.argv[4], port = scene ? 9561 : 9560;
-const dir = path.join(os.tmpdir(), `hubdeck-steel${scene ? "-scene" : ""}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const exe = path.resolve(process.argv[2]), out = path.resolve(process.argv[3]), scene = process.argv[4], plainly = process.env.DIAL_FACE === "plain", port = plainly ? 9562 : scene ? 9561 : 9560;
+const dir = path.join(os.tmpdir(), `hubdeck-steel${scene ? "-scene" : ""}${plainly ? "-plain" : ""}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 for (const d of [dir, out]) (fs.rmSync(d, { recursive: true, force: true }), fs.mkdirSync(d, { recursive: true }));
 const key = (action, params, label, icon, hue = "#79d9ec") => ({ action, params, look: { label, icon, iconColor: hue, bg: "#1b1a20", fg: "#ffffff" } });
 const volume = (label, icon = "volume-2") => key("core.volume", { target: "system", step: 2 }, label, icon);
@@ -26,7 +26,7 @@ const controls = {
 fs.mkdirSync(path.join(dir, "profiles"));
 for (const [id, name, color] of [["a", "My deck", "#8c79ec"], ["b", "Music", "#79ecc2"], ["c", "Photoshop", "#79b6ec"], ["d", "Streaming", "#ec7993"]])
   fs.writeFileSync(path.join(dir, "profiles", `${id}.json`), JSON.stringify({ id, name, color, apps: [], controls, ...(scene ? { effects: { layers: [{ kind: scene }], theme: scene } } : {}) }));
-fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ onboarded: true, autoSwitch: false, active: "a", fallback: "a", motion: { page: false, next: false } }));
+fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ onboarded: true, autoSwitch: false, active: "a", fallback: "a", ...(plainly ? { dialFace: "plain" } : {}), motion: { page: false, next: false } }));
 const app = spawn(exe, [], { env: { ...process.env, HUBDECK_AUTOMATION: dir, HUBDECK_CDP_PORT: String(port), HUBDECK_SAMPLE_LEVEL: "0.42" }, stdio: "ignore" });
 let bad = 0;
 const check = (what, ok, more = "") => (ok || bad++, console.log(`${ok ? "PASS" : "FAIL"}  ${what}${more ? `: ${more}` : ""}`));
@@ -71,13 +71,13 @@ try {
   await part("profiles", async () => { for (let i = 0; i < 3; i++) (await press("keys", 1), await sleep(850)); await sleep(1000); });
   filming = false;
   await film;
-  for (const m of ["fast", "shutter", "devices", "profiles"]) check(`${m}: the dial is drawn often enough to move`, rate(m) > (scene ? 18 : 10), `${rate(m).toFixed(1)} a second over the whole part`);
+  for (const m of plainly ? [] : ["fast", "shutter", "devices", "profiles"]) check(`${m}: the dial is drawn often enough to move`, rate(m) > (scene ? 18 : 10), `${rate(m).toFixed(1)} a second over the whole part`);
   if (!scene) check("a wheel at rest sends nothing", rate("quiet") === 0, `${rate("quiet").toFixed(1)} a second`);
   fs.writeFileSync(path.join(out, "times.json"), JSON.stringify({ times, marks, length: Date.now() - start }));
   // the switch in Look
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`), win = browser.contexts()[0].pages().find((p) => /localhost/.test(p.url()));
   const invoke = (cmd, args) => win.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
-  if (!scene) {
+  if (!scene && !plainly) {
     const steel = (await api("GET", "deck/dial")).jpeg;
     await sleep(300);
     for (let i = 0; i < 3 && (await win.locator(".sheet-backdrop, .confirm-backdrop, .wn").count()); i++) (await win.keyboard.press("Escape"), await sleep(400));

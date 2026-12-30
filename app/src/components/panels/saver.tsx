@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, canRun, editScreens, type EngineView, type FxKind, knownScreens, layersOf, outOfSeason, PRESETS_HIDDEN, presetThumb, type Profile, SAVER_FROM_LOOK, saverOf, saverPicture, saverPreset, type Screens, THEMES, themeTitle } from "../../engine";
+import { HubPart } from "../HubPart";
 import { Icon } from "../Icon";
 import { type Key, localizeError, t, useLanguage } from "../../i18n";
 import { PanelHead } from "./parts";
@@ -125,6 +126,8 @@ export function SaverPanel({ view }: { view: EngineView }) {
   return (
     <aside className="inspector sectioned living-panel">
       <PanelHead title={t("saver.title")} />
+      {/* a profile's own screensaver is the profile's, whatever its hub has */}
+      {!now.own && <HubPart part="saver" />}
       <section className="sec">
         <div className="field">
           <span className="label">{t("scope.title")}</span>

@@ -151,7 +151,7 @@ pub fn profile_save(engine: State<'_, Engine>, profile: Profile) -> Res<()> {
 /// New empty profile, or a copy of `from`.
 #[tauri::command]
 pub fn profile_create(engine: State<'_, Engine>, name: String, from: Option<String>) -> Res<Profile> {
-    let mut profile = Profile::new(name.trim());
+    let mut profile = engine.lock().for_window(Profile::new(name.trim()));
     if let Some(src) = from.and_then(|id| engine.lock().store.profiles.get(&id).cloned()) {
         profile.controls = src.controls;
         profile.pages = src.pages;
@@ -161,21 +161,43 @@ pub fn profile_create(engine: State<'_, Engine>, name: String, from: Option<Stri
     Ok(profile)
 }
 
+/// The whole of profile `id` for another of several hubs: a copy of its own there, on it at once.
+#[tauri::command]
+pub fn profile_copy(engine: State<'_, Engine>, id: String, hub: String) -> Res<Profile> {
+    let copy = {
+        let mut s = engine.lock();
+        let to = s.hub_named(Some(&hub));
+        let from = s.store.profiles.get(&id).cloned().ok_or_else(|| format!("no profile {id}"))?;
+        let copy = Profile { id: uuid::Uuid::new_v4().to_string(), hub: s.hub_id(to), version_of: None, ..from };
+        s.store.save_profile(copy.clone()).map_err(io)?;
+        copy
+    };
+    super::insights::note_step("hub.copied");
+    engine.activate(&copy.id)?;
+    Ok(copy)
+}
+
 #[tauri::command]
 pub fn profile_delete(engine: State<'_, Engine>, id: String) -> Res<()> {
     super::backup::create(engine.data_dir(), "before delete").map_err(io)?;
     {
         let mut s = engine.lock();
-        if s.store.profiles.len() <= 1 {
+        // (of several hubs each keeps one)
+        let hub = s.store.profiles.get(&id).map_or(0, |p| s.store.hub_of(p));
+        if s.store.profiles.values().filter(|p| s.store.hub_of(p) == hub).count() <= 1 {
             return Err("keep at least one profile".into());
         }
         s.store.delete_profile(&id).map_err(io)?;
-        if s.active.as_deref() == Some(id.as_str()) {
-            s.active = s.store.fallback_id();
-        }
-        // the profile picked last goes too: app profiles give back to the new home
-        if s.home.as_deref() == Some(id.as_str()) {
-            s.home = s.store.fallback_id();
+        if hub < s.hubs() {
+            let home = s.store.home_of(hub);
+            let on = s.of_mut(hub);
+            if on.active.as_deref() == Some(id.as_str()) {
+                on.active.clone_from(&home);
+            }
+            // the profile picked last goes too: app profiles give back to the new home
+            if on.home.as_deref() == Some(id.as_str()) {
+                on.home = home;
+            }
         }
     }
     engine.changed();
@@ -194,18 +216,26 @@ pub async fn apps_list() -> Vec<super::apps::AppInfo> {
     tauri::async_runtime::spawn_blocking(super::apps::list).await.unwrap_or_default()
 }
 
-/// The deck's lights: style, brightness, reactions.
+/// The lights of a hub (the one named, else the one the window shows): style, brightness, reactions.
 #[tauri::command]
-pub fn lights_get(engine: State<'_, Engine>) -> super::profile::LightSettings {
-    engine.lock().store.settings.lights.clone()
+pub fn lights_get(engine: State<'_, Engine>, hub: Option<String>) -> super::profile::LightSettings {
+    let s = engine.lock();
+    s.store.settings.lights_on(s.hub_named(hub.as_deref())).clone()
 }
 
 #[tauri::command]
-pub fn lights_set(engine: State<'_, Engine>, lights: super::profile::LightSettings) -> Res<()> {
+pub fn lights_set(engine: State<'_, Engine>, lights: super::profile::LightSettings, hub: Option<String>) -> Res<()> {
     {
         let mut s = engine.lock();
-        s.store.settings.lights = super::profile::LightSettings { brightness: lights.brightness.min(100), ..lights };
-        s.store.save_settings().map_err(io)?;
+        let hub = s.hub_named(hub.as_deref());
+        let lights = super::profile::LightSettings { brightness: lights.brightness.min(100), ..lights };
+        match s.change_style(hub, |own| own.lights = Some(lights.clone())) {
+            Some(done) => done?,
+            None => {
+                s.store.settings.lights = lights;
+                s.store.save_settings().map_err(io)?;
+            }
+        }
     }
     engine.changed();
     Ok(())
@@ -295,7 +325,7 @@ pub fn settings_set(engine: State<'_, Engine>, auto_switch: Option<bool>, fallba
             if !s.store.profiles.contains_key(&f) {
                 return Err(format!("no profile {f}"));
             }
-            s.store.settings.fallback = Some(f);
+            s.set_home(&f);
         }
         s.store.save_settings().map_err(io)?;
     }
@@ -448,6 +478,7 @@ pub fn preset_add(engine: State<'_, Engine>, id: String, kinds: Option<Vec<Strin
         Some(k) => super::presets::adapt(preset.make(), &k),
         None => preset.make(),
     };
+    let profile = engine.lock().for_window(profile);
     {
         let mut s = engine.lock();
         s.store.save_profile(profile.clone()).map_err(io)?;
@@ -548,18 +579,43 @@ pub async fn icon_pictures(names: Vec<String>) -> Vec<(String, String)> {
 
 /// Look > Motion: what moves across the deck.
 #[tauri::command]
-pub fn motion_get(engine: State<'_, Engine>) -> super::motion::Settings {
-    engine.lock().store.settings.motion.clone()
+pub fn motion_get(engine: State<'_, Engine>, hub: Option<String>) -> super::motion::Settings {
+    let s = engine.lock();
+    s.store.settings.motion_on(s.hub_named(hub.as_deref()))
 }
 
 /// The next change of page and the next song go by it.
 #[tauri::command]
-pub fn motion_set(engine: State<'_, Engine>, motion: super::motion::Settings) -> Res<()> {
+pub fn motion_set(engine: State<'_, Engine>, motion: super::motion::Settings, hub: Option<String>) -> Res<()> {
     {
         let mut s = engine.lock();
+        let hub = s.hub_named(hub.as_deref());
         let motion = motion.checked();
         super::tips::switched(&s.store.settings.motion, &motion);
-        s.store.settings.motion = motion;
+        // on a further hub the change of page and the song's cover are its own; what the hands and the moments do is one for all
+        let was = s.store.settings.motion_on(hub);
+        let page = super::motion::Settings { song_any: was.song_any, hold: was.hold, catch: was.catch, next: was.next, keep: was.keep, moments: was.moments.clone(), ..motion.clone() };
+        if hub > 0 {
+            let settings = &mut s.store.settings;
+            let shared = std::mem::take(&mut settings.motion);
+            settings.motion = super::motion::Settings {
+                page: shared.page,
+                kind: shared.kind,
+                speed: shared.speed,
+                around: shared.around,
+                song: shared.song,
+                song_seconds: shared.song_seconds,
+                song_colours: shared.song_colours,
+                ..motion
+            };
+            if page != was
+                && let Some(own) = settings.own_style(hub)
+            {
+                own.motion = Some(page);
+            }
+        } else {
+            s.store.settings.motion = motion;
+        }
         s.store.save_settings().map_err(io)?;
     }
     engine.changed();
@@ -567,29 +623,36 @@ pub fn motion_set(engine: State<'_, Engine>, motion: super::motion::Settings) ->
 }
 
 #[tauri::command]
-pub fn screens_get(engine: State<'_, Engine>) -> Screens {
-    let s = &engine.lock().store.settings;
+pub fn screens_get(engine: State<'_, Engine>, hub: Option<String>) -> Screens {
+    let shared = engine.lock();
+    let hub = shared.hub_named(hub.as_deref());
+    let s = &shared.store.settings;
+    let (saver, text) = (s.saver_on(hub), s.text_on(hub));
     Screens {
         brightness: s.screen_brightness,
         blank_after_minutes: s.blank_after_minutes,
         blank_when_locked: s.blank_when_locked,
-        app_icons: s.app_icons.clone(),
-        icon_material: s.icon_material.clone(),
-        dial_face: s.dial_face.clone(),
-        deck_font: s.deck_font.clone().unwrap_or_default(),
+        app_icons: text.app_icons,
+        icon_material: text.icon_material,
+        dial_face: text.dial_face,
+        deck_font: text.deck_font.unwrap_or_default(),
         date_order: Some(s.date_order.clone().unwrap_or_default()),
         clock_hours: Some(s.clock_hours.clone().unwrap_or_default()),
-        saver: s.saver.clone(),
-        saver_after_minutes: s.saver_after_minutes,
-        saver_layers: s.saver_layers.clone(),
-        saver_dial: s.saver_dial.clone().unwrap_or_else(|| "clock".into()),
-        saver_lights: s.saver_lights.clone().unwrap_or_else(|| "scene".into()),
+        saver: saver.effect,
+        saver_after_minutes: saver.after_minutes,
+        saver_layers: saver.layers,
+        saver_dial: saver.dial.unwrap_or_else(|| "clock".into()),
+        saver_lights: saver.lights.unwrap_or_else(|| "scene".into()),
     }
 }
 
 /// Screen brightness and when screens turn off; applied within half a second.
 #[tauri::command]
-pub fn screens_set(engine: State<'_, Engine>, screens: Screens) -> Res<()> {
+pub fn screens_set(engine: State<'_, Engine>, screens: Screens, hub: Option<String>) -> Res<()> {
+    let hub = engine.lock().hub_named(hub.as_deref());
+    if hub > 0 {
+        return further_screens_set(&engine, screens, hub);
+    }
     let icons_changed = {
         let mut s = engine.lock();
         s.store.settings.screen_brightness = screens.brightness.clamp(5, 100);
@@ -619,6 +682,7 @@ pub fn screens_set(engine: State<'_, Engine>, screens: Screens) -> Res<()> {
         }
         if ["steel", "plain"].contains(&screens.dial_face.as_str()) && screens.dial_face != s.store.settings.dial_face {
             s.store.settings.dial_face = screens.dial_face.clone();
+            s.store.settings.dial_picked = true;
             changed = true;
         }
         let font = Some(screens.deck_font.trim().to_string()).filter(|f| !f.is_empty());
@@ -645,6 +709,67 @@ pub fn screens_set(engine: State<'_, Engine>, screens: Screens) -> Res<()> {
     if icons_changed {
         engine.changed(); // redraw the keys
     }
+    Ok(())
+}
+
+/// The same for a further hub: its screensaver, icons and letters are its own from the first change on, the rest is every hub's.
+fn further_screens_set(engine: &Engine, screens: Screens, hub: usize) -> Res<()> {
+    use super::hubs::{SaverStyle, TextStyle};
+    {
+        let mut s = engine.lock();
+        let settings = &mut s.store.settings;
+        let (was, text_was) = (settings.saver_on(hub), settings.text_on(hub));
+        let of = |v: &str, usual: &str, before: &Option<String>| if v.is_empty() { before.clone() } else { Some(v.to_string()).filter(|v| v != usual && ["same", "off"].contains(&v.as_str())) };
+        let effect = Some(screens.saver.clone()).filter(|e| super::saver::known(e)).unwrap_or_default();
+        let saver = SaverStyle {
+            layers: screens.saver_layers.clone().filter(|_| super::saver::preset(&effect).is_some()),
+            effect,
+            after_minutes: if screens.saver_after_minutes > 0 { screens.saver_after_minutes.min(240) } else { was.after_minutes },
+            dial: of(&screens.saver_dial, "clock", &was.dial),
+            lights: of(&screens.saver_lights, "scene", &was.lights),
+        };
+        let one_of = |v: &str, known: &[&str], before: &str| if known.contains(&v) { v.to_string() } else { before.to_string() };
+        let text = TextStyle {
+            app_icons: one_of(&screens.app_icons, &["icon", "fill", "fillLabel"], &text_was.app_icons),
+            icon_material: one_of(&screens.icon_material, &["enamel", "glass", "clay", "line"], &text_was.icon_material),
+            dial_face: one_of(&screens.dial_face, &["steel", "plain"], &text_was.dial_face),
+            deck_font: Some(screens.deck_font.trim().to_string()).filter(|f| !f.is_empty()),
+        };
+        settings.screen_brightness = screens.brightness.clamp(5, 100);
+        settings.blank_after_minutes = screens.blank_after_minutes.min(240);
+        settings.blank_when_locked = screens.blank_when_locked;
+        if let Some(own) = settings.own_style(hub) {
+            if saver != was {
+                own.saver = Some(saver);
+            }
+            if text != text_was {
+                own.text = Some(text);
+            }
+        }
+        s.store.save_settings().map_err(io)?;
+    }
+    engine.changed();
+    Ok(())
+}
+
+/// Part of a further hub's look (`hubs::PARTS`) its own, from what it shows now, or as on the first hub again.
+#[tauri::command]
+pub fn hub_style(engine: State<'_, Engine>, hub: String, part: String, own: bool) -> Res<()> {
+    {
+        let mut s = engine.lock();
+        let hub = s.hub_named(Some(&hub));
+        let settings = &s.store.settings;
+        let (lights, motion, saver, text) = (settings.lights_on(hub).clone(), settings.motion_on(hub), settings.saver_on(hub), settings.text_on(hub));
+        s.change_style(hub, |style| match part.as_str() {
+            "lights" => style.lights = own.then_some(lights),
+            "motion" => style.motion = own.then_some(motion),
+            "saver" => style.saver = own.then_some(saver),
+            _ => style.text = own.then_some(text),
+        })
+        .unwrap_or_else(|| Err("the first hub is what the others are like".into()))?;
+    }
+    super::insights::note_step(if own { "hub.own" } else { "hub.shared" });
+    engine.changed();
     Ok(())
 }
 
@@ -842,6 +967,7 @@ pub async fn sd_layout_make(app: tauri::AppHandle, plugin: String) -> Res<String
         let id = made.id.clone();
         {
             let mut s = engine.lock();
+            let made = s.for_window(made);
             s.store.save_profile(made).map_err(io)?;
             super::sdprofiles::known(s.store.profiles.values());
         }
@@ -857,7 +983,9 @@ pub async fn sd_layout_make(app: tauri::AppHandle, plugin: String) -> Res<String
 
 /// The address of a Stream Deck action's settings page for a control (None: it has none).
 #[tauri::command]
-pub fn sd_inspector(control: String, action: String, settings: serde_json::Value) -> Option<String> {
+pub fn sd_inspector(engine: State<'_, Engine>, control: String, action: String, settings: serde_json::Value) -> Option<String> {
+    // a plugin knows a control by its number on the deck
+    let control = engine.lock().deck_id(&control).unwrap_or(control);
     let (plugin, _) = action.split_once('/')?;
     let (sd, dir) = super::plugins::sd_of(plugin)?;
     super::sdplugins::inspector_url(plugin, &dir, &action, &control, &settings, &sd)
@@ -1001,22 +1129,34 @@ pub fn macro_record_stop() -> Vec<serde_json::Value> {
     super::recorder::stop()
 }
 
-/// Twitch: (this build can sign in, signed in).
+/// Twitch: the user's own Client ID, whether this build has one of HubDeck's, signed in.
 #[tauri::command(async)]
-pub fn twitch_status() -> (bool, bool) {
+pub fn twitch_status() -> super::twitch::Status {
     super::twitch::status()
 }
 
-/// Sign in to Twitch with the device code flow; waits up to five minutes for the approval.
+/// Sign in to Twitch through the user's own app ("" = the one of this build) with the device code flow; waits for the
+/// approval in the browser and says who it is. The ID is kept once it worked.
 #[tauri::command]
-pub async fn twitch_connect() -> Res<()> {
-    tauri::async_runtime::spawn_blocking(|| {
-        super::twitch::connect(|url| {
-            let _ = tauri_plugin_opener::open_url(url, None::<&str>);
-        })
+pub async fn twitch_connect(app: tauri::AppHandle, engine: State<'_, Engine>, client_id: String) -> Res<String> {
+    let id = client_id.trim().to_string();
+    let who = tauri::async_runtime::spawn_blocking({
+        let id = id.clone();
+        move || {
+            super::twitch::connect(&id, |url, code| {
+                let _ = tauri::Emitter::emit(&app, "twitch://code", code);
+                if !crate::automation::blocks_opening("Twitch's page") {
+                    let _ = tauri_plugin_opener::open_url(url, None::<&str>);
+                }
+            })
+        }
     })
     .await
-    .map_err(io)?
+    .map_err(io)??;
+    let mut s = engine.lock();
+    s.store.settings.twitch_client_id = Some(id).filter(|i| !i.is_empty());
+    s.store.save_settings().map_err(io)?;
+    Ok(who)
 }
 
 #[tauri::command(async)]
@@ -1095,6 +1235,12 @@ pub async fn names_list(what: String, arg: Option<String>) -> Option<Vec<super::
             let models = tauri::async_runtime::spawn_blocking(super::brightness::platform::descriptions).await.ok()?;
             Some(models.into_iter().enumerate().map(|(index, label)| Name { value: (index + 1).to_string(), label }).collect())
         }
+        super::camera::NAMES => tauri::async_runtime::spawn_blocking(super::camera::names).await.ok(),
+        super::battery::NAMES => {
+            let _ = tauri::async_runtime::spawn_blocking(super::battery::read).await;
+            Some(get(&what).unwrap_or_default())
+        }
+        super::lamps::NAMES => tauri::async_runtime::spawn_blocking(super::lamps::list).await.ok(),
         w if w.starts_with("obs.") => {
             let all = super::obs::names()?;
             let kind = match &w[4..] {
@@ -1166,8 +1312,9 @@ pub async fn image_import(path: String) -> Res<String> {
 
 /// Show a key page on the deck (`None` = the main page).
 #[tauri::command]
-pub fn page_set(engine: State<'_, Engine>, page: Option<String>) -> Res<()> {
-    engine.set_page(page)
+pub fn page_set(engine: State<'_, Engine>, page: Option<String>, hub: Option<String>) -> Res<()> {
+    let hub = engine.lock().hub_named(hub.as_deref());
+    engine.set_page(hub, page)
 }
 
 /// The page a new one is copied from: a page of any profile (`page` None = its main one).
@@ -1324,8 +1471,11 @@ pub fn page_delete(engine: State<'_, Engine>, profile: String, page: String) -> 
         let prefix = format!("{page}/");
         p.controls.retain(|id, _| !id.starts_with(&prefix));
         s.store.save_profile(p).map_err(io)?;
-        if s.page.as_deref() == Some(page.as_str()) {
-            s.page = None;
+        for hub in 0..s.hubs() {
+            // (two hubs' profiles may each have a page of that name)
+            if s.of(hub).page.as_deref() == Some(page.as_str()) && (s.hubs() == 1 || s.of(hub).active.as_deref() == Some(profile.as_str())) {
+                s.of_mut(hub).page = None;
+            }
         }
     }
     engine.changed();
@@ -1392,7 +1542,8 @@ pub fn profile_export(engine: State<'_, Engine>, id: String, path: String) -> Re
         return super::share::export_package(&engine, &id, std::path::Path::new(&path));
     }
     let profile = engine.lock().store.profiles.get(&id).cloned().ok_or_else(|| format!("no profile {id}"))?;
-    std::fs::write(path, serde_json::to_vec_pretty(&profile).map_err(io)?).map_err(io)
+    // whose hub it was for is this computer's matter
+    std::fs::write(path, serde_json::to_vec_pretty(&Profile { hub: None, ..profile }).map_err(io)?).map_err(io)
 }
 
 /// An imported profile and what was copied to fit the user's modules (`moved` in JSON, next to
@@ -1419,7 +1570,11 @@ impl Imported {
 pub fn profile_import(app: tauri::AppHandle, engine: State<'_, Engine>, path: String) -> Res<Imported> {
     super::backup::create(engine.data_dir(), "before import").map_err(io)?;
     let bytes = std::fs::read(&path).map_err(io)?;
-    let adapt = |p: Profile| super::api::adapt_to_user(&app, p);
+    let adapt = |p: Profile| {
+        // (its lock is free again before the modules are asked for)
+        let p = engine.lock().for_window(p);
+        super::api::adapt_to_user(&app, p)
+    };
     // a HubDeck package (.hubdeck): the profile with its pictures
     if super::share::is_package(&bytes) {
         return super::share::import_package(&engine, &bytes, &adapt);

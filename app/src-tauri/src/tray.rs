@@ -276,7 +276,8 @@ pub fn refresh(app: &AppHandle) {
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
     let profiles: Vec<String> = state.profiles.iter().map(|p| format!("{}={}", p.id, p.name)).collect();
     let update = crate::update::available_version();
-    let signature = format!("{profiles:?}|{:?}|{paused}|{autostart}|{}|{update:?}", state.active, state.pinned);
+    let shown: Vec<_> = state.hubs.iter().map(|h| &h.active).collect();
+    let signature = format!("{profiles:?}|{shown:?}|{:?}|{paused}|{autostart}|{}|{update:?}", state.active, state.pinned);
     {
         let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
         if *shown == signature {
@@ -297,7 +298,9 @@ fn show(app: &AppHandle, state: &crate::engine::EngineState, paused: bool, autos
     let build = || -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         let mut profiles = SubmenuBuilder::new(app, "Profile");
         for p in &state.profiles {
-            let item = CheckMenuItemBuilder::with_id(format!("profile:{}", p.id), &p.name).checked(state.active.as_deref() == Some(p.id.as_str())).build(app)?;
+            let item = CheckMenuItemBuilder::with_id(format!("profile:{}", p.id), &p.name)
+                .checked(state.active.as_deref() == Some(p.id.as_str()) || state.hubs.iter().any(|h| h.active.as_ref() == Some(&p.id)))
+                .build(app)?;
             profiles = profiles.item(&item);
         }
         let pause = CheckMenuItemBuilder::with_id("pause", "Pause deck").checked(paused).build(app)?;

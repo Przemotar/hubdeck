@@ -39,7 +39,7 @@ before(async () => {
     bindings: { DASHBOARD_KEY: KEY },
   }));
   db = await mf.getD1Database("INSIGHTS");
-  const sql = ["0001_start", "0002_feedback"].map((f) => readFileSync(at(`migrations/${f}.sql`), "utf8")).join("\n").replace(/^--.*$/gm, "");
+  const sql = ["0001_start", "0002_feedback", "0003_clicks"].map((f) => readFileSync(at(`migrations/${f}.sql`), "utf8")).join("\n").replace(/^--.*$/gm, "");
   for (const s of sql.split(";").map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
 });
 after(() => mf?.dispose());
@@ -51,6 +51,38 @@ test("how long an action stands on the deck and which places of the window are o
   assert.deepEqual(json.actions, [{ name: "core.launch", installs: 1, usedBy: 0, used: 0, failed: 0, minutes: 90, dialMinutes: 5 }]);
   assert.deepEqual(json.places, [{ name: "deck", installs: 1, times: 9 }, { name: "look", installs: 1, times: 4 }]);
   assert.equal((await call("DELETE", `/v1/usage/${D}`)).status, 200);
+});
+
+test("the coffee button leads on to Ko-fi and is counted by day, robots are not", async () => {
+  const go = (agent) => mf.dispatchFetch("http://local/coffee", { redirect: "manual", headers: agent ? { "user-agent": agent } : {} });
+  for (const agent of ["Mozilla/5.0 (Windows NT 10.0) Firefox/140.0", "Mozilla/5.0 (Windows NT 10.0) Firefox/140.0", "Discordbot/2.0", "curl/8.0"]) {
+    const r = await go(agent);
+    assert.equal(r.status, 302);
+    assert.equal(r.headers.get("location"), "https://ko-fi.com/przemotar");
+    assert.equal(r.headers.get("set-cookie"), null);
+  }
+  const { json } = await stats();
+  assert.deepEqual(json.clicks.map((c) => [c.what, c.n]), [["coffee", 2]]);
+  const { results } = await db.prepare("SELECT * FROM clicks").all();
+  assert.deepEqual(Object.keys(results[0]), ["day", "what", "n"], "nothing about who");
+  assert.equal((await call("POST", "/coffee")).status, 404);
+  // without its table the way to Ko-fi stays open
+  await db.prepare("ALTER TABLE clicks RENAME TO away").run();
+  assert.equal((await go("Mozilla/5.0")).status, 302);
+  await db.prepare("ALTER TABLE away RENAME TO clicks").run();
+});
+
+test("what comes up and what is done with it, and how far the first start went", async () => {
+  const E = "7d1f3b1c-0000-4000-8000-00000000000e";
+  const day = (steps, more) => call("POST", "/v1/usage", report(E, { test: true, daily: true, places: {}, steps, ...more }));
+  assert.equal((await day({ "card.seen": 1, "dial.call.used": 3, "hub.picked": 2, "twitch.done": 1, "search.my secret": 9, "Anna.seen": 1, card: 4 }, { firstStart: "step2" })).status, 200);
+  assert.equal((await day({ "card.seen": 1, "card.coffee": 1 }, { firstStart: "step2; drop" })).status, 200);
+  const { json } = await stats("?test");
+  assert.deepEqual(Object.fromEntries(json.steps.map((p) => [p.name, p.times])), { "card.coffee": 1, "card.seen": 2, "dial.call.used": 3, "hub.picked": 2, "twitch.done": 1 });
+  assert.deepEqual(json.firstStarts, [], "a value that is not one of ours is dropped");
+  assert.equal((await day({}, { firstStart: "step2" })).status, 200);
+  assert.deepEqual((await stats("?test")).json.firstStarts, [{ name: "step2", installs: 1 }]);
+  assert.equal((await call("DELETE", `/v1/usage/${E}`)).status, 200);
 });
 
 test("a week's reports: the newest one counts, each installation once", async () => {
@@ -77,11 +109,13 @@ test("texts of a person never get in", async () => {
   const bad = report(C, {
     presets: [secret, "C:\\Users\\anna", "ok-one"], layers: [{ a: secret }], shown: { [secret]: { minutes: 5 }, "ok-one": { minutes: secret, picked: -1 } }, saverMinutes: { "C:\\anna": 3 }, features: ["anna@example.com"], language: secret, osVersion: secret, name: secret,
     modules: { [secret]: 1, keys: 1 }, actions: { [secret]: { set: 1 }, "core.text": { set: 1, text: secret } }, errors: { [secret]: 1, "/home/anna/x.rs:3": 1 },
+    faults: { [secret]: 1, "keys.picture.os433": 1900, "keys.picture.C:/anna": 1, "plugin.net.anna.x": 1, "end.c0000005.start": 1 },
   });
   assert.equal((await call("POST", "/v1/usage", bad)).status, 200);
   const row = (await db.prepare("SELECT * FROM reports WHERE install = ?").bind(C).first());
   assert.doesNotMatch(JSON.stringify(row), /Secret|anna|example/i);
   assert.deepEqual(JSON.parse(row.body).presets, ["ok-one"]);
+  assert.deepEqual(JSON.parse(row.body).faults, { "keys.picture.os433": 1900, "end.c0000005.start": 1 });
   assert.deepEqual(Object.keys(row).sort(), ["body", "install", "os", "version", "week"], "no time, no address");
 });
 
@@ -167,7 +201,7 @@ test("messages stop at the day's limit and go after a year", async () => {
 });
 
 test("a day's reports add up in their week, the setup is the newest one's", async () => {
-  const E = "7d1f3b1c-0000-4000-8000-00000000000e", day = (more) => report(E, { test: true, daily: true, days: 1, places: { deck: 2 }, start: "assistant", programs: { spotify: 2, other: 5, "Secret Anna": 1, anna: 1 }, ...more });
+  const E = "7d1f3b1c-0000-4000-8000-00000000000e", day = (more) => report(E, { test: true, daily: true, days: 1, places: { deck: 2 }, faults: { "dial.leds.timeout": 2 }, start: "assistant", programs: { spotify: 2, other: 5, "Secret Anna": 1, anna: 1 }, ...more });
   await db.prepare("DELETE FROM reports WHERE json_extract(body, '$.test') = 1").run();
   assert.equal((await call("POST", "/v1/usage", day())).status, 200);
   assert.equal((await call("POST", "/v1/usage", day({ modules: { base: 1 }, programs: { chrome: 1 }, actions: { "core.volume": { set: 1, used: 3, failed: 0 } } }))).status, 200);
@@ -176,6 +210,7 @@ test("a day's reports add up in their week, the setup is the newest one's", asyn
   assert.equal(json.installs, 1);
   assert.deepEqual([of("actions", "core.launch").used, of("actions", "core.volume").used, of("places", "deck").times, of("presets", "neon-circuit").minutes], [12, 3, 4, 1200]);
   assert.deepEqual([json.programs, json.starts, json.modules.map((m) => m.name)], [[{ name: "chrome", installs: 1 }], [{ name: "assistant", installs: 1 }], ["base"]]);
+  assert.deepEqual(json.faults, [{ name: "dial.leds.timeout", version: "0.2.8", installs: 1, times: 4, most: 4 }]);
   const { body } = await db.prepare("SELECT body FROM reports WHERE install = ?").bind(E).first(), kept = JSON.parse(body);
   assert.deepEqual([kept.days, kept.reports, kept.errors["engine/spotify.rs:412"], kept.actions["core.launch"].set], [2, 2, 6, 0]);
   // an older HubDeck's weekly report still takes the week's place

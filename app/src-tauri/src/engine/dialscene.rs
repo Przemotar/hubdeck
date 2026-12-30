@@ -33,6 +33,7 @@ const SCENES: &[&str] = &[
     "spectrum",
     "summernight",
     "synthwave",
+    "teardown",
     "tokyorain",
 ];
 /// Pictures of the dial at most this often: 24 a second, the keys' own pace (at 20 he saw it lag, 2026-12-21).

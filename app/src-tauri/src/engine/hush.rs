@@ -248,8 +248,8 @@ impl Worker {
     /// A touch of the deck during the break: all but its key and the dial sleep.
     pub(super) fn hush_input(&mut self, control: &str, event: InputEvent) {
         let Some(own) = self.hush.taken.as_ref().map(|t| t.control.clone()) else { return };
-        let modules = self.deck.snapshot().modules;
-        let firsts: Vec<(&str, u16)> = modules.iter().map(|m| (m.kind, m.first)).collect();
+        let deck = self.deck.snapshot();
+        let firsts: Vec<(&str, u16)> = deck.modules.iter().map(|m| (m.kind, m.first)).collect();
         let reachable = firsts.iter().any(|(k, _)| *k == "dial") || super::gestures::attached(&firsts, &own);
         if ends(control, event, &own, reachable) {
             if let Some(hand) = &self.hush.hand {

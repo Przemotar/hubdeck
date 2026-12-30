@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -78,10 +79,27 @@ def load(name: str):
     return module
 
 
+WINDOW = "https://hubdeck-insights.przemotar.workers.dev/v1/feedback?after=0"
+
+
+def from_window(since: str) -> list[tuple]:
+    """What people wrote in HubDeck's own window ("Tell me what you think"). The server keeps the day alone, so the whole day of
+    `since` comes again rather than a message being lost: two of them lay unread from 25 to 27 December 2026."""
+    ask = urllib.request.Request(WINDOW, headers={"Authorization": f"Bearer {load('secret').get('insights-dashboard')}", "User-Agent": "hubdeck-scripts"})
+    with urllib.request.urlopen(ask, timeout=30) as answer:
+        messages = json.load(answer)["messages"]
+    return [
+        (f"{m['day']}T00:00:00Z", f"HubDeck's window, message {m['id']}, {m['version']} on {m['os']}, {m['kind'] or 'no kind'}", "someone without a name" + (", left a contact" if m["contact"] else ""), "", m["text"])
+        for m in messages
+        if m["day"] >= since[:10]
+    ]
+
+
 def collect(since: str) -> list[tuple]:
     found = list(load("github-new").posts(since))
     discord = load("discord-new")
     discord.digest(discord.d.client(), since, posts=found)
+    found += from_window(since)
     return sorted(found)
 
 

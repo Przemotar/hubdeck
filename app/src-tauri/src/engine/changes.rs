@@ -170,6 +170,16 @@ impl Engine {
             return Err("nothing to try".into());
         }
         self.change_end(false)?;
+        // on the hub of the profile it changes; a new one's on the hub the window shows
+        let mut ways = ways;
+        {
+            let s = self.lock();
+            let hub = match target.as_ref().and_then(|id| s.store.profiles.get(id)) {
+                Some(p) => p.hub.clone(),
+                None => s.hub_id(s.window()),
+            };
+            ways.iter_mut().for_each(|w| w.profile.hub.clone_from(&hub));
+        }
         let t = Trial { target, ways, at: 0, id: format!("{TRIAL}{}", uuid::Uuid::new_v4()) };
         self.show_change(t)
     }
@@ -188,7 +198,8 @@ impl Engine {
             let mut s = self.lock();
             put(&mut s.store, &t)?;
             s.change = Some(t);
-            s.page.clone()
+            let hub = s.hub_worn(&id)?;
+            (hub, s.of(hub).page.clone())
         };
         self.try_profile(Some(&id))?;
         self.stay_on(page);
@@ -196,13 +207,13 @@ impl Engine {
     }
 
     /// The page the user was on: a change of one of its keys must be seen.
-    fn stay_on(&self, page: Option<String>) {
+    fn stay_on(&self, (hub, page): (usize, Option<String>)) {
         let there = {
             let s = self.lock();
-            page.filter(|p| s.active_profile().is_some_and(|a| a.pages.iter().any(|x| x.id == *p)))
+            page.filter(|p| s.on_hub(hub).is_some_and(|a| a.pages.iter().any(|x| x.id == *p)))
         };
         if let Some(page) = there {
-            self.lock().page = Some(page);
+            self.lock().of_mut(hub).page = Some(page);
             self.changed();
         }
     }
@@ -212,7 +223,8 @@ impl Engine {
         let (t, page) = {
             let mut s = self.lock();
             let Some(t) = s.change.take() else { return Ok(()) };
-            (t, s.page.clone())
+            let hub = s.trying.as_ref().map_or(0, |x| x.hub);
+            (t, (hub, s.of(hub).page.clone()))
         };
         // the try ends first: what showed before it comes back; not when something else has the deck by now
         if self.lock().trying.as_ref().is_some_and(|x| x.profile == t.id) {

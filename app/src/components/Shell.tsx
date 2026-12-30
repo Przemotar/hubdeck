@@ -1,8 +1,10 @@
 // The window's frame (owner, 2026-12-21: a new layout of the whole window, built around someone who uses HubDeck every day): the
 // places in a rail on the left, the profiles folded into one button, one search over everything, all looks in one place.
 import { ControlsPanel, MotionPanel } from "./MotionPanel";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { LiveState } from "../deck";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { LiveState, ModuleInfo } from "../deck";
+import { HubContext, type HubLook, HubPart } from "./HubPart";
+import { paceText, useFurtherHub } from "./HubStrip";
 import { api, type EngineView } from "../engine";
 import { t, useLanguage, type Key } from "../i18n";
 import { refreshNudge, useNudge } from "./Assistant";
@@ -128,6 +130,7 @@ function ProfileButton({ view, kinds, menu, onMenu, onOpenProfile, onTour, onFor
                   <small>{t("profiles.followHelp")}</small>
                 </span>
               </label>
+              <SameProfile view={view} />
             </>
           )}
         </div>
@@ -136,10 +139,25 @@ function ProfileButton({ view, kinds, menu, onMenu, onOpenProfile, onTour, onFor
   );
 }
 
-/** The bar on top: the profile, the search over everything, help and what is attached. */
-export function Bar({ live, onFind, plain, ...profile }: ProfileProps & { live: LiveState; onFind: FindGo; plain?: boolean }) {
+/** On a further hub: the first one's profile, as every second hub had in 1.0, or its own. */
+function SameProfile({ view }: { view: EngineView }) {
+  const { hub, first } = useFurtherHub(view);
+  if (!hub) return null;
+  return (
+    <label className="check sh-auto" data-hub-same>
+      <input type="checkbox" checked={hub.same} onChange={(e) => api.hubSame(hub.id, e.target.checked).catch((err) => console.error("hub_same", err))} />
+      <span>
+        <b>{t("hubs.same", { name: first })}</b>
+        <small>{t("hubs.sameHelp")}</small>
+      </span>
+    </label>
+  );
+}
+
+/** The bar on top: the profile, the search over everything, help and what is attached (`modules`: on every hub). */
+export function Bar({ live, modules, onFind, plain, ...profile }: ProfileProps & { live: LiveState; modules: ModuleInfo[]; onFind: FindGo; plain?: boolean }) {
   useLanguage();
-  const count = live.deck.modules.filter((m) => m.kind !== "base").length;
+  const count = modules.filter((m) => m.kind !== "base").length;
   const orientation = live.deck.orientation;
   return (
     <header className="topbar sh-bar">
@@ -157,9 +175,14 @@ export function Bar({ live, onFind, plain, ...profile }: ProfileProps & { live: 
 }
 
 /** Everything about how the deck looks: its parts, the deck itself, the part's settings. */
-export function LookPlace({ part, onPart, deck, view, onUndo, onElements }: { part: LookPart; onPart: (p: LookPart) => void; deck: React.ReactNode; view: EngineView; onUndo: () => void; onElements?: () => void }) {
+export function LookPlace({ part, onPart, deck, strip, hub, slowed, view, onUndo, onElements }: { part: LookPart; onPart: (p: LookPart) => void; deck: React.ReactNode; strip?: React.ReactNode; hub: HubLook | null; slowed?: number; view: EngineView; onUndo: () => void; onElements?: () => void }) {
   useLanguage();
+  // a panel reads its settings when it is made: anew for another hub, and when a part is as the first hub's again
+  const [turn, setTurn] = useState(0);
+  const context = useMemo(() => ({ hub, again: () => setTurn((n) => n + 1) }), [hub?.id, hub?.first, hub?.own.join()]);
+  const key = `${hub?.id ?? ""}.${turn}`;
   return (
+    <HubContext.Provider value={context}>
     <main className="workspace sh-look">
       <nav className="settings-nav sh-parts" aria-label={t("place.look")}>
         {LOOK_PARTS.map(([id, name, icon]) => (
@@ -170,20 +193,23 @@ export function LookPlace({ part, onPart, deck, view, onUndo, onElements }: { pa
         ))}
       </nav>
       <section className="center">
+        {strip}
         <div className="deck-area">{deck}</div>
+        {slowed !== undefined && <p className="help hub-pace">{paceText(slowed)}</p>}
         {part === "scenes" && <SceneTools effects={view.profile?.effects} />}
       </section>
       {part === "scenes" ? (
         <LookScenes view={view} onUndo={onUndo} onElements={onElements} />
       ) : part === "saver" ? (
-        <SaverPanel view={view} />
+        <SaverPanel key={key} view={view} />
       ) : part === "motion" ? (
-        <MotionPanel />
+        <MotionPanel key={key} />
       ) : part === "controls" ? (
         <ControlsPanel />
       ) : (
-        <aside className="inspector sectioned" key={part}>
+        <aside className="inspector sectioned" key={part + key}>
           <PanelHead title={t(part === "text" ? "settings.text" : "settings.lightsScreens")} scope={<ScopeTag />} />
+          <HubPart part={part === "text" ? "text" : "lights"} />
           {part === "text" ? (
             <DeckTextSettings />
           ) : (
@@ -196,6 +222,7 @@ export function LookPlace({ part, onPart, deck, view, onUndo, onElements }: { pa
         </aside>
       )}
     </main>
+    </HubContext.Provider>
   );
 }
 

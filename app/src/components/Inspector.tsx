@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ControlRef, LiveState } from "../deck";
 import { KeyDesigner, type OtherKey } from "./KeyDesigner";
 import { audioChoices, withLook } from "../editing";
-import { themeTitle, actionFits, ADVANCED_PARAMS, api, BACKGROUNDS, COMMON_SHORTCUTS, controlId, hasState, inWindow, offeredActions, groupColour, newBinding, pressable, TURN_PARAMS, usePreview, withMonitorNames, type ActionDef, type Binding, type CutOut, type DialFace, type EngineView, type Gesture, type AppInfo, type InstalledItem, type Look, type Mode, type MonitorName, type ParamDef, type Step, STEP_CONDITIONS } from "../engine";
+import { themeTitle, actionFits, ADVANCED_PARAMS, api, BACKGROUNDS, COMMON_SHORTCUTS, controlId, hasState, inWindow, offeredActions, groupColour, newBinding, onKey, stepKey, stepsOnPress, pressable, canShow, showsOn, startShows, TURN_PARAMS, usePreview, withMonitorNames, type ActionDef, type Binding, type CutOut, type DialFace, type EngineView, type Gesture, type AppInfo, type InstalledItem, type Look, type Mode, type MonitorName, type ParamDef, type Step, STEP_CONDITIONS } from "../engine";
 import { actionName, localizeAction, specialKeyName, t, useLanguage, type Key } from "../i18n";
 import { installedMatches } from "../installed";
 import { ChangePanel } from "./Change";
@@ -893,6 +893,7 @@ export function NamedField({ id, value, onChange, what, arg }: { id: string; val
   type Name = { value: string; label: string };
   const [names, setNames] = useState<Name[] | null>(null);
   const [typing, setTyping] = useState(false);
+  const [looking, setLooking] = useState(false);
   const search = what === "twitch.category";
   const ask = useCallback((text?: string) => invoke<Name[] | null>("names_list", { what, arg: text ?? arg ?? null }).then(setNames, () => setNames(null)), [what, arg]);
   useEffect(() => {
@@ -903,6 +904,8 @@ export function NamedField({ id, value, onChange, what, arg }: { id: string; val
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask]);
   const service = SERVICE_NAMES[what.split(".")[0]] ?? what;
+  // what is looked for on the network or on this computer, and may have been switched on only now
+  const nearby = ["lamp", "battery", "camera"].includes(what.split(".")[0]);
   if (search) {
     // a search: type, and the matching names come as suggestions
     const listId = `${id}-names`;
@@ -938,7 +941,7 @@ export function NamedField({ id, value, onChange, what, arg }: { id: string; val
             {t("param.pickName")}
           </button>
         ) : (
-          <p className="help">{t("param.notConnected", { service })}</p>
+          <p className="help">{t(nearby ? "param.looking" : "param.notConnected", { service })}</p>
         )}
       </>
     );
@@ -954,9 +957,16 @@ export function NamedField({ id, value, onChange, what, arg }: { id: string; val
           </option>
         ))}
       </select>
-      <button type="button" className="link-btn" onClick={() => setTyping(true)}>
-        {t("param.typeName")}
-      </button>
+      <div className="row wrap">
+        <button type="button" className="link-btn" onClick={() => setTyping(true)}>
+          {t("param.typeName")}
+        </button>
+        {nearby && (
+          <button type="button" className="link-btn" disabled={looking} onClick={() => (setLooking(true), ask().finally(() => setLooking(false)))}>
+            {t(looking ? "param.looking" : "param.lookAgain")}
+          </button>
+        )}
+      </div>
     </>
   );
 }
@@ -1622,7 +1632,7 @@ export function Inspector({
   const module = live.deck.modules.find((m) => m.id === selected.module);
   const name = selected.kind === "dial" && selected.index === 0 ? t("control.dial") : `${t(`control.${selected.kind}`)} ${selected.index + 1}`;
   // a hold or double press is a press: only actions that react to one
-  const fitting = offeredActions(view.catalog).filter((a) => (activeGesture === "tap" ? actionFits(a, selected.kind) : a.inputs.includes("press"))).map(localizeAction);
+  const fitting = offeredActions(view.catalog).filter((a) => (activeGesture === "tap" ? actionFits(a, selected.kind) : a.inputs.includes("press") || (selected.kind === "keys" && stepsOnPress(a)))).map(localizeAction);
   const found = draft ? view.catalog?.actions.find((a) => a.id === draft.action) : undefined;
   const action: ActionDef | undefined = found && localizeAction(found);
   const update = (b: Binding | null, delay?: number) => {
@@ -1633,13 +1643,24 @@ export function Inspector({
   const service = draft && serviceOf(draft.action);
   const ready = service && services[service];
   const hasScreen = selected.kind === "keys" || selected.kind === "dial";
+  // a key's hold or double press that has something to show can put it on the key (issue #46)
+  const stackable = selected.kind === "keys" && activeGesture !== "tap" && !!draft && canShow(draft.action);
+  const shown = stackable && draft ? showsOn(activeGesture, draft) : "no";
   // the inputs that apply here: the ones most people set, and the rest under "More options"
   const shownParams = (draft ? action?.params ?? [] : [])
     .filter((p) => !p.when || p.when[1].includes(String(draft?.params[p.when[0]] ?? "")))
-    .filter((p) => !(TURN_PARAMS.has(p.key) && (selected.kind === "keys" || activeGesture !== "tap")));
+    .filter((p) => !(TURN_PARAMS.has(p.key) && (selected.kind === "keys" || activeGesture !== "tap")))
+    // a key's clock has digits alone
+    .filter((p) => !(p.key === "face" && draft?.action === "core.clock" && selected.kind === "keys"))
+    // a hold that shows does nothing else
+    .filter((p) => !(p.key === "press" && shown !== "no"));
+  // a key may do one step of what a knob turns; how large it is matters then, and only then
+  const steps = !!action && selected.kind === "keys" && stepsOnPress(action);
+  const way = steps ? Math.sign(Number(draft?.params.turnOnPress ?? 0)) : 0;
+  const size = (p: ParamDef) => steps && (p.key === "step" || p.key === "amount");
   const isAdvanced = (p: ParamDef) => ADVANCED_PARAMS.has(p.key) || ADVANCED_PARAMS.has(`${draft?.action}:${p.key}`);
-  const basic = shownParams.filter((p) => !isAdvanced(p));
-  const advanced = shownParams.filter(isAdvanced);
+  const basic = shownParams.filter((p) => !isAdvanced(p) && !size(p));
+  const advanced = shownParams.filter((p) => isAdvanced(p) && !size(p));
   // what this deck's other controls do and fits here: copied as it is, look and all
   const others: Binding[] = [];
   const seen = new Set<string>();
@@ -1651,15 +1672,20 @@ export function Inspector({
     others.push(b);
   }
   const pickAction = (def: ActionDef) => {
-    const fresh = newBinding(def);
+    const fresh = onKey(def, newBinding(def), selected.kind);
     // a key starts in the profile's own style, when it has one (the full key editor sets it)
     if (selected.kind === "keys" && profile?.keyStyle) fresh.look = withTemplate(fresh.look, profile.keyStyle);
+    // what a hold shows starts in its key's own colours
+    const under = selected.kind === "keys" && canShow(def.id) && activeGesture !== "tap" ? profile?.controls[controlId(selected.kind, selected.index, page)] : undefined;
+    if (under) fresh.look = withLook(fresh.look, under.look);
+    const shows = selected.kind === "keys" ? ((draft && canShow(draft.action) && draft.look.shows) || startShows(activeGesture, def.id)) : undefined;
+    fresh.look.shows = canShow(def.id) ? shows : undefined;
     // the label and icon say what the control does, so they follow the new action; the
     // colors, style and picture the user picked stay (Ctrl+Z brings the old label back)
     // the group's colour follows, too, unless he gave the icon one of his own
     const own = draft?.look.iconColor && draft.look.iconColor !== groupColour(draft.action);
     const colour = draft && !own && fresh.look.iconColor && (draft.look.iconColor || !draft.look.bg) ? { iconColor: fresh.look.iconColor } : {};
-    update({ ...fresh, look: draft ? { ...draft.look, label: fresh.look.label, icon: fresh.look.icon, ...colour } : fresh.look }, 0);
+    update({ ...fresh, look: draft ? { ...draft.look, label: fresh.look.label, icon: fresh.look.icon, ...colour, shows: fresh.look.shows } : fresh.look }, 0);
     setChoosing(false);
   };
   const suggestions = (bound: boolean) =>
@@ -1719,7 +1745,8 @@ export function Inspector({
       )}
       {/* press, hold and double press always in one place, a plus on what is not set (the great review, 2026-12-22, his "Poprawiaj
           wszystko"; before, his 7a: links under the action until one was set) */}
-      {canGesture && (showGestureTabs || (draft && !choosing)) && (
+      {/* a lamp has the press for "press and turn": it hears no hold of its own */}
+      {canGesture && (showGestureTabs || (draft && !choosing && draft.action !== "core.lamp")) && (
         <div className="gesture-tabs seg" role="tablist" aria-label={t("inspector.gesture")}>
           {GESTURES.map(([g, label]) => {
             const bound = !!profile?.controls[controlId(selected.kind, selected.index, page, g)];
@@ -1803,6 +1830,20 @@ export function Inspector({
       </div>
       {draft && !choosing && service && ready && <ServiceLine id={service} state={ready} onService={onService} />}
 
+      {stackable && draft && !choosing && (
+        <div className="field" id="shows">
+          <span className="label">{t("shows.title")}</span>
+          <div className="seg full" role="radiogroup" aria-label={t("shows.title")}>
+            {(activeGesture === "hold" ? (["held", "stays", "no"] as const) : (["stays", "no"] as const)).map((s) => (
+              <button key={s} type="button" role="radio" aria-checked={shown === s} className={`tab${shown === s ? " is-active" : ""}`} onClick={() => update({ ...draft, look: { ...draft.look, shows: s } }, 0)}>
+                {t(`shows.${s}`)}
+              </button>
+            ))}
+          </div>
+          <p className="help">{t(shown === "stays" ? (activeGesture === "hold" ? "shows.staysHold" : "shows.staysDouble") : shown === "held" ? "shows.heldHelp" : "shows.noHelp")}</p>
+        </div>
+      )}
+
       {draft &&
         !choosing &&
         basic.map((p) => (
@@ -1817,6 +1858,23 @@ export function Inspector({
               onPicked={(v, look) => update({ ...draft, params: { ...draft.params, [p.key]: v }, look: { ...draft.look, label: look.label, ...(look.image ? { image: look.image } : {}), ...(look.icon ? { icon: look.icon, image: undefined } : {}) } })}
             />
           ))}
+
+      {draft && action && !choosing && steps && (
+        <>
+          <label className="field">
+            <span className="label">{t("step.press")}</span>
+            <select id="step-press" className="input" value={way} onChange={(e) => update(stepKey(action, draft, Number(e.target.value)), 0)}>
+              {action.inputs.includes("press") && <option value={0}>{t(draft.action === "core.volume" ? "step.mutes" : draft.action === "midi.cc" ? "step.sends" : draft.action === "core.camera" ? "step.own" : "step.switches")}</option>}
+              <option value={1}>{t("step.up")}</option>
+              <option value={-1}>{t("step.down")}</option>
+            </select>
+          </label>
+          {way !== 0 &&
+            shownParams.filter(size).map((p) => (
+              <ParamField key={p.key} def={{ ...p, label: t("step.size", { unit: /\([^)]+\)$/.exec(p.label)?.[0] ?? "" }).trim() }} value={draft.params[p.key]} view={view} siblings={draft.params} onChange={(v) => update(stepKey(action, draft, way, { [p.key]: v }))} />
+            ))}
+        </>
+      )}
 
       {/* a Stream Deck plugin's own settings page */}
       {draft && !choosing && control && draft.action.includes("/") && <SdInspector key={`${control}|${draft.action}`} control={control} action={draft.action} settings={draft.params} />}
@@ -1849,7 +1907,7 @@ export function Inspector({
       {profile && draft && !choosing && activeGesture === "tap" && selected.kind === "dial" && <DialLooks bound onPick={(b) => update(b, 0)} />}
       </div>
 
-      {draft && !choosing && activeGesture === "tap" && (
+      {draft && !choosing && (activeGesture === "tap" || shown !== "no") && (
         <div className="sec">
           <h3 className="sec-title">{t("inspector.look")}</h3>
       {draft && !hasScreen && activeGesture === "tap" && <ControlLook
@@ -1859,15 +1917,15 @@ export function Inspector({
           onChange={(look) => update({ ...draft, look })}
         />}
 
-      {draft && hasScreen && activeGesture === "tap" && (
+      {draft && hasScreen && (activeGesture === "tap" || shown !== "no") && (
         <LookEditor
           program={draft.action === "core.launch" && /\.exe"?$/i.test(String(draft.params.target ?? "").trim()) ? String(draft.params.target) : undefined}
           look={draft.look}
           screen={selected.kind === "dial" ? "dial" : "key"}
           view={view}
           onChange={(look) => update({ ...draft, look })}
-          others={selected.kind === "keys" ? otherKeys : []}
-          onOpenStudio={selected.kind === "keys" && onOpenStudio && control ? () => (saver.flush(), onOpenStudio(control)) : undefined}
+          others={selected.kind === "keys" && activeGesture === "tap" ? otherKeys : []}
+          onOpenStudio={selected.kind === "keys" && activeGesture === "tap" && onOpenStudio && control ? () => (saver.flush(), onOpenStudio(control)) : undefined}
           onApplyTo={(ids) => {
             if (!profile) return Promise.resolve();
             const changes = Object.fromEntries(ids.filter((id) => profile.controls[id]).map((id) => [id, { ...profile.controls[id], look: withLook(profile.controls[id].look ?? {}, draft.look ?? {}) }]));

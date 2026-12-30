@@ -21,6 +21,8 @@ interface Report {
   features: string[];
   actions: Record<string, { set: number; used: number; failed: number }>;
   errors: Record<string, number>;
+  /** Since 1.1.0, not for who kept the shorter report. */
+  faults?: Record<string, number>;
   crashes: number;
   /** Since 0.3.0, after a yes to it. */
   places?: Record<string, number>;
@@ -88,7 +90,7 @@ function Decide({ asks, more, onAnswer, onClose }: { asks: boolean; more?: boole
         ...(report.programs ? [["insights.row.programs", Object.keys(report.programs).sort((a, b) => Number(a === "other") - Number(b === "other")).map((p) => (p === "other" ? t("insights.otherPrograms", { n: report.programs?.other ?? 0 }) : p)).join(", ") || t("insights.none")] as [Key, string]] : []),
         ...(report.start ? [["insights.row.start", t(`insights.start.${report.start}` as Key)] as [Key, string]] : []),
         ["insights.row.settings", t("insights.settingsValue", { n: report.features.length, profiles: report.profiles })],
-        ["insights.row.errors", t("insights.errorsValue", { n: sum(report.errors), crashes: report.crashes })],
+        ["insights.row.errors", t(report.faults ? "insights.errorsWider" : "insights.errorsValue", { n: sum(report.errors), crashes: report.crashes })],
       ]
     : [];
   return (
@@ -126,7 +128,7 @@ function Decide({ asks, more, onAnswer, onClose }: { asks: boolean; more?: boole
         <span>{t("insights.never")}</span>
       </p>
       {report && (
-        <details className="insights-exact">
+        <details className="insights-exact" onToggle={(e) => e.currentTarget.open && e.currentTarget.scrollIntoView({ block: "nearest" })}>
           <summary>{t("insights.exact")}</summary>
           <pre>{JSON.stringify(report, null, 2)}</pre>
         </details>

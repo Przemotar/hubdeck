@@ -34,6 +34,15 @@ pub fn shell_open(target: &str) -> Result<(), String> {
     platform::shell_open(target).map_err(|e| format!("cannot open \"{target}\": {e}"))
 }
 
+/// What the system says of its error number `code`, in its own language: to tell which one a message is. None elsewhere than on
+/// Windows, where the messages are HubDeck's own.
+pub fn says(code: u32) -> Option<String> {
+    #[cfg(windows)]
+    return Some(windows::core::HRESULT::from_win32(code).message()).filter(|m| !m.is_empty());
+    #[cfg(not(windows))]
+    return (code == u32::MAX).then(String::new);
+}
+
 /// [`shell_open`] on a thread made for this one call: Windows wants COM there (some programs' own openers
 /// use it) and to be done before the thread ends.
 pub fn shell_open_beside(target: &str) -> Result<(), String> {

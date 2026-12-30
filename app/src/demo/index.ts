@@ -210,7 +210,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   icon_materials: () => materials,
   deck_fonts: () => ["Arial", "Meiryo", "Segoe UI", "Yu Gothic"],
   dock_hidden: () => false,
-  motion_get: () => ({ page: true, kind: "cards", speed: 100, around: true, song: true, songSeconds: 3, songColours: true, moments: { on: true, call: true, shot: true, claude: false, download: true, timer: true, song: true } }),
+  motion_get: () => ({ page: true, kind: "cards", speed: 100, around: true, song: true, songSeconds: 3, songColours: true, songAny: false, moments: { on: true, call: true, shot: true, claude: false, download: true, timer: true, song: true } }),
   motion_set: () => null,
   screens_get: () => ({ brightness: 100, blankAfterMinutes: 0, blankWhenLocked: true }),
   integrations_get: () => ({ obsUrl: "ws://127.0.0.1:4455", obsPasswordSet: true, obsConnected: true, haUrl: "http://homeassistant.local:8123", haTokenSet: true, streamlabsUrl: "ws://127.0.0.1:59650", streamlabsTokenSet: false }),
@@ -241,7 +241,13 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   calibration_start: () => ({ geometry: { x0: 0, y0: 0, dx: 100, dy: 99, w: 79, h: 75 }, selected: 1 }),
   calibration_set: () => null,
   calibration_stop: () => null,
-  twitch_status: () => [false, false],
+  // `?twitch=on`: signed in, `built`: a build with an ID of HubDeck's; a sign-in answers by the first letter of the ID
+  twitch_status: () => ({ clientId: "", builtIn: demoParam("twitch") === "built", connected: demoParam("twitch") === "on" }),
+  twitch_connect: ({ clientId }) => new Promise((done, fail) => window.setTimeout(() => {
+    const trouble = ({ t: "type", i: "id", e: "expired", d: "denied", o: "offline" } as Record<string, string>)[String(clientId)[0]];
+    if (trouble) fail(trouble);
+    else done("Anna");
+  }, 700)),
   "plugin:app|version": () => "0.1.0",
   "plugin:opener|open_url": () => null,
   update_settings_get: () => [true, true, true],
@@ -275,6 +281,9 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     const same = (xs: string[]) => xs.map((x) => ({ value: x, label: x }));
     const lists: Record<string, { value: string; label: string }[]> = {
       "monitor.physical": [{ value: "1", label: "DELL U2723QE" }, { value: "2", label: "" }],
+      "lamp.any": [{ value: "elgato:192.168.1.21", label: "Key Light (Elgato)" }, { value: "hue:192.168.1.5/grouped_light/1", label: "Living room (Hue, room)" }, { value: "hue:192.168.1.5/light/2", label: "Desk (Hue)" }, { value: "govee:192.168.1.23", label: "Govee H618A (192.168.1.23)" }],
+      "camera.device": same(["Webcam"]),
+      "battery.device": [{ value: "Mouse", label: "Mouse (72 %)" }, { value: "Headset", label: "Headset (18 %)" }],
       "obs.scene": same(["Starting soon", "Live", "Be right back", "Ending"]),
       "obs.input": same(["Mic/Aux", "Desktop Audio", "Camera", "Game capture"]),
       "obs.transition": same(["Cut", "Fade", "Stinger"]),
@@ -500,6 +509,8 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   insights_get: () => ({ available: !!demoParam("insights"), on: demoParam("insights") === "on", ask: demoParam("insights") === "ask", wider: demoParam("insights") !== "more", askWider: demoParam("insights") === "more", sent: null }),
   insights_wider: () => null,
   insights_place: () => null,
+  insights_step: ({ step }) => void ((window as unknown as { __steps?: unknown[] }).__steps ??= []).push(step),
+  insights_first_start: ({ at }) => void ((window as unknown as { __steps?: unknown[] }).__steps ??= []).push(`first.${at}`),
   // `&letter=due`: the author's card comes by itself; `&letter=fail`: a message does not go through
   letter_due: () => demoParam("letter") === "due",
   letter_shown: () => null,

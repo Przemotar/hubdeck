@@ -122,6 +122,13 @@ the table read); VEGAS executable names (`vegas230.exe`, `vegas220.exe`, `vegas2
 2026 list; **all CapCut keys except I, O and Ctrl+B** (CapCut > Menu > Keyboard shortcuts). Where an
 editor differs, change the key in the inspector.
 
+## PowerPoint (built 2026-12-29)
+
+The show on the keys (from the start, from this slide, presenter view, black screen, end), previous and next slide, laser, pen and
+eraser, four keys for editing; the dial counts down the time left (20 minutes, turning sets it, it does not ring aloud), knob 1 and
+roller 1 turn slides. Only shortcuts of Microsoft's two lists (`shortcuts.json`, a test holds them to it). Not tried in PowerPoint
+itself.
+
 ## Sim panel (built 2026-10-12)
 
 The deck as one virtual joystick through vJoy (Windows; the user installs vJoy, HubDeck never

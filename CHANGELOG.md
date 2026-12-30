@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.1.0
+
+- **More than one hub** (several of you asked). Up to eight, each with its own name, lights, profiles, pages, scene and screensaver, turned the way
+  it stands. They are above the deck in the window: click one, or press a key on it. If a program has a profile on two hubs, both change. With one
+  hub nothing looks or works differently. We have only one here, so tell me how two or three do.
+- **Lamps on a knob, without Home Assistant**: Elgato Key Light, Philips Hue and Govee. Turn for the brightness, press and turn for the warmth or the
+  color. It all stays on your network.
+- **Twitch**: chat, clips, ads, title, markers and more. You make a free app of your own on Twitch once; the window takes you through it in about
+  three minutes. The lamps, Twitch and the recorders below (all but OBS) were tried against stand-ins only: tell me if yours does not work.
+- **Save a clip, with proof.** The key starts the save in NVIDIA, Medal, Game Bar or OBS and says *saved* only when the file is really there.
+- **Your camera on knobs** (Windows): zoom, brightness, focus and warmth, also while a call or OBS uses it.
+- **Hold an empty key and it keeps the place you are at**: the page in your browser, the folder or the program. The key gets an icon and
+  a name. Press it later and you are back: a tab that is still open comes to the front, a closed one opens again. Pages work in Firefox,
+  Chrome, Edge and their relatives on Windows; on a Mac and on Linux it keeps the program.
+- **A key now says what is going on.** While a program takes its time to open, a light runs round its key, and a second press does not
+  open it twice. When something did not work, the dial says why.
+- **One key can show two things** (asked for by heakasr, #46). Give a clock, a sensor, the weather or another live value to a key's hold: it
+  is on the key while you hold it, and your own picture is back when you let go. Or let it stay until you hold the key again. A double press
+  switches it. A hold you set up before keeps doing what it did; *Picture on the key* in its settings changes that.
+- **A new scene: Teardown.** The deck with its lid off: a copper coil, a relay, a glowing tube, an opened chip with gold wires, and a moth.
+  Press a key and its part answers. It has a picture of its own on the dial.
+- **Turn through your pages, and put them in your own order** (by @redaws00, #44). Give *Next page* to a knob, a roller or the dial: one
+  way goes forward, the other back, and the dial says which page you are on. In the window, drag a page's tab to move it.
+- **The plain dial is the start for new decks** (you voted for it on Discord). Pick a sound device, a mode, a profile or a page and it now
+  shows what is next to it, on a smooth turntable, where it had one word. Your own deck keeps the look it has; steel or plain is in Look >
+  Icons and text.
+- **What the dial tells you looks like the rest of it**: a call, a download, a timer, a question or a problem has a solid icon and a ring of light.
+- **A new song's cover and colors come from music programs only** (Wesley on Discord). A YouTube video or a Twitch stream no longer changes
+  your deck. Want it back? Look > Motion > *New song shows its cover*. A knob with a color of its own now keeps it.
+- **Voicemod's Stream Deck plugin shows its voices and sounds** in the key's settings (found by Helium.exe on Discord). Their lists stayed empty; other
+  plugins made the same way get theirs, too.
+- **Small things for your keys**: a counter whose number OBS can show, network and disk traffic, a window put in its place, one step of a volume on a plain
+  key, a ready deck for PowerPoint, the battery of a mouse or a wireless pad, and the frames your OBS stream loses.
+- **Search knows more words**: "volume mixer", "cpu temp" or "world clock" now find what HubDeck has.
+- **OBS keys tell the truth from the start.** A key for a source or a filter knows whether it is on before you press it, and it keeps up when
+  you change the scene collection. If OBS closes while it records, the key no longer says it does. And no more error about a source without sound.
+- **Linux: a .deb and an .rpm** (asked for by Kengetsu on Discord). No more building from the source: the package brings the rule that
+  lets you use the deck, and updates install from the window. For Ubuntu 22.04, Debian 12, Fedora 43 and newer. Still experimental.
+- **Privacy**: the coffee button on the card from me now counts how often it is pressed a day, and nothing about who. If you send usage
+  reports, HubDeck asks once whether they may also say which windows and cards come up and what you press in them. The reports now also say
+  what failed and how (a kind of module, your system's error number), so faults can be found without asking you. All of it is in PRIVACY.md.
+
 ## 1.0.1
 
 - **Your own picture or GIF on the dial stays there during a call.** "Mic is on" now covers it for 8 seconds, so you can still mute, and

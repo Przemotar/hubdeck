@@ -334,6 +334,7 @@ pub fn profile_for_app(engine: State<'_, Engine>, exe: String, name: String, tar
     }
     let name = if name.trim().is_empty() { stem(&exe) } else { name.trim().to_string() };
     let profile = for_app(&exe, &name, &target, picture, kinds.as_deref());
+    let profile = engine.lock().for_window(profile);
     engine.lock().store.save_profile(profile.clone()).map_err(|e| e.to_string())?;
     engine.changed();
     Ok(profile)

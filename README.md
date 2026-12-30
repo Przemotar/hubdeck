@@ -21,7 +21,7 @@
 <p align="center">
   <a href="https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-windows-x64-setup.exe"><b>Download for Windows</b></a> ·
   <a href="https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-macos.dmg"><b>Download for macOS</b></a> ·
-  <a href="#install">Linux (from source)</a> ·
+  <a href="#install">Linux (.deb, .rpm)</a> ·
   <a href="https://przemotar.github.io/hubdeck/">Website</a> ·
   <a href="#faq">FAQ</a>
 </p>
@@ -56,8 +56,8 @@ HubDeck and start the official app; your modules are unchanged.
 | 2 rollers | ✓ | ✓ | ✓ |
 
 Checked module by module on real hardware (Linux on Fedora 44 / KDE Wayland). Attach and take off
-modules while HubDeck runs; it finds where each one sits and how it is turned. One base at a time
-for now.
+modules while HubDeck runs; it finds where each one sits and how it is turned. Up to eight bases
+at once, each with its own lights, profiles and scene (tried here with one real base and simulated ones).
 
 ## Highlights
 
@@ -131,8 +131,19 @@ On macOS 14 and older, right-click HubDeck in Applications and choose *Open* als
 shortcuts and type text from the deck, allow HubDeck in Privacy & Security > Accessibility; the
 app asks for it with a button. Setting one app's own volume (macOS 14.2 or later) asks once for
 System Audio Recording: HubDeck plays that app's sound at the level you set and records nothing.
-**Linux** (x86-64, experimental): there is no installer yet. Build it from the source (below) and
-let your user open the deck's USB ids:
+**Linux** (x86-64, experimental): [.deb](https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-linux-x64.deb) for Ubuntu 22.04, Debian 12 and newer,
+[.rpm](https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-linux-x64.rpm) for Fedora:
+
+```sh
+sudo apt install ./HubDeck-linux-x64.deb    # Ubuntu, Debian
+sudo dnf install ./HubDeck-linux-x64.rpm    # Fedora
+```
+
+The package brings the udev rule that lets you use the deck, and HubDeck updates itself through `apt` or `dnf` when you
+click *Install and restart*. To take it off: `sudo apt remove hub-deck` or `sudo dnf remove hub-deck`.
+
+Anywhere else, build it from the source (below) and let your user open the deck's USB ids yourself. A copy built from the
+source does not update itself.
 
 ```sh
 sudo install -m 644 packaging/linux/70-masterhub.rules /etc/udev/rules.d/
@@ -140,8 +151,8 @@ sudo rm -f /etc/udev/rules.d/99-masterhub.rules   # the old name, which granted 
 sudo udevadm control --reload && sudo udevadm trigger
 ```
 
-On NVIDIA under Wayland, if the window opens empty or black (a WebKitGTK issue), start HubDeck with
-`WEBKIT_DISABLE_DMABUF_RENDERER=1` (confirmed by a user on Nobara, 2026-11).
+On NVIDIA under Wayland a WebKitGTK window can open empty or black. HubDeck now starts with
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` there by itself, which mended it for a user on Nobara (2026-11).
 
 The whole deck works: keys, dial, knobs, faders, rollers and the base's light. So do system and
 per-app volume, microphone mute, media keys and now-playing with cover art (MPRIS), the installed
@@ -159,7 +170,7 @@ Close the official MasterHUB app first: two apps cannot drive the deck at once.
 |---|---|---|
 | Windows 10 and 11 | built and tested by CI | checked before every release (modules, window, a soak of memory and CPU) |
 | macOS 12 or later | built, signed and tested by CI | checked every few weeks; last: 2026-12-24, 1.0.0 before its release |
-| Linux (experimental) | built and tested by CI | checked on a real deck: every module, keys and dial drawn, LEDs, volume, media, apps and icons, virtual keyboard (`hubdeck cli doctor`) (2026-11-09) |
+| Linux (experimental) | built and tested by CI; the packages are installed, started and updated on clean Ubuntu, Debian and Fedora | checked on a real deck: every module, keys and dial drawn, LEDs, volume, media, apps and icons, virtual keyboard (`hubdeck cli doctor`) (2026-11-09) |
 
 Something wrong on a Mac? Please [open an issue](https://github.com/Przemotar/hubdeck/issues): Mac
 reports are checked on a deck first.
@@ -174,7 +185,11 @@ reports are checked on a deck first.
 - Elgato Marketplace plugins with copy protection do not run, also when the Stream Deck app has
   them (Elgato keeps their files encrypted on disk); the catalog says which ones come only through
   Elgato's app. Plugins from their authors' own pages run.
-- Twitch sign-in is off until the app registration is done. Linux: monitor brightness works on KDE Plasma
+- Elgato, Hue and Govee lamps, Twitch, and clips in NVIDIA, Medal and Game Bar were tried against stand-ins so far, not the real
+  thing. The battery of ordinary Bluetooth headphones does not show: Windows has no documented way to ask for it.
+- Twitch asks for a free app of your own on its site; HubDeck leads you through it step by step (about
+  three minutes, once).
+- Linux: monitor brightness works on KDE Plasma
   only; the udev rule above must be installed for the deck and for typing, hotkeys and scrolling.
 - A module that drops off USB when you press it (Windows plays its unplug sound, the keys go blank
   for a moment) has a loose contact with the base: take it off and put it back firmly.
@@ -184,8 +199,7 @@ reports are checked on a deck first.
 <details>
 <summary><b>Everything in detail</b> (modules, profiles, actions, plugins, the first minutes, what it does by itself, integrations, lights, looks, ready-made profiles, safety)</summary>
 
-Coming next: Twitch actions (built, waiting for the app's Twitch
-registration), a shared profiles gallery, more than one base.
+Coming next: a shared profiles gallery.
 
 **Deck and modules**
 - Every module: 15 keys, dial with its 240x240 screen, knobs, faders, rollers and the base. Attach and
@@ -193,6 +207,8 @@ registration), a shared profiles gallery, more than one base.
 - The window draws your deck as it is on the desk, live: the very pictures the keys and the dial
   get (clocks, values, covers), LED colors and the edge light. Press, turn or slide anything to
   select it.
+- Several hubs (bases): small above the deck in the window, each turned as it stands. Every one has its own name, lights, profiles,
+  pages, scene and screensaver, or the first one's.
 - Modules you own but have not attached stay on a shelf beside the deck, still editable.
 
 **Profiles that follow you**
@@ -206,13 +222,15 @@ registration), a shared profiles gallery, more than one base.
   one-click restore; import of profiles exported by the official app (`.mhz`, beta).
 
 **Actions**
+- Save a clip in NVIDIA, Medal, Game Bar or OBS, with *saved* on the key only when the file is there; a counter whose number OBS can
+  read; a window put in its place (Windows); your webcam's zoom, brightness, focus and warmth on knobs (Windows).
 - Open apps, files and websites (with the app's own icon), run commands, hotkeys (F13-F24, media
   keys, and a mode that games can read), type text, scroll.
 - System, per-app, "app in front" and microphone volume (per app on macOS 14.2 or later); microphone mute for every app; switch the
   speakers or microphone; play sounds (a small soundboard).
 - Multimedia (play, pause, tracks), now playing with cover art, seek in 12 players; monitor brightness (DDC/CI),
   and on Windows the monitor's input and volume;
-  system monitor (CPU, memory, GPU, temperatures, on macOS too); clock and timer; deck brightness.
+  system monitor (CPU, memory, GPU, temperatures, on macOS too; network and disk traffic); the battery of a mouse or a wireless pad; clock and timer; deck brightness.
 - On the dial for fun and focus: Mochi, a pet that gets hungry, sleepy and happy (with a picture of
   your own as its body if you like), Pomodoro and the weather; screensavers for the whole deck.
 
@@ -253,7 +271,9 @@ registration), a shared profiles gallery, more than one base.
 
 **Integrations**
 - OBS Studio and Streamlabs Desktop: scenes, record, stream, replay, sources, mixer, with the live
-  state on the keys.
+  state on the keys, and the frames your OBS stream loses.
+- Twitch through a free app of your own: chat, clips, ads, title, markers.
+- Lamps on your network without Home Assistant: Elgato Key Light, Philips Hue, Govee.
 - Spotify (like, playlists; with Spotify Premium, through a free developer app of your own), Home Assistant (devices, scenes, lights, services), MIDI to any DAW.
 - Claude Code: a key per coding session that shows whether it works, needs your permission or
   waits for you. Only the state and the project folder name are sent; never your prompts.
@@ -309,7 +329,7 @@ registration), a shared profiles gallery, more than one base.
 
 ![The Look page: the Gingerbread Village behind the keys and on the dial, and the list of scenes on the right](docs/images/hubdeck-living-deck.png)
 
-**[Try the 19 scenes on a drawn deck](https://przemotar.github.io/hubdeck/#living-deck)**, or see how the
+**[Try the 20 scenes on a drawn deck](https://przemotar.github.io/hubdeck/#living-deck)**, or see how the
 **[Gingerbread Village](https://przemotar.github.io/hubdeck/village/)** is made of nothing but code.
 
 The keys module can be one picture instead of fifteen squares. A scene is drawn live behind your
@@ -321,6 +341,7 @@ stay readable.
 Open **Look > Living deck** in the window. A click puts a scene on your deck at once, with its colors on the edge light, and
 **Undo** takes it back. The scenes:
 
+- **Teardown**: the deck with its lid off, large parts under a swaying lamp; a press makes the part answer
 - **Clockwork**: a brass watch movement at the edges of the keys, its balance wheel on the dial; a press winds the train
 - **Aquarium**, **Fireplace**, **Lava Lamp** and **Summer Night**: a reef in late light, a hearth with a kettle and a cat, the
   inside of a lamp from very near, a meadow with fireflies
@@ -383,8 +404,8 @@ GitHub Actions, and each release lists the files' SHA-256. The source is all her
 [PRIVACY.md](PRIVACY.md) lists everything that can go online.
 
 **Linux?**
-Experimental, and checked on a real deck (Fedora 44 / KDE Wayland). Build it from the source below
-and install `packaging/linux/70-masterhub.rules`; the deck and its system integrations (volume,
+Experimental, and checked on a real deck (Fedora 44 / KDE Wayland). There is a .deb and an .rpm
+([Install](#install)); the deck and its system integrations (volume,
 media, apps, idle/lock, typing) work; monitor brightness on KDE Plasma only. `hubdeck cli doctor` reports what
 the machine supports. The System monitor reads the kernel's sensors: CPU temperature, AMD GPU load,
 temperature and memory, and Intel GPU temperature where the driver gives one (not Intel's load).

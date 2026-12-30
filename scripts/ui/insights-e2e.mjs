@@ -19,7 +19,7 @@ const shots = path.join(root, "logs", "insights-e2e");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 for (const d of [dir, shots]) (fs.rmSync(d, { recursive: true, force: true }), fs.mkdirSync(d, { recursive: true }));
 for (const item of ["profiles", "images", "settings.json", "placements.json", "nudges.json", "usage.json"]) if (fs.existsSync(path.join(real, item))) fs.cpSync(path.join(real, item), path.join(dir, item), { recursive: true });
-fs.writeFileSync(path.join(dir, "last-crash.json"), JSON.stringify({ at: "2026-12-17 01:00:00", restarted: true, panic: "panic in thread engine: panicked at app\\src-tauri\\src\\engine\\canvas.rs:77:5:", log: ["a line"] }));
+fs.writeFileSync(path.join(dir, "last-crash.json"), JSON.stringify({ at: "2026-12-17 01:00:00", restarted: true, exit: "c0000005", ranSeconds: 7, panic: "panic in thread engine: panicked at app\\src-tauri\\src\\engine\\canvas.rs:77:5:", log: ["a line"] }));
 
 // a harmless key to press: the profile in use, its first key goes to the main page, no switching by apps
 {
@@ -46,7 +46,9 @@ for (let i = 0; i < 60 && !fs.existsSync(path.join(dir, "api-http-port")); i++) 
 await sleep(1500);
 let browser;
 try {
-  browser = await chromium.connectOverCDP("http://127.0.0.1:9499");
+  // a busy PC takes its time to open the window's port
+  for (let i = 0; i < 60 && !browser; i++) browser = await chromium.connectOverCDP("http://127.0.0.1:9499").catch(() => sleep(1000));
+  if (!browser) throw new Error("the window's port did not open in a minute");
   let win;
   for (let i = 0; i < 40 && !win; i++) {
     win = browser.contexts()[0]?.pages().find((p) => /tauri.localhost|localhost:1460/.test(p.url()));
@@ -58,6 +60,9 @@ try {
     const b = win.getByRole("button", { name }).first();
     if (await b.isVisible().catch(() => false)) (await b.click(), await sleep(600));
   }
+  // the crash stands first, the question waits behind "N more"
+  const more = win.getByRole("button", { name: /^(\d+ more|jeszcze \d+)$/ }).first();
+  if (await more.isVisible().catch(() => false)) (await more.click(), await sleep(400));
   const before = sql("SELECT count(*) n FROM crashes")[0].n;
   const see = win.getByRole("button", { name: /^(See what is sent|Zobacz, co wysyła)$/ });
   check("the question is there", await see.isVisible());
@@ -68,6 +73,7 @@ try {
   await dialog.locator("summary").click();
   const shown = JSON.parse(await dialog.locator("pre").innerText());
   await win.screenshot({ path: path.join(shots, "2-report.png") });
+  check("the report would say what failed and how", typeof shown.faults === "object", JSON.stringify(shown.faults));
   // nothing of the owner's own words: profile names, labels, apps
   const words = new Set();
   for (const f of fs.readdirSync(path.join(dir, "profiles")).filter((f) => f.endsWith(".json"))) {

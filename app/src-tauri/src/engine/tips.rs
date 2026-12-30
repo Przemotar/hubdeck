@@ -149,9 +149,12 @@ pub fn tip_get(engine: tauri::State<'_, Engine>) -> Option<String> {
 #[tauri::command]
 pub fn tip_answer(engine: tauri::State<'_, Engine>, id: String, keep: bool) -> Result<(), String> {
     if !keep {
-        let mut motion = engine.lock().store.settings.motion.clone();
+        let mut motion = {
+            let s = engine.lock();
+            s.store.settings.motion_on(s.window())
+        };
         *switch(&mut motion, &id).ok_or("unknown tip")? = false;
-        super::commands::motion_set(engine, motion)?;
+        super::commands::motion_set(engine, motion, None)?;
     }
     with(|f| {
         f.said.insert(id, keep);

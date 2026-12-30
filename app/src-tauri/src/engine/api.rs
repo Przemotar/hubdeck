@@ -33,8 +33,29 @@ pub fn kinds_from<'a>(attached: impl IntoIterator<Item = &'a str>, placement_key
     ModuleKinds { attached: pick(&|k| attached.contains(&k)), owned: pick(&|k| attached.contains(&k) || remembered.contains(&k)) }
 }
 
-/// The user's module kinds now.
+/// The module kinds of the hub the window shows, which with one hub is all there is: a further hub's profiles are made for what is
+/// on it.
 pub fn module_kinds(app: &AppHandle) -> ModuleKinds {
+    let shown = modules_shown(app);
+    if shown.iter().all(|m| m.hub.is_none()) {
+        return all_kinds(app);
+    }
+    kinds_from(shown.iter().map(|m| m.kind), [])
+}
+
+/// The modules of the hub the window shows; the first hub's when that one has none.
+fn modules_shown(app: &AppHandle) -> Vec<crate::deck::ModuleInfo> {
+    let Some(deck) = app.try_state::<Deck>().map(|d| d.snapshot()) else { return Vec::new() };
+    let hub = app.try_state::<Engine>().and_then(|e| {
+        let s = e.lock();
+        (s.hubs() > 1).then(|| s.on[s.window].id.clone())
+    });
+    let on: Vec<_> = deck.modules.iter().filter(|m| hub.is_none() || m.hub == hub).cloned().collect();
+    if on.is_empty() { deck.modules.clone() } else { on }
+}
+
+/// The user's module kinds now, of all hubs.
+fn all_kinds(app: &AppHandle) -> ModuleKinds {
     let attached: Vec<&'static str> = app.try_state::<Deck>().map(|d| d.snapshot().modules.iter().map(|m| m.kind).collect()).unwrap_or_default();
     let keys: Vec<String> = app.try_state::<Placements>().map(|p| p.all().into_keys().collect()).unwrap_or_default();
     kinds_from(attached, keys.iter().map(String::as_str))
@@ -210,9 +231,37 @@ pub fn handle(app: &AppHandle, method: &str, path: &str, body: &str) -> Option<(
         ("GET", ["ask", id]) => engine().and_then(|e| ask_answer(&e, id)),
         ("GET", ["controls"]) => engine().map(|e| controls(&e)),
         ("POST", ["test", "input"]) if crate::automation::get().is_some() => body_json(body).and_then(|b| test_input(app, &b)),
+        // other virtual modules from now on, as plugged in and out ({"modules": as HUBDECK_VIRTUAL_MODULES})
+        ("POST", ["test", "modules"]) if crate::automation::get().is_some() => body_json(body).and_then(|b| {
+            let spec = b["modules"].as_str().ok_or_else(|| bad("modules is missing"))?;
+            app.state::<Deck>().plug_virtual(app, crate::automation::parse_modules(spec));
+            Ok(json!({"ok": true}))
+        }),
+        // each hub's pictures a second in the last ten seconds and the pace its scene is held to
+        ("GET", ["test", "rates"]) if crate::automation::get().is_some() => {
+            Ok(json!({"hubs": super::scenes::rates().into_iter().map(|(keys, dial, pace)| json!({"keys": keys, "dial": dial, "pace": pace})).collect::<Vec<_>>()}))
+        }
+        // what ran since the last question: the profile, the control and what happened to it
+        ("GET", ["test", "ran"]) if crate::automation::get().is_some() => Ok(json!({"ran": std::mem::take(&mut *super::RAN.lock().unwrap_or_else(|e| e.into_inner()))})),
         // the window's X, as the system sends it (CloseRequested), for walks on the test copy
         ("POST", ["test", "close"]) if crate::automation::get().is_some() => {
             let _ = app.get_webview_window("main").map(|w| w.close());
+            Ok(json!({"ok": true}))
+        }
+        // "Install and restart" and "Go back" ({"back": version, "from": its update file}) without the window, for the check of the
+        // Linux packages (scripts/linux/package-check.sh)
+        ("POST", ["test", "update"]) if crate::automation::get().is_some() => {
+            let (app, b) = (app.clone(), serde_json::from_str::<Value>(body).unwrap_or_default());
+            let back = b["back"].as_str().map(str::to_string).zip(b["from"].as_str().and_then(|u| u.parse().ok()));
+            tauri::async_runtime::spawn(async move {
+                let done = match back {
+                    Some((version, url)) => crate::update::go_back(app, url, version).await,
+                    None => crate::update::update_install(app).await,
+                };
+                if let Err(e) = done {
+                    log::warn!("test copy: the update: {e}");
+                }
+            });
             Ok(json!({"ok": true}))
         }
         // a player's song, for a walk: a test copy hears no player of its own
@@ -220,7 +269,7 @@ pub fn handle(app: &AppHandle, method: &str, path: &str, body: &str) -> Option<(
             let b = body_json(body)?;
             let (title, text) = (b["title"].as_str().ok_or_else(|| bad("title is missing"))?, |k: &str| b[k].as_str().unwrap_or("").to_string());
             let cover = base64::engine::general_purpose::STANDARD.decode(text("cover")).ok().filter(|c| !c.is_empty()).map(|c| ("image/png".to_string(), c));
-            e.test_song(title, &text("artist"), cover, &text("uri"), b["liked"].as_bool());
+            e.test_song(title, &text("artist"), cover, &text("uri"), b["liked"].as_bool(), b["music"].as_bool().unwrap_or(true));
             Ok(json!({"ok": true}))
         }),
         // a call, for a walk: the program that records the microphone, or null
@@ -240,6 +289,23 @@ pub fn handle(app: &AppHandle, method: &str, path: &str, body: &str) -> Option<(
             e.test_sounds(b["sounds"].as_array().ok_or_else(|| bad("sounds is missing"))?.iter().map(of).collect());
             Ok(json!({"ok": true}))
         }),
+        // where a walk says he is: a page, a folder or a program (none: nothing in front), for an empty key held
+        ("POST", ["test", "place"]) if crate::automation::get().is_some() => body_json(body).map(|b| {
+            let text = |k: &str| b[k].as_str().unwrap_or("").to_string();
+            super::place::set_test(match b["kind"].as_str().unwrap_or("") {
+                "page" => Some(super::place::Place::Page { url: text("url"), title: text("title"), browser: String::new() }),
+                "folder" => Some(super::place::Place::Folder(text("path"))),
+                "program" => Some(super::place::Place::Program { target: text("path"), path: text("path"), name: text("name") }),
+                _ => None,
+            });
+            json!({"ok": true})
+        }),
+        // how the next programs open, for a walk: a test copy opens none (`{}`: as before)
+        ("POST", ["test", "opening"]) if crate::automation::get().is_some() => body_json(body).map(|b| {
+            super::opening::rehearse(b["ms"].as_u64().map(|ms| super::opening::Rehearsal { ms, came: b["came"].as_bool().unwrap_or(true), error: b["error"].as_str().map(str::to_string) }));
+            json!({"ok": true})
+        }),
+        ("GET", ["test", "opening"]) if crate::automation::get().is_some() => Ok(super::opening::seen()),
         ("POST", ["test", "foreground"]) if crate::automation::get().is_some() => engine().and_then(|e| {
             let b = body_json(body)?;
             let exe = b["exe"].as_str().ok_or_else(|| bad("exe is missing"))?.to_string();
@@ -261,6 +327,10 @@ pub const CONTROLS: [(&str, usize); 5] = [("keys", 15), ("dial", 1), ("knobs", 3
 /// first's numbers (`knobs.3` .. `knobs.5`, owner 2026-11-01; `keys.15` .. `keys.29` and `dial.1` since
 /// 2026-11-02).
 pub const SAME_KIND_MODULES: usize = 4;
+
+/// How many modules of one kind this computer runs, all its hubs together: a control's number fits in one
+/// byte (`keys.239`), and each keys module and dial has a picture sender of its own.
+pub const DECK_MODULES: usize = 16;
 
 /// The highest number + 1 a control of `kind` can have in a profile.
 pub fn numbered_up_to(_kind: &str, count: usize) -> usize {
@@ -285,11 +355,10 @@ fn catalog() -> Value {
 /// For the assistant: the kinds with more than one module attached and their numbers, as a line
 /// ("" with one module of each kind).
 pub fn same_kind_text(app: &AppHandle) -> String {
-    let Some(deck) = app.try_state::<Deck>() else { return String::new() };
-    let snapshot = deck.snapshot();
+    let modules = modules_shown(app);
     let mut parts = Vec::new();
     for (kind, count) in [("knobs", 3u16), ("faders", 5), ("rollers", 2), ("keys", 15), ("dial", 1)] {
-        let mut firsts: Vec<u16> = snapshot.modules.iter().filter(|m| m.kind == kind).map(|m| m.first).collect();
+        let mut firsts: Vec<u16> = modules.iter().filter(|m| m.kind == kind).map(|m| m.own()).collect();
         if firsts.len() < 2 {
             continue;
         }
@@ -315,9 +384,23 @@ fn numbering(app: &AppHandle) -> Value {
     Value::Object(out)
 }
 
+/// Each of several hubs, the first one first, with the modules on it: `first` as in `numbering`, on the deck; `own` as its profile
+/// counts it, on that hub alone.
+fn hubs(deck: &crate::deck::DeckSnapshot) -> Vec<Value> {
+    let on = |id: &str| deck.modules.iter().filter(|m| m.kind != "base" && m.hub.as_deref() == Some(id)).map(|m| json!({"kind": m.kind, "first": m.first, "own": m.own()})).collect::<Vec<_>>();
+    deck.hubs
+        .iter()
+        .map(|h| {
+            let mut hub = json!(h);
+            hub["modules"] = json!(on(&h.id));
+            hub
+        })
+        .collect()
+}
+
 fn modules(app: &AppHandle) -> Value {
-    let kinds = module_kinds(app);
-    json!({
+    let kinds = all_kinds(app);
+    let mut out = json!({
         "attached": kinds.attached,
         "owned": kinds.owned,
         "controls": {
@@ -329,7 +412,15 @@ fn modules(app: &AppHandle) -> Value {
             "sameKind": "a second module of a kind goes on from the first's numbers (knobs.3 .. knobs.5, faders.5 .. faders.9, rollers.2 .. rollers.3, keys.15 .. keys.29, dial.1); each module keeps its numbers by its serial number; keys modules share the living deck's scene and the screensaver",
         },
         "numbering": numbering(app),
-    })
+    });
+    let hubs = app.try_state::<Deck>().map(|d| hubs(&d.snapshot())).unwrap_or_default();
+    if !hubs.is_empty() {
+        out["hubs"] = json!(hubs);
+        out["controls"]["hubs"] = json!(
+            "each hub has profiles of its own (a profile's `hub`; none = the first hub), and every one names its controls from keys.0, knobs.0 and dial on; input events and values have the numbers of all hubs together (`first`)"
+        );
+    }
+    out
 }
 
 /// What is set up in HubDeck, for the assistant (so it does not promise what is off): Claude Code
@@ -364,7 +455,11 @@ fn games() -> Value {
 
 fn profiles(engine: &Engine) -> Value {
     let state = serde_json::to_value(engine.lock().state()).unwrap_or_default();
-    json!({ "profiles": state["profiles"], "active": state["active"], "home": state["home"] })
+    let mut out = json!({ "profiles": state["profiles"], "active": state["active"], "home": state["home"] });
+    if let Some(hubs) = state.get("hubs") {
+        out["hubs"] = hubs.clone();
+    }
+    out
 }
 
 fn is_hex(s: &str) -> bool {
@@ -510,6 +605,9 @@ pub fn check_binding(id: &str, b: &Binding, pages: &[super::profile::Page], erro
         if look.font.as_deref().is_some_and(|f| !super::render::has_font(f)) {
             errors.push(format!("{id}: look.font is not a font on this computer (see the deck fonts)"));
         }
+        if look.shows.as_deref().is_some_and(|s| !matches!(s, "held" | "stays" | "no")) {
+            errors.push(format!("{id}: look.shows is held, stays or no"));
+        }
         for (n, rule) in look.rules.iter().enumerate() {
             if let Some(p) = rule.when.problem() {
                 errors.push(format!("{id}: look.rules[{n}]: {p}"));
@@ -650,6 +748,19 @@ fn create_profile(engine: &Engine, body: &Value) -> Answer {
     let mut p = merged(base, body, &PROFILE_FIELDS)?;
     // made by the deck assistant: its shortcuts outside the checked packs get a mark
     p.assistant = body.get("assistant").and_then(Value::as_bool) == Some(true);
+    // for one of several hubs: as asked, a rewritten one's as it was, the deck assistant's the one the window shows, else the first
+    {
+        let s = engine.lock();
+        let of = body.get("hub").and_then(Value::as_str);
+        if of.is_some_and(|id| !s.on.iter().any(|o| o.id == id)) {
+            return Err(not_found(format!("no hub {} (GET /api/modules lists them)", of.unwrap_or_default())));
+        }
+        p.hub = match (of, s.store.profiles.get(&id)) {
+            (Some(_), _) => s.hub_id(s.hub_named(of)),
+            (None, Some(was)) => was.hub.clone(),
+            (None, None) => s.hub_id(if p.assistant { s.window() } else { 0 }),
+        };
+    }
     // a draft that is a new version of one of the user's profiles: "Use this" replaces that one
     p.version_of = body.get("versionOf").and_then(Value::as_str).filter(|v| !v.is_empty() && *v != id).map(str::to_string);
     // the assistant's limits hold here too, not only in its own tool process (release audit)
@@ -819,7 +930,7 @@ fn status(engine: &Engine, body: &Value) -> Answer {
 fn run(engine: &Engine, body: &Value) -> Answer {
     {
         let s = engine.lock();
-        super::run::check(&s.store, s.active.as_deref(), body)?;
+        super::run::check(&s.store, &s.shown_profiles(), body).and_then(|r| super::run::on_deck(r, &s.seats))?;
     }
     let mut message = body.clone();
     message["event"] = json!("run");
@@ -862,14 +973,18 @@ fn ask_answer(engine: &Engine, id: &str) -> Answer {
 /// and the dial last set (0-100).
 fn controls(engine: &Engine) -> Value {
     let s = engine.lock();
-    let profile = s.active.as_ref().and_then(|id| s.store.profiles.get(id));
+    let name = |hub: usize| s.of(hub).active.as_ref().and_then(|id| s.store.profiles.get(id)).map(|p| p.name.clone());
     let mut values: Vec<(String, f32)> = s.levels.iter().map(|(k, v)| (k.clone(), (v * 100.0).round())).collect();
     values.sort_by(|a, b| a.0.cmp(&b.0));
-    json!({
-        "profile": profile.map(|p| p.name.clone()),
-        "page": s.page.clone(),
+    let mut out = json!({
+        "profile": name(0),
+        "page": s.of(0).page.clone(),
         "values": values.into_iter().map(|(k, v)| json!({"control": k, "value": v})).collect::<Vec<_>>(),
-    })
+    });
+    if s.hubs() > 1 {
+        out["hubs"] = json!((0..s.hubs()).map(|h| json!({"id": s.on[h].id, "profile": name(h), "page": s.of(h).page})).collect::<Vec<_>>());
+    }
+    out
 }
 
 /// The deck-wide lights (style, color, brightness, reactions): the fields given change.

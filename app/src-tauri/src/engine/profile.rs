@@ -123,6 +123,11 @@ pub struct Look {
     /// Looks by conditions, in order (`rules.rs`): while one holds, its look's fields win.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<super::rules::LookRule>,
+    /// On a key's hold or double press: what that does with the key's picture (`stacked.rs`): `held` (on the key while it is
+    /// held; a double press switches it), `stays` (until the same gesture again), `no` (only acts). None = `no`, but for a
+    /// clock whose press does nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shows: Option<String>,
     /// What this control does and how to set it, shown in the window when it is picked or pressed
     /// (the demo's `demo:<id>` are translated by the window).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -310,6 +315,12 @@ pub struct Profile {
     /// 2026-10-26: one saver and one delay for all, a profile may have its own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saver: Option<ProfileSaver>,
+    /// The hub it is for, one of several after the first (`hubs.rs`); None = the first one's, as every profile is with one hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<String>,
+    /// Its controls are under the deck's numbers ([`super::hubs::Seats::lay`]): to read, never to save.
+    #[serde(skip)]
+    pub laid: bool,
 }
 
 /// A profile's own screensaver (`saver.rs`).
@@ -488,6 +499,8 @@ impl Profile {
             version_of: None,
             switch_in: None,
             saver: None,
+            hub: None,
+            laid: false,
         }
     }
 
@@ -690,6 +703,9 @@ pub struct Settings {
     /// Clockwise degrees the base is turned, chosen by the user; None = follow the sensor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_turn: Option<i32>,
+    /// The hubs of someone with more than one, the first one first (`hubs.rs`); its turn is `base_turn`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hubs: Vec<super::hubs::HubRecord>,
     /// Autostart was switched on once at the first start of an installed build; never again, so
     /// turning it off sticks.
     #[serde(default)]
@@ -751,6 +767,9 @@ pub struct Settings {
     /// Client ID of the user's own Spotify app; the sign-in is in the credential store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spotify_client_id: Option<String>,
+    /// The user's own app on Twitch (`twitch.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub twitch_client_id: Option<String>,
     /// Profiles make themselves for apps with a preset and for games (`auto.rs`; owner, 2026-10-12).
     #[serde(default = "yes")]
     pub auto_profiles: bool,
@@ -818,6 +837,9 @@ pub struct Settings {
     /// The dial's face for a level and for one of several: `steel` (`steel.rs`) or `plain` (`faces.rs`).
     #[serde(default = "dial_face")]
     pub dial_face: String,
+    /// The user chose the face themselves (counted in the reports: who keeps which).
+    #[serde(default)]
+    pub dial_picked: bool,
     /// The font for text on the deck, a family on this computer (None = HubDeck's own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck_font: Option<String>,
@@ -855,6 +877,8 @@ fn icon_mode() -> String {
     "icon".into()
 }
 
+/// What a file without the word means: steel, as it was when that file was written. A new installation starts with the plain one (the
+/// owner, 2026-12-27, after 7 of 8 votes for it).
 fn dial_face() -> String {
     "steel".into()
 }
@@ -911,6 +935,7 @@ impl Default for Settings {
             auto_switch: true,
             panel: Default::default(),
             base_turn: None,
+            hubs: Vec::new(),
             autostart_offered: false,
             onboarded: false,
             obs_url: None,
@@ -926,6 +951,7 @@ impl Default for Settings {
             blank_when_locked: true,
             profiles_dir: None,
             spotify_client_id: None,
+            twitch_client_id: None,
             check_updates: true,
             notify_updates: true,
             notified_version: None,
@@ -947,7 +973,8 @@ impl Default for Settings {
             count_presses: false,
             app_icons: icon_mode(),
             icon_material: icon_material(),
-            dial_face: dial_face(),
+            dial_face: "plain".into(),
+            dial_picked: false,
             deck_font: None,
             date_order: None,
             clock_hours: None,
@@ -976,6 +1003,9 @@ pub struct Store {
     settings_path: PathBuf,
     pub profiles: BTreeMap<String, Profile>,
     pub settings: Settings,
+    /// What each of several hubs wears ([`super::hubs::Seats::lay`]), made at the first question after a change: with every
+    /// profile written or read again it is gone.
+    pub(super) laid: std::cell::OnceCell<Vec<Option<std::sync::Arc<Profile>>>>,
 }
 
 impl Store {
@@ -984,7 +1014,7 @@ impl Store {
         let settings: Settings = std::fs::read(&settings_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let dir = profiles_dir(data_dir, &settings);
         let profiles = Self::read_profiles(&dir);
-        Self { dir, settings_path, profiles, settings }
+        Self { dir, settings_path, profiles, settings, laid: Default::default() }
     }
 
     /// The looks of the home profile's controls, then of the others' (to draw their icons ahead).
@@ -1012,6 +1042,7 @@ impl Store {
             }
         }
         self.profiles = now;
+        self.laid.take();
         !kept
     }
 
@@ -1045,6 +1076,10 @@ impl Store {
     }
 
     pub fn save_profile(&mut self, profile: Profile) -> std::io::Result<()> {
+        if profile.laid {
+            return Err(std::io::Error::other("a profile as the deck wears it is not its file"));
+        }
+        self.laid.take();
         let json = serde_json::to_vec_pretty(&profile)?;
         write_atomic(&self.dir.join(format!("{}.json", safe_file_name(&profile.id))), &json)?;
         self.profiles.insert(profile.id.clone(), profile);
@@ -1052,6 +1087,7 @@ impl Store {
     }
 
     pub fn delete_profile(&mut self, id: &str) -> std::io::Result<()> {
+        self.laid.take();
         self.profiles.remove(id);
         let path = self.dir.join(format!("{}.json", safe_file_name(id)));
         if path.exists() {
@@ -1065,7 +1101,15 @@ impl Store {
         // home moves to the next profile and stays there (owner, 2026-10-23: the deleted home
         // left a draft as home in the top bar; "home przeskakuje automatycznie na kolejny profil")
         if self.settings.fallback.as_deref() == Some(id) {
-            self.settings.fallback = self.next_home();
+            self.settings.fallback = self.next_home(0);
+        }
+        for hub in 1..self.settings.hubs.len() {
+            let next = self.next_home(hub);
+            let own = &mut self.settings.hubs[hub].own;
+            own.active.take_if(|a| a == id);
+            if own.home.as_deref() == Some(id) {
+                own.home = next;
+            }
         }
         self.save_settings()
     }
@@ -1076,18 +1120,36 @@ impl Store {
 
     /// Fallback profile id, repaired if it points nowhere.
     pub fn fallback_id(&self) -> Option<String> {
-        self.settings.fallback.clone().filter(|id| self.profiles.contains_key(id)).or_else(|| self.next_home())
+        self.home_of(0)
+    }
+
+    /// The home profile of hub number `hub`, one of its own.
+    pub fn home_of(&self, hub: usize) -> Option<String> {
+        let home = if hub == 0 { self.settings.fallback.as_ref() } else { self.settings.hubs.get(hub).and_then(|r| r.own.home.as_ref()) };
+        home.filter(|id| self.profiles.get(*id).is_some_and(|p| self.hub_of(p) == hub)).cloned().or_else(|| self.next_home(hub))
+    }
+
+    /// The number of the hub `p` is for: a further one's by its id, every other the first one's.
+    pub fn hub_of(&self, p: &Profile) -> usize {
+        p.hub.as_ref().and_then(|id| self.settings.hubs.iter().position(|r| r.id == *id)).unwrap_or(0)
+    }
+
+    /// Whether `p` is for a hub this computer does not know (forgotten, or another computer's): it can be picked on the first one,
+    /// and never comes by itself.
+    pub fn is_stray(&self, p: &Profile) -> bool {
+        p.hub.as_ref().is_some_and(|id| !self.settings.hubs.iter().any(|r| r.id == *id))
     }
 
     /// The profile that becomes home when none is set: the first of the user's own profiles as
     /// the profile list shows them (no app, not a draft of the assistant, not a ready-made one),
     /// then any that is not a draft, then any.
-    fn next_home(&self) -> Option<String> {
+    fn next_home(&self, hub: usize) -> Option<String> {
         let draft = |p: &&Profile| self.settings.drafts.contains(&p.id);
         let ready = |p: &&Profile| self.settings.ready.contains(&p.id);
-        let all = || self.profiles.values();
+        let all = || self.profiles.values().filter(|p| self.hub_of(p) == hub);
         all()
-            .find(|p| p.apps.is_empty() && !draft(p) && !ready(p))
+            .find(|p| p.apps.is_empty() && !draft(p) && !ready(p) && !self.is_stray(p))
+            .or_else(|| all().find(|p| p.apps.is_empty() && !draft(p) && !ready(p)))
             .or_else(|| all().find(|p| p.apps.is_empty() && !draft(p)))
             .or_else(|| all().find(|p| !draft(p)))
             .or_else(|| all().next())

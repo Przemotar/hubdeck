@@ -60,8 +60,8 @@ pub struct Module {
     pub id: ModuleId,
     /// Output report length including the report id, read from the HID descriptor.
     pub output_len: usize,
-    /// USB port numbers from the root hub, e.g. `[6, 1, 4, 3]`; see [`crate::location`].
-    pub port_path: Option<Vec<u8>>,
+    /// The USB controller and the port numbers from its root hub, e.g. `[6, 1, 4, 3]`; see [`crate::location`].
+    pub usb: Option<crate::location::UsbPlace>,
     /// Fair: the reader re-locks right after every 20 ms read, an unfair lock starves writers.
     device: FairMutex<HidDevice>,
     /// A second handle for output reports only (Windows): writes never wait for the reader's
@@ -86,7 +86,7 @@ impl Module {
         Self {
             id: ModuleId { kind, serial },
             output_len,
-            port_path: None,
+            usb: None,
             device: FairMutex::new(device),
             writer: None,
             #[cfg(any(windows, target_os = "macos"))]
@@ -264,13 +264,15 @@ impl Module {
     /// 40 ms while the deck moves, and since pictures have a handle of their own (2026-10-26) the device's
     /// lock alone did not wait for it.
     pub fn release(&self, dark: bool) -> Result<()> {
-        let last = last_reports(self.kind(), dark);
+        // one handed back earlier (a hub too many) has only its lights left to go out
+        let again = self.released.load(Ordering::SeqCst);
+        let last = if again { lights_out(self.kind(), dark) } else { last_reports(self.kind(), dark) };
         // only for the lights: the LED thread's colours go through this handle
         let writer = self.writer.as_ref().filter(|_| last.iter().any(|r| matches!(r, Report::Output(_)))).map(|w| w.lock());
         #[cfg(any(windows, target_os = "macos"))]
         let _pictures = self.pictures.as_ref().map(|p| p.lock());
         let device = self.device.lock();
-        if self.released.swap(true, Ordering::SeqCst) {
+        if self.released.swap(true, Ordering::SeqCst) && !again {
             return Ok(());
         }
         for report in &last {
@@ -295,8 +297,11 @@ impl Module {
 /// The last reports a module gets before it is let go: hardware mode for keys and dial, and the lights
 /// off when nobody will look at the deck (`dark`: the computer sleeps or shuts down, #22).
 fn last_reports(kind: ModuleKind, dark: bool) -> Vec<Report> {
-    let lights = if dark { report::lights_off(kind) } else { Vec::new() };
-    lights.into_iter().chain(report::software_mode(kind, false)).collect()
+    lights_out(kind, dark).into_iter().chain(report::software_mode(kind, false)).collect()
+}
+
+fn lights_out(kind: ModuleKind, dark: bool) -> Vec<Report> {
+    if dark { report::lights_off(kind) } else { Vec::new() }
 }
 
 #[cfg(test)]
@@ -326,6 +331,9 @@ mod tests {
             // a quit or a pause leaves the lights as they are
             assert!(last_reports(kind, false).is_empty(), "{}", kind.name());
         }
+        // one handed back earlier (a hub too many) still has its lights put out, and nothing else is sent to it
+        assert_eq!(lights_out(ModuleKind::Knobs, true), report::lights_off(ModuleKind::Knobs));
+        assert!(lights_out(ModuleKind::Knobs, false).is_empty() && lights_out(ModuleKind::Keys, true).is_empty() && lights_out(ModuleKind::Dial, true).is_empty());
         for kind in [ModuleKind::Keys, ModuleKind::Dial] {
             for dark in [true, false] {
                 assert_eq!(last_reports(kind, dark), report::software_mode(kind, false).into_iter().collect::<Vec<_>>(), "{}", kind.name());

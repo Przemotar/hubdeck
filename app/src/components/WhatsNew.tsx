@@ -222,6 +222,7 @@ export function WhatsNew({ view, hold, onFind, onDeck }: {
   const shown = open && !hold && known && !away;
   useEffect(() => {
     if (!shown) return;
+    if (!details && !asked) api.insightsStep("news.seen");
     // on the way to the details and back too: the button pressed is gone then, and the keyboard with it (Escape did nothing, 2026-12-23)
     box.current?.focus({ preventScroll: true });
   }, [shown, details]);
@@ -242,7 +243,7 @@ export function WhatsNew({ view, hold, onFind, onDeck }: {
   const onEnd = useCallback(() => {
     if (auto && !still.current) (setLong(0), setAt((n) => (n + 1) % list.length));
   }, [auto, list.length]);
-  const pick = (i: number) => (setAuto(false), setAt(i));
+  const pick = (i: number) => (api.insightsStep("news.picked"), setAuto(false), setAt(i));
   // nobody sees the drawing of the deck behind it: it does not take the window's time
   useEffect(() => {
     coverDeck(shown);
@@ -265,6 +266,7 @@ export function WhatsNew({ view, hold, onFind, onDeck }: {
   };
   const attempt = async () => {
     setError(null);
+    api.insightsStep("news.tried");
     try {
       const target = view.state?.change?.target;
       const p = target ? await api.profile(target) : view.profile;
@@ -323,7 +325,7 @@ export function WhatsNew({ view, hold, onFind, onDeck }: {
             </div>
             <Films list={list} at={list.indexOf(x)} onLong={setLong} onEnd={onEnd} />
             <div className="wn-left">
-              <button className="wn-b wn-details" onClick={() => setDetails(true)}>
+              <button className="wn-b wn-details" onClick={() => (api.insightsStep("news.details"), setDetails(true))}>
                 {t("new.details")}
                 <Icon name="chevron-right" />
               </button>

@@ -153,10 +153,22 @@ pub fn hands_dial_svg(look: &Look, now: chrono::NaiveDateTime, rotation: i32) ->
 /// The processor, the memory or the graphics card on the dial: a load with its last minutes (`beside`: its
 /// temperature), or a temperature on its scale.
 pub fn monitor_dial_svg(look: &Look, metric: super::super::monitor::Metric, now: Option<f32>, beside: Option<f32>, history: &[f32], polish: bool, rotation: i32) -> String {
+    monitor_dial_ways_svg(look, metric, now, beside, None, history, polish, rotation)
+}
+
+/// `ways`: a rate's two ways, on the small line.
+#[allow(clippy::too_many_arguments)]
+pub fn monitor_dial_ways_svg(look: &Look, metric: super::super::monitor::Metric, now: Option<f32>, beside: Option<f32>, ways: Option<&str>, history: &[f32], polish: bool, rotation: i32) -> String {
     use super::super::monitor::Metric;
     let name = look.label.as_deref().map(str::trim).filter(|l| !l.is_empty()).unwrap_or(metric.name());
     match metric {
         Metric::CpuTemp | Metric::GpuTemp => faces::heat(look, now, metric.name().trim_end_matches(" temp"), polish, rotation),
+        Metric::Net | Metric::Disk => {
+            // full is the most of the last two minutes, and a quiet line is not blown up to a full one
+            let most = history.iter().copied().fold(10.0_f32, f32::max);
+            let line: Vec<f32> = history.iter().map(|v| v / most * 100.0).collect();
+            faces::rate(look, now.map(|v| v / most), now.and_then(|v| metric.rate(v)), name, ways, &line, faces::hue(look, super::super::house::hue::LIVE), rotation)
+        }
         _ => faces::load(look, now.map(|v| v / 100.0), name, beside.map(|d| format!("{}°C", d.round() as i32)).as_deref(), history, faces::hue(look, super::super::house::hue::LIVE), rotation),
     }
 }

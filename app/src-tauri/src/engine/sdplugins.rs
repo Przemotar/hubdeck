@@ -610,6 +610,9 @@ pub fn incoming(plugin: &str, dir: &Path, m: &Value, shown: Option<&(String, Str
         log::debug!("plugin {plugin}: {} for {context} came late", m["event"]);
         return Vec::new();
     }
+    // Elgato's app says itself whose control it is; a plugin may leave it out or send null (Voicemod 6.0.8), and its
+    // settings page passes over a message without it: the lists of voices and sounds stayed empty (2026-12-29)
+    let named = m["action"].as_str().filter(|a| !a.is_empty()).or_else(|| shown.filter(|(p, _)| p == plugin).map(|(_, a)| a.as_str()));
     match m["event"].as_str().unwrap_or("") {
         "setTitle" => vec![Incoming::Engine(json!({"event": "setTitle", "context": context, "title": p["title"]}))],
         "setImage" => {
@@ -632,14 +635,14 @@ pub fn incoming(plugin: &str, dir: &Path, m: &Value, shown: Option<&(String, Str
             with(&SETTINGS, |s| s.insert(context.clone(), settings.clone()));
             vec![
                 Incoming::Engine(json!({"event": "sdSettings", "context": context, "settings": settings})),
-                Incoming::Inspector(context.clone(), json!({"event": "didReceiveSettings", "action": m["action"], "context": context, "device": DEVICE, "payload": {"settings": settings}})),
+                Incoming::Inspector(context.clone(), json!({"event": "didReceiveSettings", "action": named, "context": context, "device": DEVICE, "payload": {"settings": settings}})),
             ]
         }
         "getSettings" => {
             let settings = with(&SETTINGS, |s| s.get(&context).cloned()).unwrap_or_else(|| json!({}));
             let (controller, coordinates) = place(&context);
             vec![Incoming::Reply(
-                json!({"event": "didReceiveSettings", "action": m["action"], "context": context, "device": DEVICE, "id": m["id"], "payload": {"settings": settings, "coordinates": coordinates, "controller": controller, "isInMultiAction": false}}),
+                json!({"event": "didReceiveSettings", "action": named, "context": context, "device": DEVICE, "id": m["id"], "payload": {"settings": settings, "coordinates": coordinates, "controller": controller, "isInMultiAction": false}}),
             )]
         }
         "setGlobalSettings" => {
@@ -679,7 +682,7 @@ pub fn incoming(plugin: &str, dir: &Path, m: &Value, shown: Option<&(String, Str
             vec![Incoming::Engine(json!({"event": "sdFeedback", "context": context, "feedback": f, "strip": strip}))]
         }
         "switchToProfile" => vec![Incoming::Engine(json!({"event": "sdSwitch", "payload": p}))],
-        "sendToPropertyInspector" => vec![Incoming::Inspector(context.clone(), json!({"event": "sendToPropertyInspector", "action": m["action"], "context": context, "payload": p}))],
+        "sendToPropertyInspector" => vec![Incoming::Inspector(context.clone(), json!({"event": "sendToPropertyInspector", "action": named, "context": context, "payload": p}))],
         "logMessage" => vec![Incoming::Engine(json!({"event": "log", "message": p["message"]}))],
         // profiles bundled with plugins, trigger descriptions, resources: not used by HubDeck
         _ => vec![Incoming::Nothing],
@@ -1377,6 +1380,26 @@ Ggo="}}),
         assert!(matches!(&set[0], Incoming::Engine(v) if v["event"] == "sdSettings"));
         let get = incoming("com.example.sd", &dir, &json!({"event": "getSettings", "context": "keys.7"}), Some(&toggle));
         assert!(matches!(&get[0], Incoming::Reply(v) if v["payload"]["settings"]["b"] == 2));
+    }
+
+    #[test]
+    fn a_settings_page_hears_whose_action_a_message_is() {
+        let dir = std::env::temp_dir().join("com.example.sd.sdPlugin");
+        let toggle = ("com.example.sd".to_string(), "com.example.sd.toggle".to_string());
+        // Voicemod sends `null`, others leave it out; its page listens for `<action>.sendToPropertyInspector`
+        for m in [
+            json!({"event": "sendToPropertyInspector", "action": null, "context": "keys.9", "payload": {"voices": [1]}}),
+            json!({"event": "sendToPropertyInspector", "context": "keys.9", "payload": {"voices": [1]}}),
+        ] {
+            let out = incoming("com.example.sd", &dir, &m, Some(&toggle));
+            assert!(matches!(&out[..], [Incoming::Inspector(c, v)] if c == "keys.9" && v["action"] == "com.example.sd.toggle" && v["payload"]["voices"][0] == 1), "{out:?}");
+        }
+        let get = incoming("com.example.sd", &dir, &json!({"event": "getSettings", "context": "keys.9"}), Some(&toggle));
+        assert!(matches!(&get[0], Incoming::Reply(v) if v["action"] == "com.example.sd.toggle"));
+        let set = incoming("com.example.sd", &dir, &json!({"event": "setSettings", "context": "keys.9", "payload": {}}), Some(&toggle));
+        assert!(matches!(&set[1], Incoming::Inspector(_, v) if v["action"] == "com.example.sd.toggle"));
+        let own = incoming("com.example.sd", &dir, &json!({"event": "sendToPropertyInspector", "action": "com.example.sd.other", "context": "keys.9"}), Some(&toggle));
+        assert!(matches!(&own[0], Incoming::Inspector(_, v) if v["action"] == "com.example.sd.other"), "what a plugin says stays");
     }
 
     #[test]

@@ -4,7 +4,7 @@ import { controlKey, type ControlRef, type LiveState, type ModuleInfo, type Modu
 import { FADER_COLORS, KNOB_COLORS } from "../identify";
 import { api, controlId, WEBKIT_WINDOW, useDialFrame, useKeysFrame, useLeds, useLiveLooks, usePreview, useSaverShown, type Binding, type LedsShown, type LedView, type Look, type Profile } from "../engine";
 import { localizeError, t, useLanguage, type Key } from "../i18n";
-import { clampToGrid, detachedKinds, detachedModule, FOOTPRINT, GRID_COLS, GRID_ROWS, keysOfKind, MODULE_KINDS, ownedKey, placeModules, placementKey, rotatedSize, type Placed, type Placement, type Rotation } from "../layout";
+import { clampToGrid, CX, CY, detachedKinds, detachedModule, FOOTPRINT, GH, GRID_COLS, GRID_ROWS, GW, keysOfKind, MARGIN, MODULE_KINDS, ownedKey, placeModules, placementKey, rotatedSize, stageBox, U, type Placed, type Placement, type Rotation } from "../layout";
 
 /*
  * The live deck, drawn as the hardware seen from above (look variant B, chosen 2026-10-11):
@@ -13,14 +13,6 @@ import { clampToGrid, detachedKinds, detachedModule, FOOTPRINT, GRID_COLS, GRID_
  * rotation and base turn is a transform. A second SVG behind it holds the static, filter-heavy
  * layers (edge glow, board), so live updates do not repaint them.
  */
-
-const U = 100; // one base cell
-const MARGIN = 20; // board rim around the grid
-const PAD = 14; // room around the board; the glow may spill past the drawing
-const GW = GRID_COLS * U;
-const GH = GRID_ROWS * U;
-const CX = GW / 2;
-const CY = GH / 2;
 
 // key windows keep the hardware's 79 x 75 aspect
 // sizes measured on the owner's own deck, from straight above (2026-12-21; scripts/device/measure.py,
@@ -844,23 +836,7 @@ export function DeckView(props: DeckViewProps) {
 
   /** Clockwise degrees the whole base drawing is turned on screen, in -90..180. */
   const baseTurn = live.deck.turn === 270 ? -90 : live.deck.turn;
-  const sideways = Math.abs(baseTurn) === 90;
-  const bw = (sideways ? GH : GW) + 2 * MARGIN;
-  const bh = (sideways ? GW : GH) + 2 * MARGIN;
-  // modules hanging over the base's edge widen the drawing on that side (keys in 1-1-1, #4)
-  const over = placed.reduce(
-    (o, p) => {
-      const col = drag?.id === p.module.id && dragTo ? dragTo.col : p.col;
-      const row = drag?.id === p.module.id && dragTo ? dragTo.row : p.row;
-      return { l: Math.max(o.l, -col * U), t: Math.max(o.t, -row * U), r: Math.max(o.r, (col + p.cols) * U - GW), b: Math.max(o.b, (row + p.rows) * U - GH) };
-    },
-    { l: 0, t: 0, r: 0, b: 0 },
-  );
-  // the same overhang as seen on screen once the base is turned (clockwise: left goes to the top)
-  const turns = ((baseTurn + 360) % 360) / 90;
-  const sides = [over.t, over.r, over.b, over.l];
-  const [ot, or, ob, ol] = [0, 1, 2, 3].map((i) => sides[(i - turns + 4) % 4]);
-  const vb = [CX - bw / 2 - PAD - ol, CY - bh / 2 - PAD - ot, bw + 2 * PAD + ol + or, bh + 2 * PAD + ot + ob];
+  const { box: vb, bw, bh } = stageBox(placed.map((p) => (drag?.id === p.module.id && dragTo ? { ...p, ...dragTo } : p)), live.deck.turn);
   const baseId = live.deck.modules.find((m) => m.kind === "base")?.id;
   const edgeLit = edgeLight(profile, baseId && leds ? leds[baseId] : undefined);
   // dark when the edge is off, the rainbow when undefined
@@ -887,7 +863,7 @@ export function DeckView(props: DeckViewProps) {
 
   return (
     <div
-      className={`dk${arranging ? " is-arranging" : ""}${live.deck.paused ? " is-paused" : ""}${!arranging && detachedKinds(live.deck.modules, saved).length ? " has-shelf" : ""}`}
+      className={`dk${arranging ? " is-arranging" : ""}${live.deck.paused ? " is-paused" : ""}${!arranging && detachedKinds(live.deck.modules, saved, live.deck.elsewhere).length ? " has-shelf" : ""}`}
       onClick={(e) => {
         // the click a key drag ends with lands on the drawing around the keys: the moved key stays selected
         if (!arranging && Date.now() - keyDragEnded > 300 && !(e.target as Element).closest(".dk-ctl, .dk-rim, button, a, input")) props.onDeselect?.();
@@ -1052,8 +1028,8 @@ export function ModuleThumb({ kind, muted }: { kind: ModuleKind; muted?: boolean
 function Shelf(props: DeckViewProps & { id: (n: string) => string; dropOn: string | null; setDropOn: (k: string | null) => void; issues: Record<string, string> }) {
   const { live, saved, onPlace } = props;
   const [picking, setPicking] = useState(false);
-  const kinds = detachedKinds(live.deck.modules, saved);
-  const attached = new Set(live.deck.modules.map((m) => m.kind));
+  const kinds = detachedKinds(live.deck.modules, saved, live.deck.elsewhere);
+  const attached = new Set([...live.deck.modules.map((m) => m.kind), ...(live.deck.elsewhere ?? [])]);
   const addable = MODULE_KINDS.filter((k) => !attached.has(k) && !kinds.includes(k));
   if (kinds.length === 0 && addable.length === 0) return null;
   return (
