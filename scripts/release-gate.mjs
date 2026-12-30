@@ -27,7 +27,7 @@
 //
 // The soak only shows the profile (a try, like the assistant's Try): the user's home and active
 // profile come back at the end. Nothing takes the focus: the app is started with --hidden.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -147,6 +147,12 @@ function audits() {
   pnpmAudit();
 }
 
+// The lock file also names optional packages that no system compiles; an error counts as compiled
+function inTheBuild(id) {
+  const r = spawnSync("cargo", ["tree", "--locked", "--target", "all", "-e", "all", "-i", id], { cwd: root, encoding: "utf8" });
+  return r.status !== 0 || r.stdout.trim() !== "";
+}
+
 function cargoAudit() {
   try {
     execFileSync("cargo", ["audit", "--version"], { stdio: "ignore" });
@@ -163,9 +169,13 @@ function cargoAudit() {
     try {
       const j = JSON.parse(e.stdout);
       // glib only comes through gtk for Linux (docs/KNOWLEDGE.md): not shipped, so not counted
-      const found = (j.vulnerabilities?.list ?? []).filter((v) => v.package.name !== "glib");
+      const list = (j.vulnerabilities?.list ?? []).filter((v) => v.package.name !== "glib");
+      const built = new Map(list.map((v) => [`${v.package.name}@${v.package.version}`, true]));
+      for (const id of built.keys()) built.set(id, inTheBuild(id));
+      const found = list.filter((v) => built.get(`${v.package.name}@${v.package.version}`));
       if (found.length === 0) {
-        report("cargo audit", true, `only Linux-only glib (${j.vulnerabilities.count}), not shipped`);
+        const idle = [...built.keys()].join(", ");
+        report("cargo audit", true, `nothing in what is built (${j.vulnerabilities.count} in the lock file: glib for Linux${idle ? `, and never compiled: ${idle}` : ""})`);
         return;
       }
       text = found.map((v) => `${v.package.name} ${v.package.version}: ${v.advisory.id} ${v.advisory.title}`).join("; ");
