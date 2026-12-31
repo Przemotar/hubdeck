@@ -19,7 +19,7 @@ if command -v apt-get >/dev/null; then
     version() { dpkg-query -W -f '${Version}' "$name" 2>/dev/null; }
     files() { dpkg -L "$name"; }
     remove() { apt-get remove -y -qq "$name"; }
-    tools="xvfb xauth curl imagemagick sudo dbus python3 procps x11-utils x11-xserver-utils udev pulseaudio pulseaudio-utils"
+    tools="xvfb xauth curl imagemagick sudo dbus python3 procps x11-utils x11-xserver-utils udev pulseaudio pulseaudio-utils diffutils"
 else
     kind=rpm file=$(ls "$pkg"/new/*.rpm)
     install() { dnf install -y -q --setopt=install_weak_deps=False "$@"; }
@@ -27,7 +27,7 @@ else
     version() { rpm -q --qf '%{VERSION}' "$name" 2>/dev/null; }
     files() { rpm -ql "$name"; }
     remove() { dnf remove -y -q "$name"; }
-    tools="xorg-x11-server-Xvfb xorg-x11-xauth curl ImageMagick sudo dbus-daemon python3 procps-ng xwininfo systemd-udev pulseaudio pulseaudio-utils"
+    tools="xorg-x11-server-Xvfb xorg-x11-xauth curl ImageMagick sudo dbus-daemon python3 procps-ng xwininfo systemd-udev pulseaudio pulseaudio-utils diffutils"
 fi
 install "$file" > "$out/install.log" 2>&1
 check "the package installs with what it asks for" $? "$name $(version)"
