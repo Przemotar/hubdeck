@@ -63,6 +63,7 @@ check "its window comes up" $seen
 desk=$(basename "$(ls /usr/share/applications/*ub?eck*.desktop | head -1)" .desktop)
 xwininfo -root -tree 2>/dev/null | grep -q "(\"$desk\""; check "the window carries the name of its menu entry" $? "$desk; $(xwininfo -root -tree 2>/dev/null | grep -i -m1 -o "(\"hubdeck[^)]*)")"
 [ "$colours" -gt 200 ]; check "and is not empty" $? "$colours colours"
+timeout 20 "$bin" > "$out/second.log" 2>&1; r=$?; [ $r = 0 ] && kill -0 $p 2>/dev/null; check "a second start goes to the first one and ends" $? "it ended with $r"
 pkill -x "$(basename "$bin")"; sleep 2; pkill -9 -x "$(basename "$bin")"
 # a pretended deck
 data=$HOME/test; mkdir -p "$data/profiles"
@@ -101,16 +102,15 @@ installed() { if [ "$kind" = deb ]; then dpkg-query -W -f '${Version}' "$name"; 
 old=$(installed)
 before=$(pgrep -o -x "$(basename "$bin")")
 api POST test/update '{}' > /dev/null
-for _ in $(seq 90); do case "$(installed)" in 99.0.0*) break ;; esac; sleep 1; done
-case "$(installed)" in 99.0.0*) r=0 ;; *) r=1 ;; esac
+# asked once more, dpkg may say nothing for a moment while it writes its list
+r=1; for _ in $(seq 90); do case "$(installed)" in 99.0.0*) r=0; break ;; esac; sleep 1; done
 check "Install and restart puts the next version in" $r "$(installed) $(grep -h 'the update:' "$out/deck.log" "$data"/logs/*.log 2>/dev/null | tail -1)"
 for _ in $(seq 40); do now=$(pgrep -o -x "$(basename "$bin")"); [ -n "$now" ] && [ "$now" != "$before" ] && break; sleep 1; done
 [ -n "$now" ] && [ "$now" != "$before" ] && up; check "and it is back, with the deck" $? "process $before, then $now"
 [ $r = 0 ] || echo "      (going back says nothing: the next version never came)"
 before=$now
 api POST test/update "{\"back\": \"$old\", \"from\": \"http://127.0.0.1:8765/back.json\"}" > /dev/null
-for _ in $(seq 60); do case "$(installed)" in "$old"*) break ;; esac; sleep 1; done
-case "$(installed)" in "$old"*) r=0 ;; *) r=1 ;; esac
+r=1; for _ in $(seq 60); do case "$(installed)" in "$old"*) r=0; break ;; esac; sleep 1; done
 check "Go back brings the older version" $r "$(installed) $(grep -h 'the update:' "$out/deck.log" "$data"/logs/*.log 2>/dev/null | tail -1)"
 for _ in $(seq 40); do now=$(pgrep -o -x "$(basename "$bin")"); [ -n "$now" ] && [ "$now" != "$before" ] && break; sleep 1; done
 [ -n "$now" ] && [ "$now" != "$before" ] && up; check "and that one is back, too" $? "process $before, then $now"
