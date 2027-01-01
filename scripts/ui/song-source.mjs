@@ -33,14 +33,18 @@ let bad = 0;
 const check = (what, ok, more = "") => (ok || bad++, console.log(`${ok ? "PASS" : "FAIL"}  ${what}${more ? `: ${more}` : ""}`));
 const app = spawn(exe, [], { env: { ...process.env, HUBDECK_AUTOMATION: dir, HUBDECK_CDP_PORT: String(PORT) }, stdio: "ignore" });
 const stop = () => spawnSync("taskkill", ["/F", "/T", "/PID", String(app.pid)]);
-setTimeout(() => (console.log("FAIL  the walk took over 80 s"), stop(), process.exit(1)), 80000);
+setTimeout(() => (console.log("FAIL  the walk took over 90 s"), stop(), process.exit(1)), 90000);
 const read = (f) => fs.readFileSync(path.join(dir, f), "utf8").trim();
 const api = (method, url, body) => fetch(`http://127.0.0.1:${read("api-http-port")}/api/${url}`, { method, headers: { Authorization: `Bearer ${read("api-token")}`, "Content-Type": "application/json" }, body: body && JSON.stringify(body) }).then((r) => r.json());
 const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(80)) if (await f()) return true; return false; };
 const picture = async () => (await api("GET", "deck/keys")).jpeg;
 const lights = async () => JSON.stringify((await api("GET", "leds")).shown);
-const song = (title, colour, music) => api("POST", "test/song", { title, artist: "Walk", cover: png(colour), music });
-let browser;
+const song = (title, colour, music) => api("POST", "test/song", { title, artist: "Walk", cover: typeof colour === "string" ? colour : png(colour), music });
+/** A red picture as a JPEG. */
+const JPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCABgAGADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDhKKKK88/XwooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/9k=";
+/** The middle of a panel's picture, [r, g, b], read by the copy's own window. */
+const middle = (jpeg) => win.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); const c = document.createElement("canvas"); c.width = c.height = 1; const x = c.getContext("2d"); x.drawImage(i, i.width / 2 - 20, i.height / 2 - 20, 40, 40, 0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); }, jpeg.startsWith("data:") ? jpeg : `data:image/jpeg;base64,${jpeg}`);
+let browser, win;
 try {
   await until(async () => fs.existsSync(path.join(dir, "api-http-port")) && (await api("GET", "state").catch(() => null))?.active === "s", 40000);
   // what plays in the first ten seconds was on before HubDeck
@@ -59,10 +63,22 @@ try {
   const knobs = (all) => Object.entries(all).find(([id, v]) => JSON.stringify(v).length && /KB|knobs/i.test(id))?.[1];
   const [was, is] = [knobs(JSON.parse(own)), knobs(worn)], led = (v, i) => JSON.stringify((v?.leds ?? v?.colors ?? v)?.[i]);
   check("the knob with a colour of its own keeps it, the others wear the cover's", !!is && led(was, 0) === led(is, 0) && led(was, 1) !== led(is, 1) && led(was, 2) !== led(is, 2), `${led(was, 0)} ${led(is, 0)} | ${led(was, 1)} ${led(is, 1)}`);
+  await song("Between", [30, 90, 200], false);
+  await sleep(2500);
+  const quiet = await picture();
+  const shown = async (title, cover) => { await song(title, cover, true); const seen = new Set(); for (const end = Date.now() + 1900; Date.now() < end; await sleep(120)) seen.add(await picture()); return [...seen].filter((p) => p !== quiet); };
+  const nothing = await shown("Its cover cannot be read", Buffer.alloc(4096).toString("base64"));
+  check("a cover nobody can read: the keys stay as they are", nothing.length === 0, `${nothing.length} other pictures`);
+  // a JPEG with fill bytes between its segments, as the standard allows: Apple Music's songs left the keys blank (1.1.1)
+  const jpeg = Buffer.from(JPEG, "base64"), filled = Buffer.concat([jpeg.subarray(0, 2), Buffer.from([255, 255, 255]), jpeg.subarray(2)]).toString("base64");
+  const over = await shown("A cover with fill bytes", filled);
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
+  win = browser.contexts()[0].pages().find((p) => /tauri.localhost|localhost:1460/.test(p.url()));
+  const seen = [];
+  for (const p of over) seen.push(await middle(p));
+  check("a cover with fill bytes lies over the keys, no blank panel", seen.some(([r, g, b]) => r > 150 && g < 80 && b < 110) && !seen.some((c) => Math.max(...c) < 12), `${seen.length} pictures, their middles ${seen.map((c) => c.join(" ")).join(" | ")}`);
   await song("Another film", [30, 90, 200], false);
   check("a film after it: the lights are his own again", await until(async () => (await lights()) === own));
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
-  const win = browser.contexts()[0].pages().find((p) => /tauri.localhost|localhost:1460/.test(p.url()));
   await win.setViewportSize({ width: 1280, height: 860 });
   for (const theme of ["light", "dark"]) {
     await win.evaluate((th) => (localStorage.setItem("hubdeck.language", "pl"), localStorage.setItem("hubdeck.theme", th), 0), theme);

@@ -18,11 +18,16 @@ const of = (version: string) => ({
   ordinary: (id: string, go: Way, rest: Rest = {}): NewThing => ({ id, version, weight: "ordinary", go, ...rest }),
   small: (id: string, rest: Rest = {}): NewThing => ({ id, version, weight: "small", ...rest }),
 });
-const [v111, v110, v101, v100, v029, v028] = ["1.1.1", "1.1.0", "1.0.1", "1.0.0", "0.2.9", "0.2.8"].map(of);
+const [v112, v111, v110, v101, v100, v029, v028] = ["1.1.2", "1.1.1", "1.1.0", "1.0.1", "1.0.0", "0.2.9", "0.2.8"].map(of);
 const asked = (...names: string[]): Rest => ({ by: { kind: "asked", names: names.length ? names : undefined } });
 const found = (...names: string[]): Rest => ({ by: { kind: "found", names } });
 
 export const NEW_THINGS: NewThing[] = [
+  v112.small("coverBytes", { by: { kind: "found" } }),
+  v112.small("macAccess"),
+  v112.small("linuxTurn", found("Kengetsu")),
+  v112.small("reportEnd"),
+
   ...["write", "errors", "news", "drawings", "firstStart", "consent", "version", "card", "builder", "coffee", "plainDial"].map((id) => v111.small(id)),
 
   v110.big("hubs", { to: "changes" }, asked()),
@@ -97,7 +102,7 @@ export const newName = (id: string) => `new.${id}` as Key;
 export const newWhy = (id: string, os: Os = "windows") => (id === "keep" && os !== "windows" ? "new.keep.why.elsewhere" : `new.${id}.why`) as Key;
 export const newGo = (id: string) => `new.${id}.go` as Key;
 
-export const DAYS: Record<string, string> = { "1.1.1": "2026-12-31", "1.1.0": "2026-12-30", "1.0.1": "2026-12-26", "1.0.0": "2026-12-25", "0.2.9": "2026-12-21", "0.2.8": "2026-12-17", "0.2.7": "2026-12-17", "0.2.6": "2026-12-16", "0.2.5": "2026-12-03", "0.2.4": "2026-11-09", "0.2.3": "2026-11-02", "0.2.2": "2026-11-02", "0.2.1": "2026-11-01", "0.2.0": "2026-10-31", "0.1.12": "2026-10-25", "0.1.11": "2026-10-23", "0.1.10": "2026-10-22", "0.1.9": "2026-10-20", "0.1.8": "2026-10-20", "0.1.7": "2026-10-19", "0.1.6": "2026-10-19", "0.1.5": "2026-10-19", "0.1.4": "2026-10-18", "0.1.3": "2026-10-17", "0.1.2": "2026-10-16", "0.1.1": "2026-10-16", "0.1.0": "2026-10-16" };
+export const DAYS: Record<string, string> = { "1.1.2": "2027-01-01", "1.1.1": "2026-12-31", "1.1.0": "2026-12-30", "1.0.1": "2026-12-26", "1.0.0": "2026-12-25", "0.2.9": "2026-12-21", "0.2.8": "2026-12-17", "0.2.7": "2026-12-17", "0.2.6": "2026-12-16", "0.2.5": "2026-12-03", "0.2.4": "2026-11-09", "0.2.3": "2026-11-02", "0.2.2": "2026-11-02", "0.2.1": "2026-11-01", "0.2.0": "2026-10-31", "0.1.12": "2026-10-25", "0.1.11": "2026-10-23", "0.1.10": "2026-10-22", "0.1.9": "2026-10-20", "0.1.8": "2026-10-20", "0.1.7": "2026-10-19", "0.1.6": "2026-10-19", "0.1.5": "2026-10-19", "0.1.4": "2026-10-18", "0.1.3": "2026-10-17", "0.1.2": "2026-10-16", "0.1.1": "2026-10-16", "0.1.0": "2026-10-16" };
 
 export interface Version {
   version: string;

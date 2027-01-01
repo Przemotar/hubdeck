@@ -79,6 +79,59 @@ pub fn set(target: &Target, level: f32) -> Result<(), String> {
     platform::set(target, level.clamp(0.0, 1.0))
 }
 
+/// As [`set`], for a knob or a fader on its way: on Linux a thread of its own sends only the newest level, and a
+/// failure is told at the next notch.
+pub fn turn_to(target: &Target, level: f32) -> Result<(), String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    return set(target, level);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    platform::turn_to(target, level.clamp(0.0, 1.0))
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+#[derive(Default)]
+struct Levels {
+    waiting: Vec<(Target, f32)>,
+    failed: Vec<(Target, String)>,
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+impl Levels {
+    const fn new() -> Self {
+        Self { waiting: Vec::new(), failed: Vec::new() }
+    }
+
+    fn put(&mut self, target: &Target, level: f32) -> Result<(), String> {
+        match self.waiting.iter_mut().find(|(t, _)| t == target) {
+            Some(w) => w.1 = level,
+            None => self.waiting.push((target.clone(), level)),
+        }
+        self.failure(target).map_or(Ok(()), Err)
+    }
+
+    fn failure(&mut self, target: &Target) -> Option<String> {
+        let at = self.failed.iter().position(|(t, _)| t == target)?;
+        Some(self.failed.swap_remove(at).1)
+    }
+
+    fn on_its_way(&self, target: &Target) -> Option<f32> {
+        self.waiting.iter().find(|(t, _)| t == target).map(|(_, level)| *level)
+    }
+
+    fn sent(&mut self, target: &Target, level: f32, result: Result<(), String>) {
+        if let Some(at) = self.waiting.iter().position(|(t, _)| t == target) {
+            let newest = self.waiting.remove(at);
+            if newest.1 != level {
+                self.waiting.push(newest);
+            }
+        }
+        self.failure(target);
+        if let Err(e) = result {
+            self.failed.push((target.clone(), e));
+        }
+    }
+}
+
 /// Toggle mute; returns the new state.
 pub fn toggle_mute(target: &Target) -> Result<bool, String> {
     platform::toggle_mute(target)
@@ -861,7 +914,39 @@ pub(crate) fn pactl(args: &[&str]) -> Result<String, String> {
 mod platform {
     use std::process::Command;
 
-    use super::{HeldChange, Target, held_change};
+    use super::{HeldChange, Levels, Target, held_change};
+
+    static LEVELS: (std::sync::Mutex<Levels>, std::sync::Condvar) = (std::sync::Mutex::new(Levels::new()), std::sync::Condvar::new());
+
+    fn levels() -> std::sync::MutexGuard<'static, Levels> {
+        LEVELS.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn turn_to(target: &Target, level: f32) -> Result<(), String> {
+        static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !STARTED.get_or_init(|| std::thread::Builder::new().name("volume".into()).spawn(send_levels).is_ok()) {
+            return set(target, level);
+        }
+        let told = levels().put(target, level);
+        LEVELS.1.notify_one();
+        told
+    }
+
+    fn send_levels() {
+        loop {
+            let (target, level) = {
+                let mut all = levels();
+                loop {
+                    match all.waiting.first() {
+                        Some(next) => break next.clone(),
+                        None => all = LEVELS.1.wait(all).unwrap_or_else(|e| e.into_inner()),
+                    }
+                }
+            };
+            let result = set(&target, level);
+            levels().sent(&target, level, result);
+        }
+    }
 
     /// The PulseAudio/PipeWire server through `pactl`, which every desktop with sound has.
     pub(super) fn pactl(args: &[&str]) -> Result<String, String> {
@@ -1019,6 +1104,13 @@ mod platform {
     }
 
     pub fn get(target: &Target) -> Result<f32, String> {
+        {
+            let mut all = levels();
+            all.failure(target);
+            if let Some(level) = all.on_its_way(target) {
+                return Ok(level);
+            }
+        }
         match target {
             Target::System => percent(&pactl(&["get-sink-volume", "@DEFAULT_SINK@"])?).ok_or_else(|| "the sink reports no volume".into()),
             Target::Mic => percent(&pactl(&["get-source-volume", "@DEFAULT_SOURCE@"])?).ok_or_else(|| "the source reports no volume".into()),
@@ -1087,12 +1179,63 @@ mod held_tests {
     use super::*;
 
     #[test]
+    fn a_quick_turn_sends_its_newest_level_and_holds_no_other_knob() {
+        let (music, mic) = (Target::App("spotify".into()), Target::Mic);
+        let mut l = Levels::new();
+        assert!((1..=5).all(|n| l.put(&music, n as f32 / 10.0).is_ok()) && l.put(&mic, 0.3).is_ok());
+        assert_eq!(l.waiting, [(music.clone(), 0.5), (mic.clone(), 0.3)]);
+        let _ = l.put(&music, 0.6);
+        l.sent(&music, 0.5, Ok(()));
+        assert_eq!(l.waiting, [(mic.clone(), 0.3), (music.clone(), 0.6)], "turned on meanwhile: behind the other knob");
+        assert_eq!(l.on_its_way(&music), Some(0.6));
+        l.sent(&mic, 0.3, Ok(()));
+        l.sent(&music, 0.6, Err("gone".into()));
+        assert!(l.waiting.is_empty());
+        assert_eq!(l.put(&music, 0.7), Err("gone".into()), "told at the next notch");
+        assert_eq!(l.put(&music, 0.8), Ok(()), "and once");
+    }
+
+    #[test]
     fn a_reset_is_put_back_and_the_mixer_is_followed() {
         assert_eq!(held_change(Some(1.0), 0.4), HeldChange::PutBack);
         assert_eq!(held_change(Some(0.4), 0.4), HeldChange::Nothing);
         assert_eq!(held_change(Some(0.41), 0.404), HeldChange::Nothing, "rounding is no change");
         assert_eq!(held_change(Some(0.3), 0.4), HeldChange::Follow(0.3));
         assert_eq!(held_change(None, 0.4), HeldChange::Nothing);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod turn_tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn a_slow_sound_server_holds_nobody_who_turns() {
+        let dir = std::env::temp_dir().join(format!("hubdeck-pactl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pactl, said) = (dir.join("pactl"), dir.join("said"));
+        std::fs::write(&pactl, format!("#!/bin/sh\nsleep 0.05\necho \"$*\" >> '{}'\n", said.display())).unwrap();
+        std::fs::set_permissions(&pactl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        // SAFETY: the tests run one at a time on Linux
+        unsafe { std::env::set_var("PATH", format!("{}:{path}", dir.display())) };
+        let turn = |send: fn(&Target, f32) -> Result<(), String>| {
+            let started = Instant::now();
+            (1..=20).for_each(|n| send(&Target::System, n as f32 / 100.0).unwrap());
+            started.elapsed()
+        };
+        let (before, after) = (turn(set), turn(turn_to));
+        std::thread::sleep(Duration::from_millis(500));
+        // SAFETY: as above
+        unsafe { std::env::set_var("PATH", path) };
+        let sent = std::fs::read_to_string(&said).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("20 notches, a server that takes 50 ms: {before:?} before, {after:?} now, {} calls", sent.lines().count() - 20);
+        assert!(before > Duration::from_millis(900) && after < Duration::from_millis(50), "{before:?} {after:?}");
+        assert!(sent.trim_end().ends_with("20%") && sent.lines().count() < 30, "{sent}");
     }
 }
 

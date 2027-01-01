@@ -152,7 +152,7 @@ impl Worker {
                 let base = h.level.or_else(|| if real { volume::get(&target).ok() } else { Some(0.5) });
                 let level = base.map(|v| (v + by).clamp(0.0, 1.0));
                 h.silent = match level {
-                    Some(v) if real => volume::set(&target, v).is_err(),
+                    Some(v) if real => volume::turn_to(&target, v).is_err(),
                     Some(_) => false,
                     None => true,
                 };

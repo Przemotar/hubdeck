@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/mh-protocol", "crates/mh-device", "app/src-tauri"]
 
 [workspace.package]
-version = "1.1.1"
+version = "1.1.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.90"
@@ -16,7 +16,7 @@ log = "0.4"
 thiserror = "2"
 crossbeam-channel = "0.5"
 parking_lot = "0.12"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 env_logger = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

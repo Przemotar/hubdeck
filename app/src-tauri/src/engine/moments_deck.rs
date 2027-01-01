@@ -338,7 +338,7 @@ impl Worker {
                 let Some(app) = self.in_call.clone() else { return Ok(()) };
                 let app = Target::App(app);
                 let level = (volume::get(&app)? + by as f32 * 0.02).clamp(0.0, 1.0);
-                volume::set(&app, level)?;
+                volume::turn_to(&app, level)?;
                 self.moments.call_level = Some((level, now));
                 self.moments.looked = None;
                 self.see_moments(now);

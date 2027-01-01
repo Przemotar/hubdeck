@@ -19,7 +19,7 @@ const AGAIN_AFTER_DAYS: i64 = 90;
 const APART_DAYS: i64 = 5;
 /// The server takes this much of a message, the details with it.
 const LONGEST: usize = 4000;
-const LONGEST_DETAILS: usize = 1400;
+const LONGEST_WORDS: usize = 2500;
 
 /// `letter.json`
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -101,11 +101,29 @@ pub fn letter_never() {
 }
 
 fn message(text: &str, details: Option<&str>) -> String {
-    let cut = |s: &str, most: usize| s.trim().chars().take(most).collect::<String>();
-    match details.map(|d| cut(d, LONGEST_DETAILS)).filter(|d| !d.is_empty()) {
-        Some(d) if !text.trim().is_empty() => format!("{}\n---\n{d}", cut(text, LONGEST - LONGEST_DETAILS - 5)),
-        _ => cut(text, LONGEST),
+    let text: String = text.trim().chars().take(if details.is_some() { LONGEST_WORDS } else { LONGEST }).collect();
+    match details.map(|d| newest(d.trim(), LONGEST - text.chars().count() - 5)).filter(|d| !d.is_empty()) {
+        Some(d) if !text.is_empty() => format!("{text}\n---\n{d}"),
+        _ => text,
     }
+}
+
+fn newest(details: &str, most: usize) -> String {
+    if details.chars().count() <= most {
+        return details.to_string();
+    }
+    let lines: Vec<&str> = details.lines().collect();
+    let log = lines.iter().position(|l| l.starts_with('[')).unwrap_or(lines.len());
+    let head: String = lines[..log].join("\n").chars().take(most).collect();
+    let mut left = most - head.chars().count();
+    let fits = lines[log..].iter().rev().take_while(|l| {
+        let long = l.chars().count() + 1;
+        let fits = long <= left;
+        left -= if fits { long } else { 0 };
+        fits
+    });
+    let from = lines.len() - fits.count();
+    std::iter::once(head.as_str()).chain(lines[from..].iter().copied()).collect::<Vec<_>>().join("\n")
 }
 
 /// What the person wrote, sent by their click: their words, their contact when they gave one, and
@@ -163,9 +181,24 @@ mod tests {
     #[test]
     fn a_message_with_its_details_fits_the_server() {
         let long = "ż".repeat(9000);
-        assert_eq!(message(&long, Some(&long)).chars().count(), LONGEST);
+        assert_eq!(message(&long, None).chars().count(), LONGEST);
+        assert!((LONGEST_WORDS..=LONGEST).contains(&message(&long, Some(&long)).chars().count()));
         assert_eq!(message(" hello ", Some("HubDeck 1.1.1")), "hello\n---\nHubDeck 1.1.1");
         assert_eq!(message("hello", None), "hello");
         assert_eq!(message("  ", Some("HubDeck 1.1.1")), "", "details alone are no message");
+    }
+
+    #[test]
+    fn a_long_report_loses_its_oldest_lines_not_its_last() {
+        let lines: Vec<String> = (0..40).map(|i| format!("[2026-12-31][12:38:{i:02}][WARN][hub] {}", "x".repeat(150))).collect();
+        let report = format!("HubDeck 1.1.1\nModules: base, keys\nLast warnings:\n{}\n", lines.join("\n"));
+        for words in ["short", &"w".repeat(2500)] {
+            let sent = message(words, Some(&report));
+            assert!(sent.chars().count() <= LONGEST);
+            assert!(sent.contains("Modules: base, keys") && sent.ends_with(&lines[39]) && !sent.contains(&lines[0]), "{sent}");
+            let kept: Vec<&str> = sent.lines().filter(|l| l.starts_with('[')).collect();
+            assert_eq!(kept, lines[40 - kept.len()..], "whole lines, in order");
+        }
+        assert!(message("short", Some(&report)).lines().count() > message(&"w".repeat(2500), Some(&report)).lines().count());
     }
 }

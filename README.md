@@ -128,8 +128,9 @@ Once only:
 3. Click *Open* in the next message.
 
 On macOS 14 and older, right-click HubDeck in Applications and choose *Open* also works. To send
-shortcuts and type text from the deck, allow HubDeck in Privacy & Security > Accessibility; the
-app asks for it with a button. Setting one app's own volume (macOS 14.2 or later) asks once for
+shortcuts, scroll and type text from the deck, allow HubDeck in Privacy & Security > Accessibility; the
+app asks for it with a button. Since macOS 27.3 it is not on that list by itself: press *+* under the
+list, choose HubDeck in Applications and turn it on. Setting one app's own volume (macOS 14.2 or later) asks once for
 System Audio Recording: HubDeck plays that app's sound at the level you set and records nothing.
 **Linux** (x86-64, experimental): [.deb](https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-linux-x64.deb) for Ubuntu 22.04, Debian 12 and newer,
 [.rpm](https://github.com/Przemotar/hubdeck/releases/latest/download/HubDeck-linux-x64.rpm) for Fedora:

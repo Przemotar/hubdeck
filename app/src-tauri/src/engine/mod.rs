@@ -1463,7 +1463,7 @@ impl Engine {
     }
 
     pub fn test_song(&self, title: &str, artist: &str, cover: Option<(String, Vec<u8>)>, uri: &str, liked: Option<bool>, music: bool) {
-        let _ = self.tx.send(Msg::TestSong(media::Track { title: title.into(), artist: artist.into(), playing: true, cover, position: None, music }));
+        let _ = self.tx.send(Msg::TestSong(media::with_readable_cover(media::Track { title: title.into(), artist: artist.into(), playing: true, cover, position: None, music }, true)));
         if !uri.is_empty() {
             let _ = self.tx.send(Msg::SongKnown { title: title.into(), uri: uri.into(), liked });
         }

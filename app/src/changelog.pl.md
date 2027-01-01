@@ -1,3 +1,10 @@
+## 1.1.2
+
+- **Okładki, przez które klawisze gasły, już się pokazują** (zgłosiła to osoba słuchająca w Apple Music). Niektóre odtwarzacze dają okładkę, którą HubDeck umiał otworzyć, ale nie umiał narysować: przy każdej nowej piosence klawisze gasły na trzy sekundy. Nie mam tu Apple Music, więc napisz, jeśli u Ciebie dalej tak jest.
+- **Na Macu z macOS 27.3 lub nowszym HubDeck mówi, jak dać mu zgodę.** Mac sam nie dodaje już programu do listy Dostępność, a bez tego skróty, pisanie i przewijanie nic nie robią. Nie sprawdzone tu na Macu z 27.3: napisz, co widzisz.
+- **Linux: kręcenie głośnością nie zatrzymuje już decku** (zgłosił Kengetsu). Każdy krok gałki czekał na system, zanim ruszyło się cokolwiek innego.
+- **Zgłoszenie problemu mówi mi więcej.** Najnowsze błędy były ucinane z końca wiadomości. Teraz to one zostają, każdy raz, razem z modułami, które zniknęły z USB.
+
 ## 1.1.1
 
 - **„Co nowego” mówi teraz, co przyniosło 1.1.** Po aktualizacji do 1.1.0 okno się nie otworzyło, więc mogło Cię to ominąć: więcej niż jeden hub, lampy na gałce, Twitch i inne, każde pokazane na ruszającym się decku, z przyciskiem, który tam prowadzi. Kilka wersji przeskoczonych? Są tu wszystkie, od najnowszej.

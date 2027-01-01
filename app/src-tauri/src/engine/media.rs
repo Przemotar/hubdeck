@@ -116,6 +116,16 @@ fn between_songs(last: Option<&(String, String, bool)>, found: Option<(&str, &st
     last.is_some_and(|l| l.2) && !same && !found.is_some_and(|f| f.2) && recent(heard) && !recent(pressed)
 }
 
+pub fn with_readable_cover(mut track: Track, say: bool) -> Track {
+    if let Some((mime, bytes)) = track.cover.take() {
+        track.cover = super::images::readable(&bytes);
+        if track.cover.is_none() && say {
+            log::warn!("the player's cover cannot be read: {mime}, {} B, starts with {:02x?}", bytes.len(), &bytes[..bytes.len().min(8)]);
+        }
+    }
+    track
+}
+
 /// Report the current track to the engine whenever it changes. Runs on its own thread forever.
 pub fn watch(tx: Sender<Msg>) {
     platform::init();
@@ -126,7 +136,7 @@ pub fn watch(tx: Sender<Msg>) {
     let mut bare: Option<Instant> = None;
     loop {
         bare = bare.filter(|at| at.elapsed() < COVER_COMES);
-        let found = platform::current(last.as_ref().filter(|_| bare.is_none()).map(|(t, a, _)| (t.as_str(), a.as_str())));
+        let found = platform::current(last.as_ref().filter(|_| bare.is_none()).map(|(t, a, _)| (t.as_str(), a.as_str()))).map(|t| with_readable_cover(t, bare.is_none()));
         let now = Instant::now();
         let pressed = PRESSED.lock().map(|p| *p).unwrap_or_default();
         if between_songs(last.as_ref(), found.as_ref().map(|t| (t.title.as_str(), t.artist.as_str(), t.playing)), heard, pressed, now) {

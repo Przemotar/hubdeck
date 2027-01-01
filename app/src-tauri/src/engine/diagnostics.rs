@@ -104,15 +104,28 @@ pub fn brief(log_file: &Path, version: &str, deck: &DeckSnapshot, heard: &[Strin
     }
     let _ = writeln!(out, "{}", input_line(heard, super::idle::system_idle()));
     let log = std::fs::read_to_string(log_file).unwrap_or_default();
-    let problems: Vec<String> = log.lines().filter(|l| l.contains("][WARN][") || l.contains("][ERROR][")).filter_map(scrub).map(|l| l.chars().take(220).collect()).collect();
-    let _ = writeln!(out, "Last warnings and errors ({} of {}):", problems.len().min(BRIEF_LINES), problems.len());
-    for l in problems.iter().skip(problems.len().saturating_sub(BRIEF_LINES)) {
+    let problems: Vec<String> =
+        log.lines().filter(|l| l.contains("][WARN][") || l.contains("][ERROR][") || l.contains("][mh_device::hub] disconnected ")).filter_map(scrub).map(|l| l.chars().take(220).collect()).collect();
+    let kinds = each_once(&problems);
+    let _ = writeln!(out, "Last warnings, errors and modules that went away ({} of {}), each once, {} lines in all:", kinds.len().min(BRIEF_LINES), kinds.len(), problems.len());
+    for l in kinds.iter().skip(kinds.len().saturating_sub(BRIEF_LINES)) {
         let _ = writeln!(out, "{l}");
     }
     out
 }
 
 const BRIEF_LINES: usize = 20;
+
+fn each_once(lines: &[String]) -> Vec<String> {
+    let said = |l: &str| l.splitn(3, ']').nth(2).unwrap_or(l).to_string();
+    let mut kinds: Vec<(String, &String, usize)> = Vec::new();
+    for l in lines {
+        let what = said(l);
+        let before = kinds.iter().position(|k| k.0 == what).map_or(0, |i| kinds.remove(i).2);
+        kinds.push((what, l, before + 1));
+    }
+    kinds.into_iter().map(|(_, l, n)| if n > 1 { format!("{l} ({n} times)") } else { l.clone() }).collect()
+}
 
 /// What the modules sent (`Deck::heard`) beside how long the computer has been idle: a module that
 /// reports while nobody touches it keeps the idle time at zero and the screen on (#26).
@@ -185,6 +198,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_line_said_again_stands_once_with_its_number() {
+        let line = |time: &str, what: &str| format!("[2026-12-31][{time}][WARN][{what}");
+        let lines = [line("12:00:00", "hub] gone"), line("12:00:01", "plugins] a stopped"), line("12:00:02", "hub] gone"), line("12:00:03", "media] once")];
+        assert_eq!(each_once(&lines), [line("12:00:01", "plugins] a stopped"), format!("{} (2 times)", line("12:00:02", "hub] gone")), line("12:00:03", "media] once")]);
+        let noisy: Vec<String> = std::iter::once(line("11:00:00", "hub] the cause")).chain((0..3000).map(|i| line(&format!("12:{:02}:{:02}", i / 60 % 60, i % 60), "usvg] noise"))).collect();
+        assert!(each_once(&noisy)[0].contains("the cause"), "noise does not push it out");
+    }
+
+    #[test]
     fn the_home_folder_goes_even_with_a_space_in_the_name() {
         let home = Some("C:\\Users\\ANNA B");
         assert_eq!(without_home("autostart: on (C:\\Users\\ANNA B\\AppData\\hubdeck.exe)", home), "autostart: on (~\\AppData\\hubdeck.exe)");
@@ -234,10 +256,12 @@ mod tests {
 "
             );
         }
+        text += "[2026-10-16][10:00:31][INFO][mh_device::hub] disconnected base MHBB15AA431251603100 (HID error: gone)\n[2026-10-16][10:00:31][INFO][mh_device::hub] connected base\n";
         std::fs::write(&log, text).unwrap();
         let b = brief(&log, "0.1.0", &DeckSnapshot::default(), &["base 240 (120 in the last minute)".into()]);
         assert!(b.contains("Input reports since attached: base 240 (120 in the last minute); computer idle: "), "{b}");
-        assert!(b.starts_with("HubDeck 0.1.0") && b.contains("Modules: none") && b.contains("(20 of 30)"), "{b}");
+        assert!(b.contains("[mh_device::hub] disconnected base ...3100") && !b.contains("] connected base"), "{b}");
+        assert!(b.starts_with("HubDeck 0.1.0") && b.contains("Modules: none") && b.contains("(20 of 31)"), "{b}");
         assert!(
             !b.contains("fine")
                 && !b.contains("MHKD15AA431251603100")

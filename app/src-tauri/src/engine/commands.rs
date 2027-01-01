@@ -1717,12 +1717,33 @@ pub fn accessibility_ask(app: tauri::AppHandle) -> bool {
         return true;
     }
     #[cfg(target_os = "macos")]
-    if let Err(e) = std::process::Command::new("/usr/bin/tccutil").args(["reset", "Accessibility", &app.config().identifier]).output() {
-        log::warn!("tccutil reset: {e}");
+    {
+        // once a run: a second reset would take away what the user has just added by hand
+        static CLEARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !CLEARED.swap(true, std::sync::atomic::Ordering::SeqCst)
+            && let Err(e) = std::process::Command::new("/usr/bin/tccutil").args(["reset", "Accessibility", &app.config().identifier]).output()
+        {
+            log::warn!("tccutil reset: {e}");
+        }
     }
     #[cfg(not(target_os = "macos"))]
     let _ = app;
-    accessibility::trusted(true)
+    let trusted = accessibility::trusted(true);
+    #[cfg(target_os = "macos")]
+    if !trusted && !system_lists_it(&sysinfo::System::os_version().unwrap_or_default()) {
+        let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+        if let Err(e) = std::process::Command::new("/usr/bin/open").arg(page).spawn() {
+            log::warn!("System Settings: {e}");
+        }
+    }
+    trusted
+}
+
+// From macOS 27.3 on the system shows no question and puts no program on its Accessibility list by itself.
+#[cfg(any(test, target_os = "macos"))]
+fn system_lists_it(version: &str) -> bool {
+    let mut parts = version.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+    (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) < (27, 3)
 }
 
 #[cfg(target_os = "macos")]
@@ -1754,6 +1775,12 @@ mod accessibility {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mac_from_27_3_on_leaves_its_list_to_the_user() {
+        assert!(["12.7.6", "26.3.2", "27", "27.2.1"].into_iter().all(system_lists_it));
+        assert!(!["27.3", "27.3.1", "27.10", "28.0"].into_iter().any(system_lists_it));
+    }
 
     #[test]
     fn a_new_page_gets_its_arrows_in_the_bottom_corners() {

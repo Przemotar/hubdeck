@@ -16,7 +16,9 @@ import { type ModuleKind } from "../../deck";
 export function AccessibilityBanner() {
   useLanguage();
   const [ok, setOk] = useState(true);
+  const [asked, setAsked] = useState(false);
   useEffect(() => {
+    if (demoParam("banner")?.includes("access")) return setOk(false);
     if (!("__TAURI_INTERNALS__" in window)) return;
     let live = true;
     const check = () => api.accessibilityOk().then((v) => live && setOk(v !== false), () => {});
@@ -31,8 +33,14 @@ export function AccessibilityBanner() {
   return (
     <div className="banner is-info" role="status">
       <Icon name="keyboard" />
-      <span className="grow">{t("access.banner")}</span>
-      <button className="tool small" onClick={() => api.accessibilityAsk().catch(() => {})}>
+      <span className="grow">{t(asked ? "access.steps" : "access.banner")}</span>
+      <button
+        className="tool small"
+        onClick={() => {
+          setAsked(true);
+          api.accessibilityAsk().catch(() => {});
+        }}
+      >
         {t("access.allow")}
       </button>
     </div>

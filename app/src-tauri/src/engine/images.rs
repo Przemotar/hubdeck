@@ -29,9 +29,28 @@ static COVER: Mutex<Option<String>> = Mutex::new(None);
 pub const COVER_REF: &str = "cover";
 
 pub fn set_cover(cover: Option<(&str, &[u8])>) {
-    *COVER.lock().unwrap_or_else(|e| e.into_inner()) = cover.map(|(mime, bytes)| data_uri(mime, bytes));
-    *SMALL_COVER.lock().unwrap_or_else(|e| e.into_inner()) = cover.and_then(|(_, bytes)| small_cover(bytes));
+    let small = cover.and_then(|(_, bytes)| small_cover(bytes));
+    *COVER.lock().unwrap_or_else(|e| e.into_inner()) = cover.filter(|_| small.is_some()).map(|(mime, bytes)| data_uri(mime, bytes));
+    *SMALL_COVER.lock().unwrap_or_else(|e| e.into_inner()) = small;
     COVER_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn readable(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+    let format = image::guess_format(bytes).ok()?;
+    let picture = image::load_from_memory_with_format(bytes, format).ok()?;
+    if matches!(format, Png | Jpeg | Gif | WebP) && svg_takes(format.to_mime_type(), bytes) {
+        return Some((format.to_mime_type().to_string(), bytes.to_vec()));
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, Png).ok()?;
+    Some((Png.to_mime_type().to_string(), png.into_inner()))
+}
+
+// usvg leaves out, with a warning only, a JPEG with fill bytes between its segments, which decoders read.
+fn svg_takes(mime: &str, bytes: &[u8]) -> bool {
+    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image href="{}" width="8" height="8"/></svg>"#, data_uri(mime, bytes));
+    resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).is_ok_and(|t| t.root().has_children())
 }
 
 /// Changes with every new cover (the living deck redraws its cover layer and colours).
@@ -425,6 +444,28 @@ mod tests {
         assert!(!safe_data_uri("data:image/png;base64,abc\"/><script>"));
         assert!(!safe_data_uri("data:text/html;base64,PGI+"));
         assert!(!safe_data_uri("https://example.com/a.png"));
+    }
+
+    #[test]
+    fn a_players_cover_is_told_by_its_own_bytes() {
+        let picture = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(20, 20, image::Rgb([200, 40, 90])));
+        let made = |format| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            picture.write_to(&mut out, format).unwrap();
+            out.into_inner()
+        };
+        let jpeg = made(image::ImageFormat::Jpeg);
+        assert_eq!(readable(&jpeg), Some(("image/jpeg".to_string(), jpeg.clone())));
+        let filled = [&jpeg[..2], &[0xff; 3], &jpeg[2..]].concat();
+        assert!(image::load_from_memory(&filled).is_ok() && !svg_takes("image/jpeg", &filled));
+        let (mime, bytes) = readable(&filled).unwrap();
+        assert!(mime == "image/png" && svg_takes(&mime, &bytes));
+        let (mime, bytes) = readable(&made(image::ImageFormat::Bmp)).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap().to_rgb8().get_pixel(5, 5).0, [200, 40, 90]);
+        assert_eq!(readable(&[0; 4096]), None);
+        assert_eq!(readable(&[]), None);
+        assert_eq!(readable(&made(image::ImageFormat::Png)[..40]), None);
     }
 
     #[test]

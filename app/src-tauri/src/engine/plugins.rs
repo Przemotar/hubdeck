@@ -160,6 +160,7 @@ struct Plugin {
 struct Running {
     child: Child,
     since: Instant,
+    connected: bool,
     #[cfg(windows)]
     _job: Option<job::Job>,
 }
@@ -171,6 +172,7 @@ impl Running {
         Self {
             child,
             since: Instant::now(),
+            connected: false,
             #[cfg(windows)]
             _job,
         }
@@ -547,16 +549,16 @@ fn watch() {
         let mut ended = Vec::new();
         for (id, child) in host.children.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
             if let Ok(Some(code)) = child.try_wait() {
-                ended.push((id.clone(), code.to_string(), child.since.elapsed()));
+                ended.push((id.clone(), code.to_string(), child.since.elapsed(), child.connected));
             }
         }
-        for (id, code, ran) in ended {
+        for (id, code, ran, connected) in ended {
             host.children.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             // stopped on the Plugins page: not a crash, nothing to start again
             if host.held.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
                 continue;
             }
-            log::warn!("plugin {id} stopped ({code})");
+            log::warn!("plugin {id} stopped ({code}), {}", if connected { "it had connected" } else { "it never connected" });
             exited_at.insert(id.clone(), Instant::now());
             let mut status = host.status.lock().unwrap_or_else(|e| e.into_inner());
             let entry = status.entry(id).or_insert((0, String::new()));
@@ -858,6 +860,9 @@ fn connection(stream: TcpStream, engine: Sender<Msg>) -> Result<(), String> {
         return Err(format!("refused {who}"));
     }
     log::info!("plugin {who} connected");
+    if let Some(running) = host.children.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&who) {
+        running.connected = true;
+    }
     let (tx, rx): (Sender<String>, Receiver<String>) = unbounded();
     host.outbox.lock().unwrap_or_else(|e| e.into_inner()).join(&who, tx.clone());
     let _line = Line { host, who: who.clone(), tx, engine: engine.clone() };

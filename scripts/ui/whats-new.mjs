@@ -20,6 +20,8 @@ const RUNS = [
   { name: "one-pl", lang: "pl", theme: "dark", size: [1280, 820], version: "1.1.0", mark: "1.0", first: "hubs", versions: [], title: /w 1\.1$/, yours: /^7 z tych nowości/, keyboard: true },
   { name: "updated-ja", lang: "ja", theme: "light", size: [960, 640], version: "1.1.1", mark: "1.1", first: "hubs", versions: ["1.1.1", "1.1"], title: /1\.1/, calm: true },
   { name: "first-install", lang: "en", theme: "dark", size: [1280, 820], version: "1.1.1", fresh: true },
+  { name: "jumped-pl", lang: "pl", theme: "dark", size: [1280, 820], version: "1.1.2", mark: "1.0", first: "hubs", versions: ["1.1.2", "1.1.1", "1.1"], title: /1\.1/ },
+  { name: "mends-only", lang: "en", theme: "dark", size: [1280, 820], version: "1.1.2", mark: "1.1.1", quiet: true },
 ].filter((r) => !only || only.includes(r.name));
 const LEADS = {
   hubs: ".wn-pages h2", lamp: '[data-action-row="core.lamp"]', twitch: "#svc-twitch", keep: "#motion-keep", clip: '[data-action-row="core.clip"]', camera: '[data-action-row="core.camera"]', two: ".dk-ctl.is-selected", pages: '[data-action-row="core.nextPage"]',
@@ -52,6 +54,19 @@ async function run(r, port) {
       check("somebody new does not see it", !(await win.locator(".wn").count()));
       check("nothing is new since the last version", !/\d/.test(await win.locator('[data-go="can"] small').innerText()), await win.locator('[data-go="can"] small').innerText());
       check("and this version counts as seen", (await win.evaluate(() => localStorage.getItem("hubdeck.whatsNewSeen"))) === r.version);
+      return;
+    }
+    if (r.quiet) {
+      await win.waitForSelector(".deck-area");
+      await sleep(3000);
+      check("mends alone do not open it", !(await win.locator(".wn").count()));
+      await win.evaluate(() => (window.dispatchEvent(new CustomEvent("hubdeck:whats-new")), 0));
+      await win.waitForSelector(".wn-list");
+      const first = win.locator(".wn-list section").first();
+      check("the menu has them, on top", (await first.locator("h2 > b").innerText()) === r.version);
+      await first.locator("summary").click();
+      check("each by name", (await first.locator("details p").count()) === 4, (await first.locator("details p").allInnerTexts()).join(" | "));
+      fs.writeFileSync(path.join(out, `${name}-1.png`), await win.screenshot({ timeout: 15000 }));
       return;
     }
     await win.waitForSelector(".wn");

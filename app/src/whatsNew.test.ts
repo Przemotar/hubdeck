@@ -6,6 +6,7 @@ import { DAYS, fromPeople, lineOf, missedThings, NEW_THINGS, newestLine, newGo, 
 import changelog from "../../CHANGELOG.md?raw";
 
 const POINTS: Record<string, [string, ...string[]][]> = {
+  "1.1.2": [["Covers that left the keys blank", "coverBytes"], ["On a Mac with macOS 27.3", "macAccess"], ["Linux: turning the volume", "linuxTurn"], ["A problem you report", "reportEnd"]],
   "1.1.1": [["“What's new”", "news"], ["Write to me", "write"], ["A feature shows", "drawings"], ["The question about the daily report", "consent"], ["When a key does not work", "errors"], ["The first start shows", "firstStart"], ["The version you have", "version"], ["If your graphics driver ends", "card"], ["Build my deck step by step", "builder"], ["A coffee cup", "coffee"], ["The plain dial is now", "plainDial"]],
   "1.1.0": [["More than one hub", "hubs"], ["Lamps on a knob", "lamp"], ["Twitch", "twitch"], ["Save a clip", "clip"], ["Your camera on knobs", "camera"], ["Hold an empty key", "keep"], ["A key now says", "opening"], ["One key can show two things", "two"], ["A new scene: Teardown", "teardown"], ["Turn through your pages", "pages"], ["The plain dial is the start", "startDial"], ["What the dial tells you", "notices"], ["A new song's cover", "cover"], ["Voicemod's", "voicemod"], ["Small things for your keys", "counter"], ["Search knows more", "search"], ["OBS keys tell the truth", "obs"], ["Linux: a .deb", "linux"], ["Privacy", "faults"]],
   "1.0.1": [["Your own picture or GIF", "picture"], ["A GIF on a second dial", "gif"], ["Click the dial", "click"]],
@@ -54,7 +55,7 @@ describe("what's new", () => {
       }
       expect(fromPeople(things), version).toBe(log.get(version)!.filter((p) => PERSON.test(p)).length);
     }
-    expect(shown.map((v) => fromPeople(NEW_THINGS.filter((x) => x.version === v)))).toEqual([0, 7, 2, 0, 4, 0]);
+    expect(shown.map((v) => fromPeople(NEW_THINGS.filter((x) => x.version === v)))).toEqual([2, 0, 7, 2, 0, 4, 0]);
   });
   it("knows the day of every version but the one still being made", () => {
     expect([...log.keys()].slice(1).filter((v) => !DAYS[v])).toEqual([]);
@@ -63,13 +64,16 @@ describe("what's new", () => {
     expect(missed("1.1.1", "1.1")).toEqual(["1.1.1", "1.1.0"]);
     expect(missed("1.1.1", "1.0")).toEqual(["1.1.1", "1.1.0"]);
     expect(missed("1.1.0", "1.0")).toEqual(["1.1.0"]);
-    expect(missed("1.1.1", null)).toEqual(shown);
+    expect(missed("1.1.2", null)).toEqual(shown);
+    expect(missed("1.1.2", "1.0")).toEqual(["1.1.2", "1.1.1", "1.1.0"]);
     expect(missed("1.1.1", "1.1.1")).toEqual([]);
     expect(missed("1.1.1", "99.0")).toEqual([]);
     expect(missed("1.0.1", null)[0]).toBe("1.0.1");
   });
   it("opens by itself only when there is something to play, and from the menu always has something", () => {
     expect(opensByItself(missedThings("1.1.1", "1.1"))).toBe(true);
+    expect(opensByItself(missedThings("1.1.2", "1.1.1"))).toBe(false);
+    expect(opensByItself(missedThings("1.1.2", "1.0"))).toBe(true);
     expect(opensByItself(NEW_THINGS.filter((x) => x.version === "1.1.1"))).toBe(false);
     for (const version of ["1.0.1", "1.1.1", "1.1.2", "1.2.0"]) expect(opensByItself(newestLine(version)), version).toBe(true);
     expect(new Set(newestLine("1.1.1").map((x) => lineOf(x.version)))).toEqual(new Set(["1.1"]));

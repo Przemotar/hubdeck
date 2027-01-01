@@ -453,7 +453,7 @@ impl Executor {
                         if popup {
                             volume::with_popup(v, up);
                         } else {
-                            or_silent!(volume::set(&target, v));
+                            or_silent!(volume::turn_to(&target, v));
                         }
                         self.volumes.insert(key, (v, std::time::Instant::now()));
                         v

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.2
+
+- **Covers that left the keys blank show up now** (found by an Apple Music listener). Some players hand over a cover HubDeck could open but not draw: the
+  keys went dark for three seconds at every new song. I don't have Apple Music here, so tell me if yours still does it.
+- **On a Mac with macOS 27.3 or later, HubDeck tells you how to allow it.** The Mac no longer adds a program to the Accessibility list by itself, and
+  without it shortcuts, typing and scrolling do nothing. Not tried on a 27.3 Mac here: tell me what you see.
+- **Linux: turning the volume no longer holds the deck** (found by Kengetsu). Every step of the knob waited for the system before anything else could move.
+- **A problem you report tells me more.** The newest errors were cut off the end of your message. Now the newest stay, each one once, and so do the
+  modules that dropped off USB.
+
 ## 1.1.1
 
 - **"What's new" now tells you what 1.1 brought.** It stayed shut after the update to 1.1.0, so you may have missed it: more than one hub, lamps on a knob,
